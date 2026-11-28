@@ -13,9 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -125,6 +127,37 @@ class BackendSessionTransactionIsolationTest {
         verify(mockConnection, never()).rollback();
         verify(mockConnection, never()).getAutoCommit();
         verify(mockConnection, never()).setAutoCommit(true);
+        session.close();
+    }
+
+    @Test
+    @DisplayName("Session reset should not repeat JDBC cleanup after XA transaction sanitization")
+    void testSessionResetSkipsCleanupAfterTransactionSanitization() throws Exception {
+        XADataSource mockXADataSource = mock(XADataSource.class);
+        XAConnection mockXAConnection = mock(XAConnection.class);
+        Connection mockConnection = mock(Connection.class);
+
+        when(mockXADataSource.getXAConnection()).thenReturn(mockXAConnection);
+        when(mockXAConnection.getConnection()).thenReturn(mockConnection);
+
+        BackendSessionImpl session = (BackendSessionImpl) new BackendSessionFactory(
+                mockXADataSource,
+                Connection.TRANSACTION_READ_COMMITTED
+        ).makeObject().getObject();
+
+        session.sanitizeAfterTransaction();
+        clearInvocations(mockConnection);
+
+        session.reset();
+
+        verifyNoInteractions(mockConnection);
+
+        session.sanitizeAfterTransaction();
+        clearInvocations(mockConnection);
+        session.getConnection();
+        session.reset();
+
+        verify(mockConnection, atLeastOnce()).getTransactionIsolation();
         session.close();
     }
 

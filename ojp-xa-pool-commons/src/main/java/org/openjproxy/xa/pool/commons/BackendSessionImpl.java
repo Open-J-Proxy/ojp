@@ -8,6 +8,7 @@ import javax.sql.XAConnection;
 import javax.transaction.xa.XAResource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Default implementation of {@link XABackendSession} that wraps an {@link XAConnection}.
@@ -39,6 +40,7 @@ public class BackendSessionImpl implements XABackendSession {
     private XAResource xaResource;
     private Connection connection;
     private volatile boolean closed = false;
+    private final AtomicBoolean sanitizedAfterTransaction = new AtomicBoolean();
 
     // Housekeeping state tracking
     private volatile long creationTime;
@@ -175,6 +177,12 @@ public class BackendSessionImpl implements XABackendSession {
             throw new IllegalStateException("Session not opened");
         }
 
+        if (sanitizedAfterTransaction.getAndSet(false)) {
+            log.debug("[{}] reset() skipped because the XA connection was sanitized after transaction completion",
+                    sessionId);
+            return;
+        }
+
         log.debug("[{}] reset() called - Connection object hashCode: {}",
                 sessionId, System.identityHashCode(connection));
 
@@ -217,6 +225,7 @@ public class BackendSessionImpl implements XABackendSession {
             throw new IllegalStateException("Cannot sanitize closed session");
         }
 
+        boolean sanitizationSuccessful = true;
         log.debug("[{}] sanitizeAfterTransaction() called - Connection object hashCode: {}",
                 sessionId, System.identityHashCode(connection));
 
@@ -246,6 +255,7 @@ public class BackendSessionImpl implements XABackendSession {
                             sessionId, defaultTransactionIsolation);
                 }
             } catch (SQLException e) {
+                sanitizationSuccessful = false;
                 log.warn("[{}] sanitizeAfterTransaction() - Error resetting transaction isolation: {}",
                         sessionId, e.getMessage());
                 // Don't throw - session can still be used
@@ -256,9 +266,11 @@ public class BackendSessionImpl implements XABackendSession {
         try {
             connection.clearWarnings();
         } catch (SQLException e) {
+            sanitizationSuccessful = false;
             log.warn("Error clearing warnings after sanitization: {}", e.getMessage());
         }
 
+        sanitizedAfterTransaction.set(sanitizationSuccessful);
         log.debug("Backend session sanitized successfully");
     }
 
@@ -275,6 +287,7 @@ public class BackendSessionImpl implements XABackendSession {
         if (connection == null) {
             throw new IllegalStateException("Session not opened");
         }
+        sanitizedAfterTransaction.set(false);
         return connection;
     }
 

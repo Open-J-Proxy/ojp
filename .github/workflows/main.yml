@@ -1205,7 +1205,36 @@ jobs:
 
       # Run DB2-specific tests with -DenableDb2Tests flag
       - name: Test (ojp-jdbc-driver) with DB2 enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
+          test_pid=$!
+          elapsed=0
+
+          while kill -0 "$test_pid" 2>/dev/null; do
+            sleep 10
+            elapsed=$((elapsed + 10))
+            if ! kill -0 "$test_pid" 2>/dev/null; then
+              break
+            fi
+            if [ $((elapsed % 300)) -ne 0 ]; then
+              continue
+            fi
+
+            echo "::group::DB2 test diagnostics $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            ps -eo pid,ppid,stat,etime,%cpu,%mem,args | grep -E '[m]aven|[s]urefire'
+            docker stats --no-stream ojp-server ojp-db2 || true
+            for pid in $(jcmd -l | awk '/classworlds.launcher.Launcher|surefire.booter.ForkedBooter/ {print $1}'); do
+              echo "Thread dump for Java process $pid"
+              jcmd "$pid" Thread.print -l || true
+            done
+            echo "Recent OJP server logs:"
+            docker logs --tail 200 ojp-server 2>&1 || true
+            echo "Recent DB2 logs:"
+            docker logs --tail 100 ojp-db2 2>&1 || true
+            echo "::endgroup::"
+          done
+
+          wait "$test_pid"
 
       - name: Generate DB2 mTLS test certificates
         if: ${{ matrix.java-version == 25 }}

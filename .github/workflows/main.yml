@@ -1288,10 +1288,10 @@ jobs:
           for node in 1 2; do
             if [ "$node" = 1 ]; then
               port=10591
-              metrics_port=9159
+              metrics_port=9161
             else
               port=10592
-              metrics_port=9160
+              metrics_port=9162
             fi
             docker run --detach --name "ojp-db2-mtls-server-$node" \
               --network host \

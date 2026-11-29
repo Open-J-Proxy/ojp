@@ -1231,6 +1231,12 @@ jobs:
             docker logs --tail 200 ojp-server 2>&1 || true
             echo "Recent DB2 logs:"
             docker logs --tail 100 ojp-db2 2>&1 || true
+            echo "DB2 lock waits, transactions, and applications:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2pd -db testdb -wlocks -transactions -applications" 2>&1 || true
+            echo "DB2 lock timeout configuration:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2 get db cfg for testdb" 2>&1 | grep -i LOCKTIMEOUT || true
             echo "::endgroup::"
           done
 

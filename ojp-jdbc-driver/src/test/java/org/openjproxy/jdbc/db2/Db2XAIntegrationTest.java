@@ -1,6 +1,5 @@
 package org.openjproxy.jdbc.db2;
 
-import com.ibm.db2.jcc.DB2XADataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,7 +9,6 @@ import org.openjproxy.jdbc.xa.OjpXADataSource;
 import javax.sql.XAConnection;
 import javax.transaction.xa.XAResource;
 import javax.transaction.xa.Xid;
-import java.net.URI;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -94,37 +92,11 @@ class Db2XAIntegrationTest {
     void testTwoPhaseCommitAndRecovery(String driverClass, String url, String user, String password) throws Exception {
         setUp(driverClass, url, user, password);
         OjpXADataSource dataSource = new OjpXADataSource(url, user, password);
-        verifyTwoPhaseCommitAndRecovery(dataSource.getXAConnection(user, password));
-    }
-
-    @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
-    void testDirectTwoPhaseCommitAndRecovery(String driverClass, String url, String user, String password)
-            throws Exception {
-        assumeFalse(isTestDisabled, "DB2 tests are disabled");
-        int db2UrlStart = url.indexOf("_db2:");
-        assertTrue(db2UrlStart >= 0, "Expected an OJP-wrapped DB2 URL");
-        this.url = "jdbc:" + url.substring(db2UrlStart + 1);
-        this.user = user;
-        this.password = password;
-        this.tableName = "DB2INST1.OJP_DB2_XA_" + UUID.randomUUID().toString().replace("-", "")
-                .substring(0, 20).toUpperCase();
-
-        Class.forName("com.ibm.db2.jcc.DB2Driver");
-        try (Connection setupConnection = DriverManager.getConnection(this.url, user, password);
-             Statement statement = setupConnection.createStatement()) {
-            statement.execute("CREATE TABLE " + tableName
-                    + " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
-        }
-
-        URI db2Uri = URI.create(this.url.substring("jdbc:".length()));
-        DB2XADataSource dataSource = new DB2XADataSource();
-        dataSource.setDriverType(4);
-        dataSource.setServerName(db2Uri.getHost());
-        dataSource.setPortNumber(db2Uri.getPort() < 0 ? 50000 : db2Uri.getPort());
-        dataSource.setDatabaseName(db2Uri.getPath().substring(1));
-        xaConnection = dataSource.getXAConnection(user, password);
-        connection = xaConnection.getConnection();
+        // With DB2 LUW 11.5.8 and JCC 11.5.9.0, scanning on the resource that prepared
+        // the branch caused commit(xid, false) to return successfully while the row
+        // remained invisible and the branch stayed prepared, holding locks. This was
+        // also reproduced directly against DB2 without OJP. Scan on a separate XA
+        // connection instead, and commit using the original resource.
         verifyTwoPhaseCommitAndRecovery(dataSource.getXAConnection(user, password));
     }
 

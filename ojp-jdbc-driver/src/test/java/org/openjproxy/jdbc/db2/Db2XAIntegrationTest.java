@@ -92,6 +92,15 @@ class Db2XAIntegrationTest {
     @ParameterizedTest
     @CsvFileSource(resources = "/db2_connection.csv")
     void testTwoPhaseCommitAndRecovery(String driverClass, String url, String user, String password) throws Exception {
+        setUp(driverClass, url, user, password);
+        OjpXADataSource dataSource = new OjpXADataSource(url, user, password);
+        verifyTwoPhaseCommitAndRecovery(dataSource.getXAConnection(user, password));
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/db2_connection.csv")
+    void testDirectTwoPhaseCommitAndRecovery(String driverClass, String url, String user, String password)
+            throws Exception {
         assumeFalse(isTestDisabled, "DB2 tests are disabled");
         int db2UrlStart = url.indexOf("_db2:");
         assertTrue(db2UrlStart >= 0, "Expected an OJP-wrapped DB2 URL");
@@ -116,23 +125,32 @@ class Db2XAIntegrationTest {
         dataSource.setDatabaseName(db2Uri.getPath().substring(1));
         xaConnection = dataSource.getXAConnection(user, password);
         connection = xaConnection.getConnection();
+        verifyTwoPhaseCommitAndRecovery(dataSource.getXAConnection(user, password));
+    }
+
+    private void verifyTwoPhaseCommitAndRecovery(XAConnection recoveryConnection) throws Exception {
         XAResource resource = xaConnection.getXAResource();
+        XAResource recoveryResource = recoveryConnection.getXAResource();
         Xid xid = xid(1, UUID.randomUUID().toString());
 
-        resource.start(xid, XAResource.TMNOFLAGS);
-        insert(1, "committed");
-        resource.end(xid, XAResource.TMSUCCESS);
-        assertEquals(XAResource.XA_OK, resource.prepare(xid), "A write transaction should prepare");
-
         try {
-            assertTrue(isRecovered(resource, xid), "The prepared XID should be visible in the recovery scan");
-            resource.commit(xid, false);
-            assertEquals(1, countRows(1), "Two-phase commit should persist its row");
-            assertFalse(isRecovered(resource, xid), "The committed XID should not remain prepared");
-        } finally {
-            if (isRecovered(resource, xid)) {
-                resource.rollback(xid);
+            resource.start(xid, XAResource.TMNOFLAGS);
+            insert(1, "committed");
+            resource.end(xid, XAResource.TMSUCCESS);
+            assertEquals(XAResource.XA_OK, resource.prepare(xid), "A write transaction should prepare");
+
+            try {
+                assertTrue(isRecovered(recoveryResource, xid), "The prepared XID should be visible in the recovery scan");
+                resource.commit(xid, false);
+                assertEquals(1, countRows(1), "Two-phase commit should persist its row");
+                assertFalse(isRecovered(recoveryResource, xid), "The committed XID should not remain prepared");
+            } finally {
+                if (isRecovered(recoveryResource, xid)) {
+                    resource.rollback(xid);
+                }
             }
+        } finally {
+            recoveryConnection.close();
         }
     }
 

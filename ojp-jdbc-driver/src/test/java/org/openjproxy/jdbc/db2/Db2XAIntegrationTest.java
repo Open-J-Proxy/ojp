@@ -127,8 +127,8 @@ class Db2XAIntegrationTest {
         try {
             assertTrue(isRecovered(resource, xid), "The prepared XID should be visible in the recovery scan");
             resource.commit(xid, false);
-            assertFalse(isRecovered(resource, xid), "The committed XID should not remain prepared");
             assertEquals(1, countRows(1), "Two-phase commit should persist its row");
+            assertFalse(isRecovered(resource, xid), "The committed XID should not remain prepared");
         } finally {
             if (isRecovered(resource, xid)) {
                 resource.rollback(xid);

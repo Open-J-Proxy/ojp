@@ -1246,7 +1246,30 @@ jobs:
             echo "::endgroup::"
           done
 
-          wait "$test_pid"
+          if wait "$test_pid"; then
+            exit 0
+          else
+            test_status=$?
+            echo "::group::DB2 diagnostics after JDBC test failure"
+            echo "Recent OJP server logs:"
+            docker logs --tail 500 ojp-server 2>&1 || true
+            echo "Recent DB2 logs:"
+            docker logs --tail 200 ojp-db2 2>&1 || true
+            echo "DB2 lock waits, transactions, and applications:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2pd -db testdb -wlocks -transactions -applications -dynamic" 2>&1 || true
+            echo "DB2 lock objects:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2pd -db testdb -locks showlocks" 2>&1 || true
+            echo "DB2 indoubt XA transactions:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2 list indoubt transactions" 2>&1 || true
+            echo "DB2 lock timeout configuration:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2 get db cfg for testdb" 2>&1 | grep -i LOCKTIMEOUT || true
+            echo "::endgroup::"
+            exit "$test_status"
+          fi
 
       - name: Generate DB2 mTLS test certificates
         if: ${{ matrix.java-version == 25 }}

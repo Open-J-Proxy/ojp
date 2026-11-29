@@ -1153,7 +1153,7 @@ jobs:
           fi
 
           docker exec ojp-db2 su - db2inst1 -c \
-            "db2 connect to testdb && db2 update db cfg for testdb using locktimeout 60 && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
+            "db2 update db cfg for testdb using locktimeout 60 deferred && db2 force applications all && db2 deactivate db testdb && db2 activate db testdb && db2 connect to testdb && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
           
           echo "DB2 initialization complete"
 

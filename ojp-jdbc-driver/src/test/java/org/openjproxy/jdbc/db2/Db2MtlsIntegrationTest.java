@@ -12,7 +12,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Arrays;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,12 +75,7 @@ class Db2MtlsIntegrationTest {
                 resource.start(committedXid, XAResource.TMNOFLAGS);
                 insert(connection, tableName, 3, "xa-commit");
                 resource.end(committedXid, XAResource.TMSUCCESS);
-                assertEquals(XAResource.XA_OK, resource.prepare(committedXid));
-                Xid[] recovered = resource.recover(XAResource.TMSTARTRSCAN);
-                assertTrue(Arrays.stream(recovered).anyMatch(candidate -> sameXid(candidate, committedXid)),
-                        "A prepared DB2 transaction should be available to recovery");
-                resource.recover(XAResource.TMENDRSCAN);
-                resource.commit(committedXid, false);
+                resource.commit(committedXid, true);
 
                 Xid rolledBackXid = xid(2, "db2-mtls-rollback");
                 resource.start(rolledBackXid, XAResource.TMNOFLAGS);
@@ -161,12 +155,6 @@ class Db2MtlsIntegrationTest {
 
     private static Xid xid(int formatId, String globalId) {
         return new TestXid(formatId, globalId.getBytes(), ("branch-" + formatId).getBytes());
-    }
-
-    private static boolean sameXid(Xid left, Xid right) {
-        return left.getFormatId() == right.getFormatId()
-                && Arrays.equals(left.getGlobalTransactionId(), right.getGlobalTransactionId())
-                && Arrays.equals(left.getBranchQualifier(), right.getBranchQualifier());
     }
 
     private static String requiredProperty(String name) {

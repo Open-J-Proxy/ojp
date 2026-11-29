@@ -1153,7 +1153,7 @@ jobs:
           fi
 
           docker exec ojp-db2 su - db2inst1 -c \
-            "db2 connect to testdb && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
+            "db2 connect to testdb && db2 update db cfg for testdb using locktimeout 60 && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
           
           echo "DB2 initialization complete"
 
@@ -1233,7 +1233,13 @@ jobs:
             docker logs --tail 100 ojp-db2 2>&1 || true
             echo "DB2 lock waits, transactions, and applications:"
             docker exec ojp-db2 su - db2inst1 -c \
-              "db2pd -db testdb -wlocks -transactions -applications" 2>&1 || true
+              "db2pd -db testdb -wlocks -transactions -applications -dynamic" 2>&1 || true
+            echo "DB2 lock objects:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2pd -db testdb -locks showlocks" 2>&1 || true
+            echo "DB2 indoubt XA transactions:"
+            docker exec ojp-db2 su - db2inst1 -c \
+              "db2 list indoubt transactions" 2>&1 || true
             echo "DB2 lock timeout configuration:"
             docker exec ojp-db2 su - db2inst1 -c \
               "db2 get db cfg for testdb" 2>&1 | grep -i LOCKTIMEOUT || true

@@ -12,6 +12,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -89,8 +90,8 @@ class Db2SessionAffinityIntegrationTest {
                 .substring(0, 16).toUpperCase();
 
         Class.forName("org.openjproxy.jdbc.Driver");
-        try (Connection connection = DriverManager.getConnection(url, user, password);
-             Statement statement = connection.createStatement()) {
+        Connection connection = DriverManager.getConnection(url, user, password);
+        try (Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
             statement.execute("DECLARE GLOBAL TEMPORARY TABLE SESSION." + tableName
                     + " (id INTEGER NOT NULL, label VARCHAR(100)) ON COMMIT PRESERVE ROWS NOT LOGGED");
@@ -117,6 +118,8 @@ class Db2SessionAffinityIntegrationTest {
                     () -> statement.executeQuery("SELECT label FROM SESSION." + tableName + " WHERE id = 1"),
                     "The sticky DB2 session must fail instead of rerouting to another healthy OJP server");
         }
+        assertThrows(SQLTransientConnectionException.class, connection::close,
+                "Closing must report that the stopped server cannot terminate the sticky session");
 
         try (Connection fallbackConnection = DriverManager.getConnection(
                 urlForEndpoint(url, "localhost:10592"), user, password);

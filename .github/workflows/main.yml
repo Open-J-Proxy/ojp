@@ -1223,7 +1223,7 @@ jobs:
             echo "::group::DB2 test diagnostics $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             ps -eo pid,ppid,stat,etime,%cpu,%mem,args | grep -E '[m]aven|[s]urefire'
             docker stats --no-stream ojp-server ojp-db2 || true
-            for pid in $(jcmd -l | awk '/classworlds.launcher.Launcher|surefire.booter.ForkedBooter/ {print $1}'); do
+            for pid in $(jcmd -l | awk '/classworlds.launcher.Launcher|surefirebooter|surefire\.booter\.ForkedBooter/ {print $1}'); do
               echo "Thread dump for Java process $pid"
               jcmd "$pid" Thread.print -l || true
             done

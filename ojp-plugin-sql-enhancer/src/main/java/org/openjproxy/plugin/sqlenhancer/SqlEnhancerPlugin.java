@@ -107,7 +107,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         try {
             EngineState state = acquireEngine(sql);
             try {
-                synchronized (state) {
+                synchronized (state.lock) {
                     if (state.closed) {
                         throw new SQLException("SQL enhancer is shutting down", "57014");
                     }
@@ -231,7 +231,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
             engines.clear();
         }
         remaining.forEach(state -> {
-            synchronized (state) {
+            synchronized (state.lock) {
                 state.closed = true;
                 state.engine.shutdown();
             }
@@ -241,6 +241,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
     }
 
     private static final class EngineState {
+        private final Object lock = new Object();
         private final SchemaCache cache;
         private final SchemaLoader loader;
         private final SqlEnhancerEngine engine;

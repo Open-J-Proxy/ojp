@@ -81,6 +81,8 @@ public class SessionManagerImpl implements SessionManager {
         }
     }
 
+    // Registration must share the session monitor used by termination and XA operations.
+    @SuppressWarnings("java:S2445")
     private SessionInfo registerSession(Session session) {
         SessionInfo info = session.getSessionInfo();
         if (sessionLifecycleObserver == null) {

@@ -1,6 +1,6 @@
 # Extension benchmark protocol
 
-This is a reproducible test setup, not a performance result. Run on dedicated machines with
+This is a reproducible test setup; the shared-host results below are not acceptance results. Run on dedicated machines with
 the same Java version, CPU limits, heap, GC, OJP settings, backend, dataset and client configuration.
 Record the commit, plugin layout fingerprint, hardware, JVM flags and workload with every result.
 
@@ -107,6 +107,22 @@ GC counts and pause totals cover the server lifetime.
 | No plugins 3 | 5823.57 | 1.081 / 3.323 / 6.745 | 91.8% | 323.9 | 199.1 | 146 / 962.0 |
 
 These are **inconclusive**, not acceptance results: the host was shared, the runs were shorter than
-the protocol above, and baseline p95 and p99 varied by more than 5% between repetitions. Active
-interceptors and enhancer profiles have not been measured. Repeat the full protocol on dedicated
-hardware before claiming the performance gate passes.
+the protocol above, and baseline p95 and p99 varied by more than 5% between repetitions.
+
+## Longer shared-host measurements
+
+The same setup was repeated with 30 seconds warmup and 120 seconds measurement per run. All
+requests succeeded. CPU, RSS, allocation and GC measurements use the same definitions as above.
+
+| Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| Baseline 1 | 6981.83 | 1.012 / 1.423 / 5.025 | 90.9% | 618.9 | 290.0 | 736 / 5889.9 |
+| No plugins 1 | 6693.73 | 1.040 / 1.506 / 5.485 | 92.4% | 603.6 | 278.9 | 704 / 6051.1 |
+| Baseline 2 | 6881.10 | 1.047 / 1.467 / 4.650 | 93.2% | 604.0 | 287.0 | 729 / 5771.0 |
+| No plugins 2 | 7033.76 | 1.025 / 1.429 / 4.357 | 94.5% | 601.4 | 296.5 | 748 / 6572.1 |
+| Baseline 3 | 7054.32 | 1.024 / 1.421 / 4.103 | 94.0% | 612.5 | 288.7 | 734 / 6692.0 |
+| No plugins 3 | 6887.75 | 1.044 / 1.451 / 4.517 | 94.2% | 596.8 | 287.3 | 724 / 6281.5 |
+
+These results are also **inconclusive**: baseline p99 varied by more than 20% and the host was
+shared. Active interceptors and enhancer profiles have not been measured. Repeat the protocol
+on dedicated hardware before claiming the performance gate passes.

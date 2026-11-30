@@ -269,11 +269,11 @@ class SqlEnhancerPluginTest {
         List<ColumnDescriptor> columns = List.of(new ColumnDescriptor("ID", Types.INTEGER, "INTEGER", true, 10, 0));
         SchemaDescriptor first = new SchemaDescriptor("TEST", "FIRST",
                 List.of(new TableDescriptor("TEST", "FIRST", "T_A", columns)));
-        SchemaDescriptor second = new SchemaDescriptor("TEST", "SECOND",
-                List.of(new TableDescriptor("TEST", "SECOND", "T_A", columns)));
+        SchemaDescriptor second = new SchemaDescriptor("TEST", "OTHER_SCHEMA",
+                List.of(new TableDescriptor("TEST", "OTHER_SCHEMA", "T_A", columns)));
         when(context.effectiveSql()).thenReturn("select id from t_a");
         when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "FIRST")),
-                Optional.of(new SchemaIdentity("TEST", "SECOND")), Optional.of(new SchemaIdentity("TEST", "FIRST")));
+                Optional.of(new SchemaIdentity("TEST", "OTHER_SCHEMA")), Optional.of(new SchemaIdentity("TEST", "FIRST")));
         when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(first), Optional.of(second),
                 Optional.of(first));
         AtomicReference<String> effective = new AtomicReference<>();
@@ -281,16 +281,27 @@ class SqlEnhancerPluginTest {
             effective.set(invocation.getArgument(0));
             return null;
         }).when(context).replaceSql(anyString());
-        try {
-            plugin.intercept(context, () -> { });
-            assertTrue(effective.get().contains("FIRST"));
-            plugin.intercept(context, () -> { });
-            assertTrue(effective.get().contains("SECOND"));
-            plugin.intercept(context, () -> { });
-            assertTrue(effective.get().contains("FIRST"));
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:cacheIsolation");
+             Statement statement = connection.createStatement()) {
+            statement.execute("create schema FIRST");
+            statement.execute("create schema OTHER_SCHEMA");
+            statement.execute("create table FIRST.T_A (ID integer)");
+            statement.execute("create table OTHER_SCHEMA.T_A (ID integer)");
+            statement.execute("insert into FIRST.T_A values (1)");
+            statement.execute("insert into OTHER_SCHEMA.T_A values (2)");
+            String[] schemas = {"FIRST", "OTHER_SCHEMA", "FIRST"};
+            int[] expected = {1, 2, 1};
+            for (int i = 0; i < schemas.length; i++) {
+                plugin.intercept(context, () -> { });
+                assertTrue(effective.get().contains(schemas[i]));
+                try (ResultSet result = statement.executeQuery(effective.get())) {
+                    assertTrue(result.next());
+                    assertEquals(expected[i], result.getInt(1));
+                }
+            }
             verify(context, times(3)).schemaMetadata(isNull(), isNull());
             verify(context, times(2)).requireMatchingExecutionSchema("TEST", "FIRST");
-            verify(context).requireMatchingExecutionSchema("TEST", "SECOND");
+            verify(context).requireMatchingExecutionSchema("TEST", "OTHER_SCHEMA");
         } finally {
             plugin.shutdown();
         }

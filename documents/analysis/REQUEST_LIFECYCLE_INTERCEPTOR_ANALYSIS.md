@@ -50,8 +50,10 @@ per-request failure policies or measured performance guarantee is provided. Opti
 explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
 fingerprint excludes all plugin-specific settings because those may contain secrets, so it
 cannot establish configuration or binary equality.
-Metadata caching across catalog/schema changes requires further work. The enhancer is experimental
-and its fallback cannot make arbitrary SQL rewrites safe.
+Metadata caching across catalog/schema changes requires further work. Metadata is read from the
+primary datasource before routing; a later execution connection or replica can have a different
+catalog or schema. The enhancer is experimental and its fallback cannot make arbitrary SQL rewrites
+safe; do not enable it where these contexts can differ.
 
 ## Purpose
 

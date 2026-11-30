@@ -227,7 +227,10 @@ requests rejection instead. The plugin also accepts `failOnValidationError` in i
 Enhancement is attempted on query requests without existing bindings, prepared statement identity
 or session, when a metadata snapshot can be acquired. Metadata uses a separate core-owned pooled
 connection and admission permit; it is unavailable in existing sessions and XA. Results are
-cached per connection identity and periodically refreshed. Unsupported transformations and, when
+cached per connection identity and periodically refreshed, but the cache does not distinguish
+catalog or schema changes. The metadata connection may also have a different catalog or schema
+from the execution connection, including a routed replica. Do not enable enhancement where these
+can differ. Unsupported transformations and, when
 fallback is enabled, unavailable metadata retain original SQL. Validate generated SQL and types
 against the target database; this feature is not recommended for production.
 

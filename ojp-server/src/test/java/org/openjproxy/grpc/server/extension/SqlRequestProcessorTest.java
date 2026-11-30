@@ -12,6 +12,7 @@ import org.openjproxy.extension.InterceptorChain;
 import org.openjproxy.extension.OjpPlugin;
 import org.openjproxy.extension.RequestContext;
 import org.openjproxy.extension.RequestInterceptor;
+import org.openjproxy.extension.RequestRejectedException;
 import org.openjproxy.extension.RequestCompletion;
 import org.openjproxy.extension.RequestCompletionListener;
 import org.openjproxy.extension.SqlRequestContext;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
+import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -90,6 +92,108 @@ class SqlRequestProcessorTest {
         return StatementRequest.newBuilder()
                 .setSession(SessionInfo.newBuilder().setConnHash("datasource"))
                 .setSql("select 1");
+    }
+
+    private static final class TestInterceptorPlugin implements OjpPlugin, RequestInterceptor {
+        private final String id;
+        private final RequestInterceptor interceptor;
+
+        private TestInterceptorPlugin(String id, RequestInterceptor interceptor) {
+            this.id = id;
+            this.interceptor = interceptor;
+        }
+
+        public String id() { return id; }
+        public String version() { return "1"; }
+        public int apiMajorVersion() { return API_MAJOR_VERSION; }
+        public void initialize(Map<String, String> config) { }
+        public void shutdown() { }
+        public void intercept(RequestContext context, InterceptorChain chain) throws Exception {
+            interceptor.intercept(context, chain);
+        }
+    }
+
+    private PluginConfiguration continueOnFailure(String id, int order) {
+        return new PluginConfiguration(id, true, order, Set.of(), Map.of(), false, Map.of(), true);
+    }
+
+    @Test
+    void shouldDiscardFailedInterceptorSqlAndSchemaChangesBeforeContinuing() throws Exception {
+        TestInterceptorPlugin upstream = new TestInterceptorPlugin("upstream", (context, chain) -> {
+            ((SqlRequestContext) context).replaceSql("select 2");
+            context.attributes().put("upstream", "preserved");
+            chain.proceed();
+        });
+        TestInterceptorPlugin failing = new TestInterceptorPlugin("optional", (context, chain) -> {
+            SqlRequestContext sql = (SqlRequestContext) context;
+            sql.replaceSql("select 3");
+            sql.requireMatchingExecutionSchema("catalog", "schema");
+            throw new IllegalStateException("plugin failure");
+        });
+        TestInterceptorPlugin downstream = new TestInterceptorPlugin("downstream", (context, chain) -> {
+            assertEquals("preserved", context.attributes().get("upstream"));
+            chain.proceed();
+        });
+        try (PluginManager manager = PluginManager.start(List.of(upstream, failing, downstream), List.of(
+                new PluginConfiguration("upstream", true, 0, Set.of(), Map.of()),
+                continueOnFailure("optional", 1),
+                new PluginConfiguration("downstream", true, 2, Set.of(), Map.of())))) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer, false,
+                    (effective, response, constraint) -> {
+                        assertEquals("select 2", effective.getSql());
+                        assertEquals(null, constraint);
+                        executions.incrementAndGet();
+                        response.onCompleted();
+                    });
+            assertEquals(1, executions.get());
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+        }
+    }
+
+    @Test
+    void shouldNeverContinueAfterRejectionCancellationOrAttributeAccess() throws Exception {
+        List<RequestInterceptor> failures = List.of(
+                (context, chain) -> { throw new RequestRejectedException("rejected"); },
+                (context, chain) -> { throw new SQLException("cancelled", "57014"); },
+                (context, chain) -> { throw new java.util.concurrent.CancellationException("cancelled"); },
+                (context, chain) -> {
+                    context.attributes().size();
+                    throw new IllegalStateException("attributes were accessed");
+                },
+                (context, chain) -> {
+                    context.attributes().put("value", new Object());
+                    throw new IllegalStateException("attributes may have changed");
+                },
+                (context, chain) -> { throw new AssertionError("nonfatal error"); });
+        for (RequestInterceptor failure : failures) {
+            TestInterceptorPlugin plugin = new TestInterceptorPlugin("optional", failure);
+            try (PluginManager manager = PluginManager.start(List.of(plugin), List.of(continueOnFailure("optional", 0)))) {
+                StreamObserver<OpResult> observer = mock(StreamObserver.class);
+                AtomicInteger executions = new AtomicInteger();
+                SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer,
+                        (effective, response) -> executions.incrementAndGet());
+                assertEquals(0, executions.get());
+                verify(observer).onError(any());
+            }
+        }
+    }
+
+    @Test
+    void shouldNeverRetryAfterContinuationFails() throws Exception {
+        TestInterceptorPlugin plugin = new TestInterceptorPlugin("optional", (context, chain) -> chain.proceed());
+        try (PluginManager manager = PluginManager.start(List.of(plugin), List.of(continueOnFailure("optional", 0)))) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer, (effective, response) -> {
+                executions.incrementAndGet();
+                throw new IllegalStateException("downstream failed");
+            });
+            assertEquals(1, executions.get());
+            verify(observer).onError(any());
+        }
     }
 
     @Test

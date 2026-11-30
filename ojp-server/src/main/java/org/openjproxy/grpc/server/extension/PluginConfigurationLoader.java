@@ -52,8 +52,13 @@ public final class PluginConfigurationLoader {
             if (!startupFailure.equalsIgnoreCase("fail") && !startupFailure.equalsIgnoreCase("disable")) {
                 throw new IllegalArgumentException("Invalid startup failure policy for plugin: " + id);
             }
+            String requestFailure = property(prefix + "requestFailure", "fail");
+            if (!requestFailure.equalsIgnoreCase("fail") && !requestFailure.equalsIgnoreCase("continue")) {
+                throw new IllegalArgumentException("Invalid request failure policy for plugin: " + id);
+            }
             configurations.add(new PluginConfiguration(id, Boolean.parseBoolean(enabledValue), order,
-                    datasources, properties, startupFailure.equalsIgnoreCase("disable"), overrides));
+                    datasources, properties, startupFailure.equalsIgnoreCase("disable"), overrides,
+                    requestFailure.equalsIgnoreCase("continue")));
         }
         return List.copyOf(configurations);
     }

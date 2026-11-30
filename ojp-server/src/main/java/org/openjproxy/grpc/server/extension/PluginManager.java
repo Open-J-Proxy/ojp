@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server.extension;
 
 import org.openjproxy.extension.OjpPlugin;
 import org.openjproxy.extension.RequestInterceptor;
+import org.openjproxy.extension.RequestRejectedException;
 import org.openjproxy.extension.RequestCompletionListener;
 import org.openjproxy.extension.SessionLifecycleEvent;
 import org.openjproxy.extension.SessionLifecycleListener;
@@ -25,7 +26,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.util.HexFormat;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -178,8 +181,9 @@ public final class PluginManager implements AutoCloseable {
                 active.add(configuration);
                 logger.info("Enabled plugin {} version {} order {}", plugin.id(), plugin.version(), configuration.order());
                 if (plugin instanceof RequestInterceptor interceptor) {
-                    interceptors.put(configuration, metrics == null ? interceptor
-                            : metrics.instrument(plugin.id(), interceptor));
+                    RequestInterceptor instrumented = metrics == null ? interceptor : metrics.instrument(plugin.id(), interceptor);
+                    interceptors.put(configuration, configuration.continueOnRequestFailure()
+                            ? continueBeforeProceed(plugin.id(), instrumented) : instrumented);
                 }
                 if (plugin instanceof RequestCompletionListener listener) {
                     listeners.put(configuration, listener);
@@ -222,6 +226,38 @@ public final class PluginManager implements AutoCloseable {
             shutdown(initialized, failure);
             throw failure;
         }
+    }
+
+    private static RequestInterceptor continueBeforeProceed(String id, RequestInterceptor interceptor) {
+        return (context, chain) -> {
+            if (!(context instanceof SqlExecutionContext sql)) {
+                interceptor.intercept(context, chain);
+                return;
+            }
+            SqlExecutionContext.Checkpoint checkpoint = sql.checkpoint();
+            boolean[] proceeded = new boolean[1];
+            try {
+                interceptor.intercept(context, () -> {
+                    proceeded[0] = true;
+                    chain.proceed();
+                });
+            } catch (RequestRejectedException rejection) {
+                throw rejection;
+            } catch (Exception failure) {
+                if (failure instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                    throw failure;
+                }
+                if (proceeded[0] || context.isCancelled() || Thread.currentThread().isInterrupted()
+                        || failure instanceof CancellationException
+                        || (failure instanceof SQLException exception && "57014".equals(exception.getSQLState()))
+                        || !sql.restoreIfSafe(checkpoint)) {
+                    throw failure;
+                }
+                logger.warn("Plugin {} failed before proceeding; continuing with its changes discarded", id, failure);
+                chain.proceed();
+            }
+        };
     }
 
     private static InterceptorExecutor executorFor(Map<PluginConfiguration, RequestInterceptor> interceptors,
@@ -329,6 +365,8 @@ public final class PluginManager implements AutoCloseable {
                 hashValue(digest, configuration.id());
                 hashValue(digest, available.get(configuration.id()).version());
                 hashValue(digest, Integer.toString(configuration.order()));
+                hashValue(digest, Boolean.toString(configuration.disableOnInitializationFailure()));
+                hashValue(digest, Boolean.toString(configuration.continueOnRequestFailure()));
                 List<String> datasources = configuration.datasources().stream().sorted().toList();
                 hashValue(digest, Integer.toString(datasources.size()));
                 datasources.forEach(value -> hashValue(digest, value));

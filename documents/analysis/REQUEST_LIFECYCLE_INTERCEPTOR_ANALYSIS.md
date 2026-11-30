@@ -51,8 +51,11 @@ compatibility-breaking mode, not a general database security sandbox or intercep
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
-classloader isolation, hot reload, comprehensive physical resource lifecycle events, configurable
-per-request failure policies or measured performance guarantee is provided. Optional plugins may
+classloader isolation, hot reload, comprehensive physical resource lifecycle events or measured
+performance guarantee is provided. Optional side-effect-free interceptors may continue on ordinary
+pre-continuation exceptions only when request attributes have not been accessed; SQL and execution
+schema changes are restored. Explicit rejection, cancellation and errors never trigger fallback;
+neither do failures after continuation, which cannot cause re-execution. Optional plugins may
 explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
 fingerprint excludes all plugin-specific settings because those may contain secrets, so it
 cannot establish configuration or binary equality.

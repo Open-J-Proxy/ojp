@@ -49,7 +49,7 @@ final class LegacyPluginConfiguration {
             properties.putAll(configuration.properties());
             result.add(new PluginConfiguration(SQL_ENHANCER, true, configuration.order(),
                     configuration.datasources(), properties, configuration.disableOnInitializationFailure(),
-                    configuration.datasourceOverrides()));
+                    configuration.datasourceOverrides(), configuration.continueOnRequestFailure()));
         }
         if (!found) {
             result.add(new PluginConfiguration(SQL_ENHANCER, true, 0, Set.of(), properties));

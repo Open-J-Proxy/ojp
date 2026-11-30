@@ -111,15 +111,22 @@ then rejects execution on a replica or with a different default catalog/schema.
 Multiple constraints must agree. This checks defaults, not search paths, privileges or metadata
 freshness, and is not a security sandbox.
 
-Nonfatal interceptor errors before execution reject the request; after a completed operation they
-are logged without changing its outcome. Fatal JVM errors and thread termination are not isolated.
+Interceptor errors before execution reject the request by default. An optional, side-effect-free
+interceptor can set `ojp.plugin.<id>.requestFailure=continue`: for an ordinary exception before
+`proceed`, core discards that interceptor's SQL and execution-schema changes and continues with
+the preceding interceptors' state. Explicit rejections, cancellation, interruption, errors,
+failures after `proceed`, and failures after accessing `attributes()` still reject. Attribute
+objects and external side effects cannot be rolled back, so never use this policy for a security
+or mandatory plugin, or for a plugin with side effects. The policy is per plugin, not per
+datasource. After a completed operation, interceptor failures are logged without changing its
+outcome. Fatal JVM errors and thread termination are not isolated.
 
 ### Requiring SQL interception
 
 Set `ojp.plugins.requireSqlInterception=true` (or `OJP_PLUGINS_REQUIRESQLINTERCEPTION=true`) to
 reject SQL requests for datasources without an active interceptor and restrict reflective resource
 calls globally. Startup fails if no interceptor is active or an enabled plugin uses
-`startupFailure=disable`. The default is `false`.
+`startupFailure=disable` or `requestFailure=continue`. The default is `false`.
 
 In this mode, reflective calls are rejected except unchained, argument-free `close` calls on
 registered statements, result sets or LOBs, and `cancel` or `clearBatch` calls on registered
@@ -224,7 +231,7 @@ For Docker, mount the JAR directory at `/opt/ojp/ojp-libs` and provide settings 
 the same environment variables in the container; mounting a directory replaces bundled files, so
 include any JDBC drivers and plugins needed by the deployment. Compare plugin IDs, versions, order
 and effective non-secret settings across every cluster node. Startup logs include a deterministic
-layout fingerprint over enabled IDs, versions, order and datasource selectors. Plugin-specific
+layout fingerprint over enabled IDs, versions, order, datasource selectors and failure policies. Plugin-specific
 settings are excluded because they may contain secrets; equal fingerprints therefore do not prove
 identical configurations or artifact contents. No distributed coordination is provided.
 

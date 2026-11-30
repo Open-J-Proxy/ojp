@@ -37,6 +37,7 @@ final class SqlExecutionContext implements SqlRequestContext {
     private ExecutionSchemaConstraint executionSchemaConstraint;
     private boolean frozen;
     private boolean active = true;
+    private int attributeAccesses;
 
     SqlExecutionContext(ActionContext context, StatementRequest request, String requestType,
                         String datasourceId, String datasourceName, String databaseType) {
@@ -99,6 +100,7 @@ final class SqlExecutionContext implements SqlRequestContext {
 
     @Override
     public Map<String, Object> attributes() {
+        attributeAccesses++;
         return attributes;
     }
 
@@ -147,6 +149,23 @@ final class SqlExecutionContext implements SqlRequestContext {
     ExecutionSchemaConstraint executionSchemaConstraint() {
         return executionSchemaConstraint;
     }
+
+    Checkpoint checkpoint() {
+        checkMutable();
+        return new Checkpoint(effectiveSql, executionSchemaConstraint, attributeAccesses);
+    }
+
+    boolean restoreIfSafe(Checkpoint checkpoint) {
+        checkMutable();
+        if (attributeAccesses != checkpoint.attributeAccesses()) {
+            return false;
+        }
+        effectiveSql = checkpoint.sql();
+        executionSchemaConstraint = checkpoint.constraint();
+        return true;
+    }
+
+    record Checkpoint(String sql, ExecutionSchemaConstraint constraint, int attributeAccesses) { }
 
     @Override
     public void replaceSql(String sql) {

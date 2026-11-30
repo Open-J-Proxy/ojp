@@ -454,6 +454,10 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                 .anyMatch(configuration -> configuration.enabled() && configuration.disableOnInitializationFailure())) {
             throw new IllegalArgumentException("Required SQL interception cannot disable plugins on initialization failure");
         }
+        if (required && configurations.stream()
+                .anyMatch(configuration -> configuration.enabled() && configuration.continueOnRequestFailure())) {
+            throw new IllegalArgumentException("Required SQL interception cannot continue after plugin failure");
+        }
         pluginManager = PluginManager.discover(configurations, Thread.currentThread().getContextClassLoader());
         if (required && !pluginManager.hasInterceptors()) {
             pluginManager.close();

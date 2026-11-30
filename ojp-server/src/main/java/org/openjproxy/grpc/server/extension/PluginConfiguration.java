@@ -11,16 +11,24 @@ import java.util.stream.Collectors;
 public record PluginConfiguration(String id, boolean enabled, int order,
                                   Set<String> datasources, Map<String, String> properties,
                                   boolean disableOnInitializationFailure,
-                                  Map<String, Map<String, String>> datasourceOverrides) {
+                                  Map<String, Map<String, String>> datasourceOverrides,
+                                  boolean continueOnRequestFailure) {
     public PluginConfiguration(String id, boolean enabled, int order,
                                Set<String> datasources, Map<String, String> properties) {
-        this(id, enabled, order, datasources, properties, false, Map.of());
+        this(id, enabled, order, datasources, properties, false, Map.of(), false);
     }
 
     public PluginConfiguration(String id, boolean enabled, int order,
                                Set<String> datasources, Map<String, String> properties,
                                boolean disableOnInitializationFailure) {
-        this(id, enabled, order, datasources, properties, disableOnInitializationFailure, Map.of());
+        this(id, enabled, order, datasources, properties, disableOnInitializationFailure, Map.of(), false);
+    }
+
+    public PluginConfiguration(String id, boolean enabled, int order,
+                               Set<String> datasources, Map<String, String> properties,
+                               boolean disableOnInitializationFailure,
+                               Map<String, Map<String, String>> datasourceOverrides) {
+        this(id, enabled, order, datasources, properties, disableOnInitializationFailure, datasourceOverrides, false);
     }
 
     public PluginConfiguration {

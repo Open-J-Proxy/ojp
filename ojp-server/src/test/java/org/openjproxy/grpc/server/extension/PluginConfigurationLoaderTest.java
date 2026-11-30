@@ -13,6 +13,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PluginConfigurationLoaderTest {
     @AfterEach
@@ -23,6 +24,7 @@ class PluginConfigurationLoaderTest {
         System.clearProperty("ojp.plugin.example.datasources");
         System.clearProperty("ojp.plugin.example.config");
         System.clearProperty("ojp.plugin.example.startupFailure");
+        System.clearProperty("ojp.plugin.example.requestFailure");
         System.clearProperty("ojp.plugin.example.datasourceOverrides");
         System.clearProperty("ojp.plugin.example.datasource.production.config");
         System.clearProperty("ojp.sql.enhancer.enabled");
@@ -53,6 +55,9 @@ class PluginConfigurationLoaderTest {
         System.setProperty("ojp.plugin.example.config", "");
         System.setProperty("ojp.plugin.example.startupFailure", "ignore");
         assertThrows(IllegalArgumentException.class, PluginConfigurationLoader::load);
+        System.setProperty("ojp.plugin.example.startupFailure", "fail");
+        System.setProperty("ojp.plugin.example.requestFailure", "ignore");
+        assertThrows(IllegalArgumentException.class, PluginConfigurationLoader::load);
     }
 
     @Test
@@ -69,6 +74,10 @@ class PluginConfigurationLoaderTest {
             System.setProperty("ojp.plugins", "example");
             System.setProperty("ojp.plugin.example.startupFailure", "disable");
             assertThrows(IllegalArgumentException.class, service::initializePlugins);
+            System.setProperty("ojp.plugin.example.startupFailure", "fail");
+            System.setProperty("ojp.plugin.example.requestFailure", "continue");
+            assertTrue(assertThrows(IllegalArgumentException.class, service::initializePlugins)
+                    .getMessage().contains("cannot continue"));
         } finally {
             service.shutdown();
         }
@@ -79,6 +88,13 @@ class PluginConfigurationLoaderTest {
         System.setProperty("ojp.plugins", "example");
         System.setProperty("ojp.plugin.example.startupFailure", "disable");
         assertEquals(true, PluginConfigurationLoader.load().get(0).disableOnInitializationFailure());
+    }
+
+    @Test
+    void shouldLoadExplicitRequestFailurePolicy() {
+        System.setProperty("ojp.plugins", "example");
+        System.setProperty("ojp.plugin.example.requestFailure", "continue");
+        assertEquals(true, PluginConfigurationLoader.load().get(0).continueOnRequestFailure());
     }
 
     @Test

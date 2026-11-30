@@ -78,6 +78,7 @@ class ExternalPluginIntegrationTest {
         String previousPlugins = System.getProperty("ojp.plugins");
         String previousDatasources = System.getProperty("ojp.plugin.external-rewrite.datasources");
         String previousConfig = System.getProperty("ojp.plugin.external-rewrite.config");
+        String previousRequestFailure = System.getProperty("ojp.plugin.external-rewrite.requestFailure");
         StatementServiceImpl service = null;
         Server server = null;
         ManagedChannel channel = null;
@@ -87,6 +88,7 @@ class ExternalPluginIntegrationTest {
             externalLoader = (URLClassLoader) Thread.currentThread().getContextClassLoader();
             System.setProperty("ojp.plugins", "external-rewrite");
             System.setProperty("ojp.plugin.external-rewrite.datasources", "production");
+            System.setProperty("ojp.plugin.external-rewrite.requestFailure", "continue");
             Path events = directory.resolve("sessions.txt");
             Path transactionEvents = directory.resolve("transactions.txt");
             Path resultSetEvents = directory.resolve("resultsets.txt");
@@ -111,6 +113,13 @@ class ExternalPluginIntegrationTest {
             OpResult result = results.next();
             assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
             SessionInfo session = result.getSession();
+            OpResult fallback = client.executeQuery(StatementRequest.newBuilder().setSession(session)
+                    .setSql("select 12").build()).next();
+            assertEquals(12, fallback.getQueryResult().getRows(0).getColumns(0).getIntValue());
+            client.callResource(CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_RESULT_SET)
+                    .setResourceUUID(fallback.getQueryResult().getResultSetUUID())
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE)).build());
             SessionInfo mismatched = session.toBuilder().setConnHash("unscoped-datasource").build();
             assertThrows(io.grpc.StatusRuntimeException.class, () -> client.executeQuery(
                     StatementRequest.newBuilder().setSession(mismatched).setSql("select 1").build()).next());
@@ -321,6 +330,11 @@ class ExternalPluginIntegrationTest {
                     System.clearProperty("ojp.plugin.external-rewrite.config");
                 } else {
                     System.setProperty("ojp.plugin.external-rewrite.config", previousConfig);
+                }
+                if (previousRequestFailure == null) {
+                    System.clearProperty("ojp.plugin.external-rewrite.requestFailure");
+                } else {
+                    System.setProperty("ojp.plugin.external-rewrite.requestFailure", previousRequestFailure);
                 }
                 if (service != null) {
                     closeTestPools(service);

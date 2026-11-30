@@ -61,10 +61,11 @@ fingerprint excludes all plugin-specific settings because those may contain secr
 cannot establish configuration or binary equality.
 The enhancer requires transformed SQL to execute on the primary datasource with the same default
 catalog and schema as its snapshot; mismatches and replica routing are rejected before execution.
-Its cache is still keyed by connection identity, not catalog/schema, so a change can cause
-rejections until refresh or eviction. Matching defaults do not establish equal search paths, roles,
-permissions or metadata. The enhancer remains experimental, and its fallback cannot make arbitrary
-SQL rewrites safe.
+For each eligible query, the enhancer checks the default catalog/schema through a separate pooled
+connection and refreshes its per-datasource snapshot and SQL cache when that identity changes.
+An identity mismatch between metadata and execution connections can still cause rejection. Matching
+defaults do not establish equal search paths, roles, permissions or metadata. The enhancer remains
+experimental, and its fallback cannot make arbitrary SQL rewrites safe.
 
 ## Purpose
 

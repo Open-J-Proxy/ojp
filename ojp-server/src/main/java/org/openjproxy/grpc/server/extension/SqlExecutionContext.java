@@ -5,6 +5,7 @@ import io.grpc.Context;
 import io.grpc.Deadline;
 import org.openjproxy.extension.SqlRequestContext;
 import org.openjproxy.extension.SchemaDescriptor;
+import org.openjproxy.extension.SchemaIdentity;
 import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.grpc.server.utils.StatementRequestValidator;
 
@@ -131,6 +132,12 @@ final class SqlExecutionContext implements SqlRequestContext {
     public Optional<SchemaDescriptor> schemaMetadata(String catalog, String schema) throws SQLException {
         checkMutable();
         return metadataReader.load(catalog, schema);
+    }
+
+    @Override
+    public Optional<SchemaIdentity> defaultSchemaIdentity() throws SQLException {
+        checkMutable();
+        return metadataReader.defaultIdentity();
     }
 
     @Override

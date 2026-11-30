@@ -108,6 +108,8 @@ cover reflective execution.
 An interceptor using a metadata snapshot can call
 `requireMatchingExecutionSchema(snapshot.catalog(), snapshot.schema())` before proceeding. Core
 then rejects execution on a replica or with a different default catalog/schema.
+`defaultSchemaIdentity()` can check whether cached metadata still matches the default observed on
+a separate core-owned connection. It is not a guarantee about the eventual execution connection.
 Multiple constraints must agree. This checks defaults, not search paths, privileges or metadata
 freshness, and is not a security sandbox. Catalog or schema may be null for drivers that use
 only one of them; both cannot be null. If the connection has no catalog and the driver reports
@@ -266,12 +268,14 @@ validation. This setting is global and cannot be overridden per datasource.
 
 Enhancement is attempted on query requests without existing bindings, prepared statement identity
 or session, when a metadata snapshot can be acquired. Metadata uses a separate core-owned pooled
-connection and admission permit; it is unavailable in existing sessions and XA. Results are
-cached per connection identity and periodically refreshed. For transformed SQL, the enhancer
+connection and admission permit; it is unavailable in existing sessions and XA. For each eligible
+query, the enhancer acquires a connection and permit to check the current default catalog/schema.
+Cached metadata is refreshed when this identity changes or the refresh interval expires. If a
+separate metadata connection reports a different default, the snapshot is not used. For transformed SQL, the enhancer
 requires the execution connection's default catalog and schema to match the snapshot and rejects
 replica-routed execution with SQLState `0A000`. A mismatch is rejected rather than executing a
-rewrite based on the wrong schema. The cache does not distinguish catalog or schema changes, so
-such requests may fail until refresh or eviction. Matching defaults do not prove identical search
+rewrite based on the wrong schema. Differing defaults among pooled connections can still cause
+rejections. Matching defaults do not prove identical search
 paths, roles, permissions or metadata; use only where these are consistent. Unsupported
 transformations and, when fallback is enabled, unavailable metadata retain original SQL. Validate
 generated SQL and types against the target database; this feature is not recommended for production.

@@ -5,6 +5,7 @@ import org.openjproxy.extension.ColumnDescriptor;
 import org.openjproxy.extension.OjpPlugin;
 import org.openjproxy.extension.RequestRejectedException;
 import org.openjproxy.extension.SchemaDescriptor;
+import org.openjproxy.extension.SchemaIdentity;
 import org.openjproxy.extension.SqlRequestContext;
 import org.openjproxy.extension.TableDescriptor;
 
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -56,6 +58,7 @@ class SqlEnhancerPluginTest {
             when(context.sessionId()).thenReturn("");
             when(context.effectiveSql()).thenReturn("select id from t_a");
             when(context.canReplaceSql()).thenReturn(true);
+            when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("PLUGIN", "PUBLIC")));
             SchemaDescriptor schema = new SchemaDescriptor("PLUGIN", "PUBLIC", List.of(
                     new TableDescriptor("PLUGIN", "PUBLIC", "T_A",
                             List.of(new ColumnDescriptor("ID", Types.INTEGER, "INTEGER", true, 10, 0)))));
@@ -108,6 +111,7 @@ class SqlEnhancerPluginTest {
         when(context.sessionId()).thenReturn("");
         when(context.effectiveSql()).thenReturn("select id from t_a");
         when(context.canReplaceSql()).thenReturn(true);
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("catalog_name", null)));
         when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
                 new SchemaDescriptor("catalog_name", null, List.of(
                         new TableDescriptor("catalog_name", null, "T_A",
@@ -163,6 +167,7 @@ class SqlEnhancerPluginTest {
         when(context.sessionId()).thenReturn("");
         when(context.effectiveSql()).thenReturn("select id from t_a");
         when(context.canReplaceSql()).thenReturn(true);
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "PUBLIC")));
         when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
                 new SchemaDescriptor("TEST", "PUBLIC", List.of(new TableDescriptor("TEST", "PUBLIC", "T_A",
                         List.of(new ColumnDescriptor("ID", Types.INTEGER, "INTEGER", true, 10, 0)))))));
@@ -191,6 +196,7 @@ class SqlEnhancerPluginTest {
             plugin.intercept(context, () -> executed.set(true));
             assertTrue(executed.get());
             verify(context, times(0)).schemaMetadata(isNull(), isNull());
+            verify(context, times(0)).defaultSchemaIdentity();
             verify(context, times(0)).replaceSql(anyString());
         } finally {
             plugin.shutdown();
@@ -206,8 +212,24 @@ class SqlEnhancerPluginTest {
         when(context.datasourceId()).thenReturn("datasource");
         when(context.sessionId()).thenReturn("");
         when(context.canReplaceSql()).thenReturn(true);
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "PUBLIC")));
         when(context.isCancelled()).thenReturn(true);
         when(context.schemaMetadata(isNull(), isNull())).thenThrow(new SQLException("cancelled", "57014"));
+        AtomicBoolean executed = new AtomicBoolean();
+        try {
+            assertThrows(SQLException.class, () -> plugin.intercept(context, () -> executed.set(true)));
+            assertEquals(false, executed.get());
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
+    void shouldNotFallBackAfterIdentityReadIsCancelled() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE"));
+        SqlRequestContext context = metadataContext("datasource");
+        when(context.defaultSchemaIdentity()).thenThrow(new SQLException("cancelled", "57014"));
         AtomicBoolean executed = new AtomicBoolean();
         try {
             assertThrows(SQLException.class, () -> plugin.intercept(context, () -> executed.set(true)));
@@ -234,6 +256,78 @@ class SqlEnhancerPluginTest {
             verify(first, times(1)).schemaMetadata(isNull(), isNull());
             verify(second, times(2)).schemaMetadata(isNull(), isNull());
             verify(third, times(1)).schemaMetadata(isNull(), isNull());
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
+    void shouldReloadCachedMetadataWhenDefaultSchemaChanges() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE", "dialect", "H2"));
+        SqlRequestContext context = metadataContext("datasource");
+        List<ColumnDescriptor> columns = List.of(new ColumnDescriptor("ID", Types.INTEGER, "INTEGER", true, 10, 0));
+        SchemaDescriptor first = new SchemaDescriptor("TEST", "FIRST",
+                List.of(new TableDescriptor("TEST", "FIRST", "T_A", columns)));
+        SchemaDescriptor second = new SchemaDescriptor("TEST", "SECOND",
+                List.of(new TableDescriptor("TEST", "SECOND", "T_A", columns)));
+        when(context.effectiveSql()).thenReturn("select id from t_a");
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "FIRST")),
+                Optional.of(new SchemaIdentity("TEST", "SECOND")), Optional.of(new SchemaIdentity("TEST", "FIRST")));
+        when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(first), Optional.of(second),
+                Optional.of(first));
+        AtomicReference<String> effective = new AtomicReference<>();
+        doAnswer(invocation -> {
+            effective.set(invocation.getArgument(0));
+            return null;
+        }).when(context).replaceSql(anyString());
+        try {
+            plugin.intercept(context, () -> { });
+            assertTrue(effective.get().contains("FIRST"));
+            plugin.intercept(context, () -> { });
+            assertTrue(effective.get().contains("SECOND"));
+            plugin.intercept(context, () -> { });
+            assertTrue(effective.get().contains("FIRST"));
+            verify(context, times(3)).schemaMetadata(isNull(), isNull());
+            verify(context, times(2)).requireMatchingExecutionSchema("TEST", "FIRST");
+            verify(context).requireMatchingExecutionSchema("TEST", "SECOND");
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
+    void shouldNotUseSnapshotFromAnotherDefaultSchema() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE", "schemaFallback", "false"));
+        SqlRequestContext context = metadataContext("datasource");
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "FIRST")));
+        when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
+                new SchemaDescriptor("TEST", "SECOND", List.of())));
+        AtomicBoolean executed = new AtomicBoolean();
+        try {
+            assertThrows(SQLException.class, () -> plugin.intercept(context, () -> executed.set(true)));
+            assertEquals(false, executed.get());
+            verify(context, times(0)).replaceSql(anyString());
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
+    void shouldPassThroughWhenSchemaChangesDuringMetadataLoadingAndFallbackIsEnabled() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE"));
+        SqlRequestContext context = metadataContext("datasource");
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "FIRST")));
+        when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
+                new SchemaDescriptor("TEST", "SECOND", List.of())));
+        AtomicBoolean executed = new AtomicBoolean();
+        try {
+            plugin.intercept(context, () -> executed.set(true));
+            assertTrue(executed.get());
+            verify(context, times(0)).replaceSql(anyString());
+            verify(context, times(0)).requireMatchingExecutionSchema(any(), any());
         } finally {
             plugin.shutdown();
         }
@@ -289,6 +383,7 @@ class SqlEnhancerPluginTest {
         when(context.sessionId()).thenReturn("");
         when(context.canReplaceSql()).thenReturn(true);
         when(context.effectiveSql()).thenReturn("select 1");
+        when(context.defaultSchemaIdentity()).thenReturn(Optional.of(new SchemaIdentity("TEST", "PUBLIC")));
         when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
                 new SchemaDescriptor("TEST", "PUBLIC", List.of())));
         return context;

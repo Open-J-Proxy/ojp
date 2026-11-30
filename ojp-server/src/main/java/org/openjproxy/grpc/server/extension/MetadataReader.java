@@ -4,6 +4,7 @@ import com.openjproxy.grpc.StatementRequest;
 import io.grpc.Context;
 import org.openjproxy.extension.ColumnDescriptor;
 import org.openjproxy.extension.SchemaDescriptor;
+import org.openjproxy.extension.SchemaIdentity;
 import org.openjproxy.extension.TableDescriptor;
 import org.openjproxy.grpc.server.AdmissionControlManager;
 import org.openjproxy.grpc.server.action.ActionContext;
@@ -33,6 +34,20 @@ final class MetadataReader {
     }
 
     Optional<SchemaDescriptor> load(String catalog, String schema) throws SQLException {
+        return withConnection(connection -> loadFromConnection(connection, catalog, schema));
+    }
+
+    Optional<SchemaIdentity> defaultIdentity() throws SQLException {
+        return withConnection(connection -> {
+            String catalog = connection.getCatalog();
+            String schema = connection.getSchema();
+            checkCancellation();
+            return catalog == null && schema == null ? Optional.empty()
+                    : Optional.of(new SchemaIdentity(catalog, schema));
+        });
+    }
+
+    private <T> Optional<T> withConnection(ConnectionReader<T> reader) throws SQLException {
         if (request.getSession().getIsXA() || !request.getSession().getSessionUUID().isBlank()) {
             return Optional.empty();
         }
@@ -49,7 +64,10 @@ final class MetadataReader {
         AdmissionControlManager.SessionPermit permit = manager.acquireSessionPermit(connHash);
         try {
             checkCancellation();
-            return loadFromDatasource(dataSource, catalog, schema);
+            try (Connection connection = dataSource.getConnection()) {
+                checkCancellation();
+                return reader.read(connection);
+            }
         } finally {
             if (permit != null) {
                 permit.release();
@@ -57,35 +75,37 @@ final class MetadataReader {
         }
     }
 
-    private Optional<SchemaDescriptor> loadFromDatasource(DataSource dataSource, String catalog, String schema)
+    private Optional<SchemaDescriptor> loadFromConnection(Connection connection, String catalog, String schema)
             throws SQLException {
-        try (Connection connection = dataSource.getConnection()) {
-            checkCancellation();
-            String actualCatalog = catalog == null ? connection.getCatalog() : catalog;
-            String actualSchema = schema == null ? connection.getSchema() : schema;
-            if (actualCatalog == null && actualSchema == null) {
-                return Optional.empty();
-            }
-            DatabaseMetaData metadata = connection.getMetaData();
-            boolean matchCatalog = actualCatalog != null || metadata.supportsCatalogsInTableDefinitions();
-            List<TableDescriptor> tables = new ArrayList<>();
-            try (ResultSet results = metadata.getTables(actualCatalog, pattern(metadata, actualSchema),
-                    null, new String[]{"TABLE"})) {
-                while (results.next()) {
-                    checkCancellation();
-                    String tableCatalog = results.getString("TABLE_CAT");
-                    String tableSchema = results.getString("TABLE_SCHEM");
-                    String tableName = results.getString("TABLE_NAME");
-                    if (!Objects.equals(actualSchema, tableSchema)
-                            || (matchCatalog && !Objects.equals(actualCatalog, tableCatalog))) {
-                        continue;
-                    }
-                    List<ColumnDescriptor> columns = readColumns(metadata, tableCatalog, tableSchema, tableName);
-                    tables.add(new TableDescriptor(tableCatalog, tableSchema, tableName, columns));
-                }
-            }
-            return Optional.of(new SchemaDescriptor(actualCatalog, actualSchema, tables));
+        String actualCatalog = catalog == null ? connection.getCatalog() : catalog;
+        String actualSchema = schema == null ? connection.getSchema() : schema;
+        if (actualCatalog == null && actualSchema == null) {
+            return Optional.empty();
         }
+        DatabaseMetaData metadata = connection.getMetaData();
+        boolean matchCatalog = actualCatalog != null || metadata.supportsCatalogsInTableDefinitions();
+        List<TableDescriptor> tables = new ArrayList<>();
+        try (ResultSet results = metadata.getTables(actualCatalog, pattern(metadata, actualSchema),
+                null, new String[]{"TABLE"})) {
+            while (results.next()) {
+                checkCancellation();
+                String tableCatalog = results.getString("TABLE_CAT");
+                String tableSchema = results.getString("TABLE_SCHEM");
+                String tableName = results.getString("TABLE_NAME");
+                if (!Objects.equals(actualSchema, tableSchema)
+                        || (matchCatalog && !Objects.equals(actualCatalog, tableCatalog))) {
+                    continue;
+                }
+                List<ColumnDescriptor> columns = readColumns(metadata, tableCatalog, tableSchema, tableName);
+                tables.add(new TableDescriptor(tableCatalog, tableSchema, tableName, columns));
+            }
+        }
+        return Optional.of(new SchemaDescriptor(actualCatalog, actualSchema, tables));
+    }
+
+    @FunctionalInterface
+    private interface ConnectionReader<T> {
+        Optional<T> read(Connection connection) throws SQLException;
     }
 
     private List<ColumnDescriptor> readColumns(DatabaseMetaData metadata, String catalog, String schema, String table)

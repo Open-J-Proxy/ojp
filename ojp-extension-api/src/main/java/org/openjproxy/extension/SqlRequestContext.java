@@ -24,6 +24,17 @@ public interface SqlRequestContext extends RequestContext {
     boolean canReplaceSql();
 
     /**
+     * Reads the default catalog and schema through a separate core-owned connection.
+     * Empty means the identity is unavailable. It may differ from the eventual
+     * execution connection; use {@link #requireMatchingExecutionSchema} before
+     * executing a metadata-dependent transformation. This method is valid only
+     * before proceeding, on the request thread.
+     */
+    default Optional<SchemaIdentity> defaultSchemaIdentity() throws SQLException {
+        return Optional.empty();
+    }
+
+    /**
      * Loads a metadata snapshot through core-owned resources. Null catalog or
      * schema selects the connection default. Empty means metadata is unavailable
      * for this request; database failures are reported as SQL exceptions.

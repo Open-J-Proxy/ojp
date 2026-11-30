@@ -207,6 +207,7 @@ class SqlRequestProcessorTest {
         assertThrows(IllegalArgumentException.class, () -> sql.requireMatchingExecutionSchema("catalog", "other"));
         sql.effectiveRequest(request);
         assertThrows(IllegalStateException.class, () -> sql.requireMatchingExecutionSchema("catalog", "schema"));
+        assertThrows(IllegalStateException.class, sql::defaultSchemaIdentity);
     }
 
     @Test

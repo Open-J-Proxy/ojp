@@ -6,6 +6,7 @@ import org.openjproxy.extension.RequestContext;
 import org.openjproxy.extension.RequestInterceptor;
 import org.openjproxy.extension.RequestRejectedException;
 import org.openjproxy.extension.SchemaDescriptor;
+import org.openjproxy.extension.SchemaIdentity;
 import org.openjproxy.extension.SqlRequestContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
@@ -186,23 +188,33 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
     }
 
     private boolean loadSchemaIfNeeded(EngineState state, SqlRequestContext context) throws SQLException {
-        if (state.cache.getSchema(false) != null && !state.cache.needsRefresh(state.settings.refreshMillis)) {
-            return true;
-        }
         try {
+            Optional<SchemaIdentity> identity = context.defaultSchemaIdentity();
+            if (identity.isEmpty()) {
+                throw new SQLException("Default schema identity is unavailable for SQL enhancement");
+            }
+            SchemaIdentity current = identity.get();
+            SchemaMetadata cached = state.cache.getSchema(false);
+            if (cached != null && Objects.equals(cached.getCatalogName(), current.catalog())
+                    && Objects.equals(cached.getSchemaName(), current.schema())
+                    && !state.cache.needsRefresh(state.settings.refreshMillis)) {
+                return true;
+            }
             Optional<SchemaDescriptor> metadata = context.schemaMetadata(null, null);
             if (metadata.isEmpty()) {
-                if (!state.settings.schemaFallback) {
-                    throw new SQLException("Schema metadata is unavailable for SQL enhancement");
-                }
-                logger.warn("Schema metadata unavailable; using original SQL");
-                return false;
+                throw new SQLException("Schema metadata is unavailable for SQL enhancement");
             }
-            state.cache.updateSchema(state.loader.loadSchema(metadata.get()));
+            SchemaDescriptor snapshot = metadata.get();
+            if (!Objects.equals(snapshot.catalog(), current.catalog())
+                    || !Objects.equals(snapshot.schema(), current.schema())) {
+                throw new SQLException("Default schema changed while loading SQL enhancement metadata");
+            }
+            state.cache.updateSchema(state.loader.loadSchema(snapshot));
             state.engine.clearCache();
             return true;
         } catch (SQLException exception) {
-            if (!state.settings.schemaFallback || context.isCancelled()) {
+            if (!state.settings.schemaFallback || context.isCancelled() || Thread.currentThread().isInterrupted()
+                    || "57014".equals(exception.getSQLState())) {
                 throw exception;
             }
             logger.warn("Schema metadata loading failed; using original SQL", exception);

@@ -6,6 +6,7 @@ import io.grpc.Context;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.openjproxy.extension.SchemaDescriptor;
+import org.openjproxy.extension.SchemaIdentity;
 import org.openjproxy.grpc.server.AdmissionControlManager;
 import org.openjproxy.grpc.server.action.ActionContext;
 
@@ -75,9 +76,35 @@ class MetadataReaderTest {
     void shouldAvoidMetadataAcquisitionForExistingSessionOrXa() throws Exception {
         ActionContext context = mock(ActionContext.class);
         assertFalse(new MetadataReader(context, request("existing"), Context.current()).load(null, null).isPresent());
+        assertFalse(new MetadataReader(context, request("existing"), Context.current()).defaultIdentity().isPresent());
         StatementRequest xa = request("").toBuilder()
                 .setSession(SessionInfo.newBuilder().setConnHash("datasource").setIsXA(true)).build();
         assertFalse(new MetadataReader(context, xa, Context.current()).load(null, null).isPresent());
+        assertFalse(new MetadataReader(context, xa, Context.current()).defaultIdentity().isPresent());
+        verifyNoInteractions(context);
+    }
+
+    @Test
+    void shouldReadDefaultIdentityWithoutLoadingMetadataAndReleaseResources() throws Exception {
+        DataSource pool = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        when(pool.getConnection()).thenReturn(connection);
+        when(connection.getCatalog()).thenReturn("catalog");
+        AdmissionControlManager manager = mock(AdmissionControlManager.class);
+        AdmissionControlManager.SessionPermit permit = mock(AdmissionControlManager.SessionPermit.class);
+        when(manager.acquireSessionPermit("datasource")).thenReturn(permit);
+        ActionContext context = mock(ActionContext.class);
+        when(context.getDatasourceMap()).thenReturn(Map.of("datasource", pool));
+        when(context.getAdmissionControlManagers()).thenReturn(Map.of("datasource", manager));
+
+        SchemaIdentity identity = new MetadataReader(context, request(""), Context.current())
+                .defaultIdentity().orElseThrow();
+
+        assertEquals("catalog", identity.catalog());
+        assertEquals(null, identity.schema());
+        verify(connection).close();
+        verify(permit).release();
+        verify(connection, org.mockito.Mockito.never()).getMetaData();
     }
 
     @Test

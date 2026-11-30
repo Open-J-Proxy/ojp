@@ -210,6 +210,15 @@ class SqlRequestProcessorTest {
     }
 
     @Test
+    void shouldAllowCatalogOnlyExecutionConstraints() {
+        SqlExecutionContext sql = new SqlExecutionContext(context(), request().build(), "QUERY",
+                "datasource", "configured-datasource", "MYSQL");
+        sql.requireMatchingExecutionSchema("catalog", null);
+        assertEquals(new ExecutionSchemaConstraint("catalog", null), sql.executionSchemaConstraint());
+        assertThrows(IllegalArgumentException.class, () -> sql.requireMatchingExecutionSchema(null, null));
+    }
+
+    @Test
     void shouldPassEffectiveSqlToActionBeforeExecution() throws Exception {
         try (PluginManager manager = manager()) {
             StreamObserver<OpResult> observer = mock(StreamObserver.class);

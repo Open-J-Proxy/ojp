@@ -34,7 +34,8 @@ public interface SqlRequestContext extends RequestContext {
     /**
      * Requires execution on the primary datasource with the same default catalog
      * and schema as the supplied metadata. Core rejects the request before SQL
-     * execution if it cannot establish that match. Call before proceeding.
+     * execution if it cannot establish that match. Either value may be null,
+     * but not both. Call before proceeding.
      */
     void requireMatchingExecutionSchema(String catalog, String schema);
 

@@ -109,7 +109,10 @@ An interceptor using a metadata snapshot can call
 `requireMatchingExecutionSchema(snapshot.catalog(), snapshot.schema())` before proceeding. Core
 then rejects execution on a replica or with a different default catalog/schema.
 Multiple constraints must agree. This checks defaults, not search paths, privileges or metadata
-freshness, and is not a security sandbox.
+freshness, and is not a security sandbox. Catalog or schema may be null for drivers that use
+only one of them; both cannot be null. If the connection has no catalog and the driver reports
+that catalogs are not supported in table definitions, metadata may contain a placeholder catalog;
+tables are selected by schema and columns are matched to each table's reported identity.
 
 Interceptor errors before execution reject the request by default. An optional, side-effect-free
 interceptor can set `ojp.plugin.<id>.requestFailure=continue`: for an ordinary exception before

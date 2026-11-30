@@ -99,6 +99,35 @@ class SqlEnhancerPluginTest {
     }
 
     @Test
+    void shouldUseCatalogAsSchemaForCatalogOnlyDatabase() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE", "dialect", "MYSQL"));
+        SqlRequestContext context = mock(SqlRequestContext.class);
+        when(context.requestType()).thenReturn("QUERY");
+        when(context.datasourceId()).thenReturn("mysql");
+        when(context.sessionId()).thenReturn("");
+        when(context.effectiveSql()).thenReturn("select id from t_a");
+        when(context.canReplaceSql()).thenReturn(true);
+        when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
+                new SchemaDescriptor("catalog_name", null, List.of(
+                        new TableDescriptor("catalog_name", null, "T_A",
+                                List.of(new ColumnDescriptor("ID", Types.INTEGER, "INTEGER", true, 10, 0)))))));
+        AtomicReference<String> effective = new AtomicReference<>();
+        doAnswer(invocation -> {
+            effective.set(invocation.getArgument(0));
+            return null;
+        }).when(context).replaceSql(anyString());
+        try {
+            plugin.intercept(context, () -> { });
+            verify(context).requireMatchingExecutionSchema("catalog_name", null);
+            assertTrue(effective.get().contains("catalog_name"));
+            assertTrue(!effective.get().contains("default"));
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
     void shouldApplyDatasourceSpecificValidationPolicy() throws Exception {
         SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
         plugin.initialize(Map.of("failOnValidationError", "false"),

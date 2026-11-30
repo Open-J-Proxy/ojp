@@ -176,10 +176,11 @@ public class RelationalAlgebraConverter {
                 if (metadata != null && !metadata.getTables().isEmpty()) {
                     log.debug("Using real schema with {} tables", metadata.getTables().size());
                     org.apache.calcite.schema.Schema realSchema = schemaFactory.createSchema(metadata);
-                    // Use the actual schema name from metadata (e.g., "public" for PostgreSQL)
-                    // Fall back to "default" if schema name is not available
+                    // Catalog-only databases such as MySQL qualify tables with the catalog.
                     String schemaName = (metadata.getSchemaName() != null && !metadata.getSchemaName().isEmpty())
-                                        ? metadata.getSchemaName() : "default";
+                                        ? metadata.getSchemaName()
+                                        : (metadata.getCatalogName() != null && !metadata.getCatalogName().isEmpty())
+                                                ? metadata.getCatalogName() : "default";
                     defaultSchema = rootSchema.add(schemaName, realSchema);
                     log.debug("Added schema '{}' to Calcite root schema", schemaName);
                 } else {

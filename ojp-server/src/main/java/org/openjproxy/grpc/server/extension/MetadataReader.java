@@ -63,10 +63,11 @@ final class MetadataReader {
             checkCancellation();
             String actualCatalog = catalog == null ? connection.getCatalog() : catalog;
             String actualSchema = schema == null ? connection.getSchema() : schema;
-            if (actualSchema == null) {
+            if (actualCatalog == null && actualSchema == null) {
                 return Optional.empty();
             }
             DatabaseMetaData metadata = connection.getMetaData();
+            boolean matchCatalog = actualCatalog != null || metadata.supportsCatalogsInTableDefinitions();
             List<TableDescriptor> tables = new ArrayList<>();
             try (ResultSet results = metadata.getTables(actualCatalog, pattern(metadata, actualSchema),
                     null, new String[]{"TABLE"})) {
@@ -76,7 +77,7 @@ final class MetadataReader {
                     String tableSchema = results.getString("TABLE_SCHEM");
                     String tableName = results.getString("TABLE_NAME");
                     if (!Objects.equals(actualSchema, tableSchema)
-                            || (actualCatalog != null && !Objects.equals(actualCatalog, tableCatalog))) {
+                            || (matchCatalog && !Objects.equals(actualCatalog, tableCatalog))) {
                         continue;
                     }
                     List<ColumnDescriptor> columns = readColumns(metadata, tableCatalog, tableSchema, tableName);

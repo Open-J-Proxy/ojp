@@ -4,6 +4,7 @@ import java.util.List;
 
 /**
  * Immutable metadata snapshot for one datasource, catalog and schema.
+ * Catalog or schema may be null when the JDBC driver does not use it.
  */
 public final class SchemaDescriptor {
     private final String catalog;

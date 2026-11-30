@@ -848,6 +848,27 @@ jobs:
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
+      - name: Verify packaged SQL enhancer rewrite on MySQL
+        if: matrix.java-version == 25
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword -e \
+            "CREATE DATABASE ojp_enhancer_catalog_test; CREATE DATABASE ojp_enhancer_schema_test; GRANT ALL ON ojp_enhancer_catalog_test.* TO 'testuser'@'%'; GRANT ALL ON ojp_enhancer_schema_test.* TO 'testuser'@'%';"
+          mvn -q -pl ojp-server,ojp-plugin-sql-enhancer -am package -DskipTests -Dgpg.skip=true
+          mvn -q -pl ojp-server dependency:copy -Dartifact=com.mysql:mysql-connector-j:8.4.0 \
+            -DoutputDirectory="$RUNNER_TEMP/ojp-mysql-driver"
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          DRIVER="$RUNNER_TEMP/ojp-mysql-driver/mysql-connector-j-8.4.0.jar"
+          test -f "$DRIVER"
+          for term in CATALOG SCHEMA; do
+            database="ojp_enhancer_$(echo "$term" | tr '[:upper:]' '[:lower:]')_test"
+            mvn -q -pl ojp-server -am test -Dtest=SqlEnhancerExternalIT \
+              -Dsurefire.failIfNoSpecifiedTests=false \
+              "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" \
+              "-Dojp.test.jdbcDriver=$DRIVER" \
+              "-Dojp.test.jdbcUrl=jdbc:mysql://127.0.0.1:3306/$database?databaseTerm=$term" \
+              -Dojp.test.jdbcUser=testuser -Dojp.test.jdbcPassword=testpassword -Dojp.test.dialect=MYSQL
+          done
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:

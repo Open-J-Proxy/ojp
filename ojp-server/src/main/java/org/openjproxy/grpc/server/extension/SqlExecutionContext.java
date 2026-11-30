@@ -136,8 +136,8 @@ final class SqlExecutionContext implements SqlRequestContext {
     @Override
     public void requireMatchingExecutionSchema(String catalog, String schema) {
         checkMutable();
-        if (schema == null) {
-            throw new IllegalArgumentException("Metadata snapshot schema must not be null");
+        if (catalog == null && schema == null) {
+            throw new IllegalArgumentException("Metadata snapshot catalog and schema cannot both be null");
         }
         ExecutionSchemaConstraint required = new ExecutionSchemaConstraint(catalog, schema);
         if (executionSchemaConstraint != null && !executionSchemaConstraint.equals(required)) {

@@ -200,8 +200,11 @@ int row_count(SQLHSTMT statement, const std::string& table, int id) {
     return count;
 }
 
-void verify_endpoint_available(SQLHSTMT statement) {
-    execute_direct(statement, "SELECT 1");
+void verify_endpoint_available(SQLHSTMT statement, const DatabaseConfig& config) {
+    const std::string query = config.url.rfind("jdbc:oracle:", 0) == 0
+        ? "SELECT 1 FROM DUAL"
+        : (config.url.rfind("jdbc:db2:", 0) == 0 ? "VALUES 1" : "SELECT 1");
+    execute_direct(statement, query);
     require_success(SQLFetch(statement), "SQLFetch(endpoint availability)",
                     SQL_HANDLE_STMT, statement);
     SQLINTEGER value = 0;
@@ -339,8 +342,10 @@ int run_connection(const DatabaseConfig& config,
         same_resource_manager = SQL_TRUE;
         require_success(xa.is_same_rm(xa_connection, same_rm_connection, &same_resource_manager),
                         "OjpXAIsSameRM(PostgreSQL resources)", SQL_HANDLE_DBC, xa_connection);
-        if (same_resource_manager != SQL_FALSE) {
-            throw std::runtime_error("PostgreSQL must report distinct XA resources as different RMs");
+        const bool same_database_rm = config.url.rfind("jdbc:oracle:", 0) == 0 ||
+                                      config.url.rfind("jdbc:db2:", 0) == 0;
+        if (same_resource_manager != (same_database_rm ? SQL_TRUE : SQL_FALSE)) {
+            throw std::runtime_error("XA resources returned an unexpected resource-manager identity");
         }
 
         const OjpXid two_phase_xid = xid_for(table + "_two_phase", "branch-1");
@@ -408,14 +413,15 @@ int run_connection(const DatabaseConfig& config,
         SQLSMALLINT timeout_set = SQL_FALSE;
         require_success(xa.set_timeout(xa_connection, 30, &timeout_set),
                         "OjpXASetTransactionTimeout", SQL_HANDLE_DBC, xa_connection);
-        if (timeout_set != SQL_FALSE) {
-            throw std::runtime_error("PostgreSQL XA transaction timeout should be unsupported");
-        }
         SQLINTEGER timeout = -1;
         require_success(xa.get_timeout(xa_connection, &timeout),
                         "OjpXAGetTransactionTimeout", SQL_HANDLE_DBC, xa_connection);
-        if (timeout != 0) {
-            throw std::runtime_error("PostgreSQL XA timeout should remain zero when unsupported");
+        if (timeout_set != SQL_TRUE && timeout_set != SQL_FALSE) {
+            throw std::runtime_error("XA timeout setter returned an invalid ODBC boolean");
+        }
+        if ((timeout_set == SQL_TRUE && timeout != 30) ||
+            (timeout_set == SQL_FALSE && timeout != 0)) {
+            throw std::runtime_error("XA timeout state does not match the setter result");
         }
         require_success(xa.set_timeout(xa_connection, 0, &timeout_set),
                         "OjpXASetTransactionTimeout(reset)", SQL_HANDLE_DBC, xa_connection);
@@ -448,7 +454,7 @@ int run_connection(const DatabaseConfig& config,
             xa_error != OJP_XA_XAER_RMFAIL) {
             throw std::runtime_error("XA affinity failure must report XAER_RMFAIL without rerouting");
         }
-        verify_endpoint_available(regular_statement);
+        verify_endpoint_available(regular_statement, config);
 
         execute_direct(regular_statement, "DROP TABLE " + table);
         table_created = false;

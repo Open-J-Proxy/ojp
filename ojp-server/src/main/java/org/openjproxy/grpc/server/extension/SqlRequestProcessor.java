@@ -84,6 +84,9 @@ public final class SqlRequestProcessor {
                     if (preparedSql == null || !preparedSql.equals(request.getSql())) {
                         throw new SQLException("Prepared statement SQL does not match the request", "42000");
                     }
+                } else if (context.getSessionManager().getStatement(request.getSession(),
+                        request.getStatementUUID()) == null) {
+                    throw new SQLException("Statement UUID does not refer to a registered statement", "07009");
                 }
             }
             if (!executor.isEmpty() && currentContext.isCancelled()) {

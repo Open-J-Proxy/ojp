@@ -30,7 +30,13 @@ public final class SqlRequestProcessor {
     public static void execute(PluginManager manager, ActionContext context, StatementRequest request,
                                String requestType, StreamObserver<OpResult> observer,
                                BiConsumer<StatementRequest, StreamObserver<OpResult>> operation) {
-        if (!manager.hasExtensions()) {
+        execute(manager, context, request, requestType, observer, false, operation);
+    }
+
+    public static void execute(PluginManager manager, ActionContext context, StatementRequest request,
+                               String requestType, StreamObserver<OpResult> observer, boolean requireInterceptor,
+                               BiConsumer<StatementRequest, StreamObserver<OpResult>> operation) {
+        if (!manager.hasExtensions() && !requireInterceptor) {
             operation.accept(request, observer);
             return;
         }
@@ -39,7 +45,7 @@ public final class SqlRequestProcessor {
         String datasource = datasourceName(context, connHash);
         InterceptorExecutor executor = manager.executorFor(datasource);
         List<RequestCompletionListener> listeners = manager.listenersFor(datasource);
-        if (executor.isEmpty() && listeners.isEmpty()) {
+        if (executor.isEmpty() && listeners.isEmpty() && !requireInterceptor) {
             operation.accept(request, observer);
             return;
         }
@@ -51,6 +57,9 @@ public final class SqlRequestProcessor {
                     dbName == null ? "" : dbName.name());
             SqlExecutionContext currentContext = pluginContext;
             guardedObserver.context = currentContext;
+            if (requireInterceptor && executor.isEmpty()) {
+                throw new SQLException("No SQL interceptor is configured for this datasource", "42000");
+            }
             if (mismatchedDatasource && !executor.isEmpty()) {
                 throw new SQLException("Session datasource does not match request datasource", "08003");
             }

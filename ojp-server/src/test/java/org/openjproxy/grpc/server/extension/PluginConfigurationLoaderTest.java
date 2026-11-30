@@ -3,6 +3,9 @@ package org.openjproxy.grpc.server.extension;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.openjproxy.grpc.server.ServerConfiguration;
+import org.openjproxy.grpc.server.CircuitBreakerRegistry;
+import org.openjproxy.grpc.server.SessionManagerImpl;
+import org.openjproxy.grpc.server.StatementServiceImpl;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +27,7 @@ class PluginConfigurationLoaderTest {
         System.clearProperty("ojp.plugin.example.datasource.production.config");
         System.clearProperty("ojp.sql.enhancer.enabled");
         System.clearProperty("ojp.sql.enhancer.failOnValidationError");
+        System.clearProperty("ojp.plugins.requireSqlInterception");
     }
 
     @Test
@@ -49,6 +53,25 @@ class PluginConfigurationLoaderTest {
         System.setProperty("ojp.plugin.example.config", "");
         System.setProperty("ojp.plugin.example.startupFailure", "ignore");
         assertThrows(IllegalArgumentException.class, PluginConfigurationLoader::load);
+    }
+
+    @Test
+    void requiredInterceptionFailsClosedOnInvalidOrMissingConfiguration() {
+        System.setProperty("ojp.plugins.requireSqlInterception", "invalid");
+        assertThrows(IllegalArgumentException.class, PluginConfigurationLoader::requireSqlInterception);
+        System.setProperty("ojp.plugins.requireSqlInterception", "true");
+        ServerConfiguration configuration = new ServerConfiguration();
+        StatementServiceImpl service = new StatementServiceImpl(new SessionManagerImpl(),
+                new CircuitBreakerRegistry(configuration.getCircuitBreakerTimeout(),
+                        configuration.getCircuitBreakerThreshold()), configuration, null);
+        try {
+            assertThrows(IllegalArgumentException.class, service::initializePlugins);
+            System.setProperty("ojp.plugins", "example");
+            System.setProperty("ojp.plugin.example.startupFailure", "disable");
+            assertThrows(IllegalArgumentException.class, service::initializePlugins);
+        } finally {
+            service.shutdown();
+        }
     }
 
     @Test

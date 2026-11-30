@@ -43,6 +43,11 @@ When SQL interceptors apply, requests for existing sessions with a mismatched da
 rejected before execution. Listener-only configurations and transaction events use the registered
 session's datasource without rejecting requests.
 
+Optional `ojp.plugins.requireSqlInterception=true` rejects SQL requests without an applicable
+interceptor and blocks reflective resource calls other than narrowly defined cleanup. It fails
+startup without an active interceptor and disallows startup-disable policies. This is a conservative
+compatibility-breaking mode, not a general database security sandbox or interception of reflection.
+
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
 classloader isolation, hot reload, comprehensive physical resource lifecycle events, configurable

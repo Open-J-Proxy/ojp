@@ -15,6 +15,7 @@ import com.openjproxy.grpc.PropertyEntry;
 import com.openjproxy.grpc.ResourceType;
 import com.openjproxy.grpc.ResultSetFetchRequest;
 import com.openjproxy.grpc.SessionInfo;
+import com.openjproxy.grpc.SqlErrorResponse;
 import com.openjproxy.grpc.StatementRequest;
 import com.openjproxy.grpc.StatementServiceGrpc;
 import com.openjproxy.grpc.TargetCall;
@@ -28,6 +29,8 @@ import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
+import io.grpc.StatusRuntimeException;
+import io.grpc.protobuf.ProtoUtils;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -67,22 +70,7 @@ class ExternalPluginIntegrationTest {
 
     @Test
     void shouldLoadIndependentJarAndRewriteSqlOnRunningServer() throws Exception {
-        Path classes = Files.createDirectory(directory.resolve("classes"));
-        Path source = Path.of(getClass().getResource("/extension/ExternalRewritePlugin.java").toURI());
-        Path api = Path.of(OjpPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        int compileResult = ToolProvider.getSystemJavaCompiler().run(null, null, null,
-                "-classpath", api.toString(), "-d", classes.toString(), source.toString());
-        assertEquals(0, compileResult, "Plugin must compile with only the extension API");
-
-        Path jar = directory.resolve("external-plugin.jar");
-        try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar))) {
-            output.putNextEntry(new JarEntry("external/ExternalRewritePlugin.class"));
-            Files.copy(classes.resolve("external/ExternalRewritePlugin.class"), output);
-            output.closeEntry();
-            output.putNextEntry(new JarEntry("META-INF/services/org.openjproxy.extension.OjpPlugin"));
-            output.write("external.ExternalRewritePlugin\n".getBytes(StandardCharsets.UTF_8));
-            output.closeEntry();
-        }
+        buildExternalPlugin();
 
         ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
         String previousPlugins = System.getProperty("ojp.plugins");
@@ -338,6 +326,154 @@ class ExternalPluginIntegrationTest {
             }
         }
 
+    }
+
+    @Test
+    void requiredInterceptionRejectsReflectiveBypassesButAllowsCleanup() throws Exception {
+        buildExternalPlugin();
+        String[] keys = {"ojp.plugins", "ojp.plugin.external-rewrite.datasources",
+                "ojp.plugin.external-rewrite.config", "ojp.plugins.requireSqlInterception"};
+        String[] previous = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            previous[i] = System.getProperty(keys[i]);
+        }
+        ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
+        URLClassLoader externalLoader = null;
+        StatementServiceImpl service = null;
+        Server server = null;
+        ManagedChannel channel = null;
+        try {
+            assertTrue(DriverLoader.loadDriversFromPath(directory.toString()));
+            externalLoader = (URLClassLoader) Thread.currentThread().getContextClassLoader();
+            System.setProperty(keys[0], "external-rewrite");
+            System.setProperty(keys[1], "production");
+            System.setProperty(keys[2], "events=" + directory.resolve("sessions.txt")
+                    + ";transactionEvents=" + directory.resolve("transactions.txt")
+                    + ";resultSetEvents=" + directory.resolve("resultsets.txt"));
+            System.setProperty(keys[3], "true");
+            ServerConfiguration config = new ServerConfiguration();
+            service = new StatementServiceImpl(new SessionManagerImpl(),
+                    new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
+                    config, null);
+            service.initializePlugins();
+            server = ServerBuilder.forPort(0).addService(service).build().start();
+            channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort()).usePlaintext().build();
+            StatementServiceGrpc.StatementServiceBlockingStub client = StatementServiceGrpc.newBlockingStub(channel);
+            SessionInfo connection = client.connect(ConnectionDetails.newBuilder()
+                    .setUrl("jdbc:h2:mem:strictPlugin").setClientUUID("strict-client")
+                    .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("production"))
+                    .build());
+            OpResult result = client.executeQuery(StatementRequest.newBuilder()
+                    .setSession(connection).setSql("select 1").build()).next();
+            assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
+            SessionInfo session = result.getSession();
+            SessionInfo spoofed = session.toBuilder().setConnHash("unscoped").build();
+            assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
+                    StatementRequest.newBuilder().setSession(spoofed).setSql("select 1").build()).next());
+            String resultSetId = result.getQueryResult().getResultSetUUID();
+            CallResourceRequest reflective = CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_STATEMENT)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_EXECUTE).setResourceName("Query")
+                            .addParams(ParameterValue.newBuilder().setStringValue("select 9"))).build();
+            StatusRuntimeException blocked = assertThrows(StatusRuntimeException.class, () -> client.callResource(reflective));
+            assertEquals("0A000", blocked.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            CallResourceRequest close = CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_RESULT_SET).setResourceUUID(resultSetId)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE)).build();
+            assertThrows(StatusRuntimeException.class, () -> client.callResource(close.toBuilder()
+                    .setTarget(close.getTarget().toBuilder().setNextCall(reflective.getTarget())).build()));
+            client.callResource(close);
+
+            session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("create table T (ID integer)").build()).getSession();
+            session = client.startTransaction(session);
+            ParameterProto parameter = ParameterProto.newBuilder().setIndex(1).setType(ParameterTypeProto.PT_INT)
+                    .addValues(ParameterValue.newBuilder().setIntValue(7)).build();
+            OpResult batch = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("insert into T values (?)").addParameters(parameter)
+                    .addProperties(PropertyEntry.newBuilder().setKey(CommonConstants.PREPARED_STATEMENT_ADD_BATCH_FLAG)
+                            .setBoolValue(true)).build());
+            assertTrue(!batch.getUuidValue().isBlank());
+            CallResourceRequest.Builder cleanup = CallResourceRequest.newBuilder().setSession(batch.getSession())
+                    .setResourceType(ResourceType.RES_PREPARED_STATEMENT).setResourceUUID(batch.getUuidValue());
+            client.callResource(cleanup.setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLEAR)
+                    .setResourceName("Batch")).build());
+            client.callResource(cleanup.setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CANCEL)).build());
+            client.callResource(cleanup.setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE)).build());
+            client.rollbackTransaction(batch.getSession());
+            client.terminateSession(batch.getSession());
+
+            SessionInfo unscoped = client.connect(ConnectionDetails.newBuilder()
+                    .setUrl("jdbc:h2:mem:unscopedStrictPlugin").setClientUUID("unscoped-client")
+                    .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("other"))
+                    .build());
+            StatusRuntimeException missing = assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
+                    StatementRequest.newBuilder().setSession(unscoped).setSql("select 1").build()).next());
+            assertEquals("42000", missing.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertThrows(StatusRuntimeException.class, () -> client.executeUpdate(
+                    StatementRequest.newBuilder().setSession(unscoped).setSql("create table forbidden (id int)").build()));
+            SessionInfo xa = client.connect(ConnectionDetails.newBuilder()
+                    .setUrl("jdbc:h2:mem:strictPluginXA").setClientUUID("strict-xa").setIsXA(true)
+                    .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("production"))
+                    .build());
+            XidProto xid = XidProto.newBuilder().setFormatId(1)
+                    .setGlobalTransactionId(ByteString.copyFromUtf8("strict-test"))
+                    .setBranchQualifier(ByteString.copyFromUtf8("branch")).build();
+            assertTrue(client.xaStart(XaStartRequest.newBuilder().setSession(xa).setXid(xid)
+                    .setFlags(XAResource.TMNOFLAGS).build()).getSuccess());
+            assertTrue(client.xaEnd(XaEndRequest.newBuilder().setSession(xa).setXid(xid)
+                    .setFlags(XAResource.TMFAIL).build()).getSuccess());
+            assertTrue(client.xaRollback(XaRollbackRequest.newBuilder().setSession(xa).setXid(xid)
+                    .build()).getSuccess());
+            client.terminateSession(xa);
+        } finally {
+            if (channel != null) {
+                channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            }
+            if (server != null) {
+                server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            }
+            if (service != null) {
+                service.shutdown();
+            }
+            Thread.currentThread().setContextClassLoader(previousLoader);
+            try {
+                if (externalLoader != null) {
+                    externalLoader.close();
+                }
+            } finally {
+                for (int i = 0; i < keys.length; i++) {
+                    if (previous[i] == null) {
+                        System.clearProperty(keys[i]);
+                    } else {
+                        System.setProperty(keys[i], previous[i]);
+                    }
+                }
+                if (service != null) {
+                    closeTestPools(service);
+                }
+            }
+        }
+    }
+
+    private void buildExternalPlugin() throws Exception {
+        Path classes = Files.createDirectory(directory.resolve("classes"));
+        Path source = Path.of(getClass().getResource("/extension/ExternalRewritePlugin.java").toURI());
+        Path api = Path.of(OjpPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        int compileResult = ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-classpath", api.toString(), "-d", classes.toString(), source.toString());
+        assertEquals(0, compileResult, "Plugin must compile with only the extension API");
+        try (JarOutputStream output = new JarOutputStream(
+                Files.newOutputStream(directory.resolve("external-plugin.jar")))) {
+            output.putNextEntry(new JarEntry("external/ExternalRewritePlugin.class"));
+            Files.copy(classes.resolve("external/ExternalRewritePlugin.class"), output);
+            output.closeEntry();
+            output.putNextEntry(new JarEntry("META-INF/services/org.openjproxy.extension.OjpPlugin"));
+            output.write("external.ExternalRewritePlugin\n".getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
     }
 
     private static void awaitEvents(Path file, Set<String> expected) throws Exception {

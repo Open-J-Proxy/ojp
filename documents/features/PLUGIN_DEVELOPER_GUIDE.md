@@ -3,7 +3,7 @@
 The extension API is independent of the server, gRPC, connection pools and Calcite. Plugins are
 trusted code running in the server process, not sandboxed code. Only install artifacts you trust.
 The API is currently an initial, limited interface; it is **not** a comprehensive SQL security
-boundary. In particular, reflective JDBC resource calls can bypass its SQL hooks.
+boundary. By default, reflective JDBC resource calls can bypass its SQL hooks.
 
 ## Dependency and registration
 
@@ -106,6 +106,24 @@ generated-key-tracked statement so later reuse retains the same SQL identity. Th
 cover reflective execution.
 Nonfatal interceptor errors before execution reject the request; after a completed operation they
 are logged without changing its outcome. Fatal JVM errors and thread termination are not isolated.
+
+### Requiring SQL interception
+
+Set `ojp.plugins.requireSqlInterception=true` (or `OJP_PLUGINS_REQUIRESQLINTERCEPTION=true`) to
+reject SQL requests for datasources without an active interceptor and restrict reflective resource
+calls globally. Startup fails if no interceptor is active or an enabled plugin uses
+`startupFailure=disable`. The default is `false`.
+
+In this mode, reflective calls are rejected except unchained, argument-free `close` calls on
+registered statements, result sets or LOBs, and `cancel` or `clearBatch` calls on registered
+statements. Transaction rollback, XA operations, result fetching and session termination remain
+available. Metadata and other reflective calls, including callable-statement execution, are
+unavailable; clients depending on them may not work. The server rejects rather than intercepts
+those operations.
+
+This guard does not make plugins a database security sandbox. Interceptors must enforce their own
+policy; parameter values and database-side effects are not comprehensively exposed, and database
+authentication and permissions remain necessary.
 
 Implement `RequestCompletionListener` in a plugin to observe terminal responses:
 
@@ -240,7 +258,7 @@ against the target database; this feature is not recommended for production.
 | --- | --- |
 | Execute query / update requests | Interception and terminal response notification |
 | Parameters, prepared IDs, batch additions | Inspected, but rewrites rejected |
-| Reflective JDBC resource execution / callable statements / batches | Not comprehensively intercepted |
+| Reflective JDBC resource execution / callable statements / batches | Not intercepted; optionally rejected when SQL interception is required |
 | Logical session creation and removal, including XA sessions | Observational session lifecycle events |
 | Local transaction and XA start/end/prepare/commit/rollback/forget | Observational terminal-response events; no interception |
 | XA recovery, fetch, LOB and resource closure | Not intercepted; core owns cleanup |

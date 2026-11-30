@@ -155,6 +155,14 @@ class SqlRequestProcessorTest {
                     SqlRequestProcessor.execute(manager, actionContext, request, "QUERY", failureObserver,
                             (effective, response) -> { throw failure; })));
             verify(failureObserver, never()).onError(any());
+            StreamObserver<OpResult> requiredObserver = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+            SqlRequestProcessor.execute(manager, actionContext, request, "QUERY", requiredObserver, true,
+                    (effective, response) -> executions.incrementAndGet());
+            verify(requiredObserver).onError(any());
+            assertEquals(0, executions.get());
+            assertEquals(4, completions.size());
+            assertFalse(completions.get(3).successful());
         }
     }
 

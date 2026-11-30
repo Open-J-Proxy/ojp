@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.CallResourceRequest;
 import com.openjproxy.grpc.CallResourceResponse;
+import com.openjproxy.grpc.CallType;
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.LobDataBlock;
@@ -9,6 +10,7 @@ import com.openjproxy.grpc.LobReference;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ReadLobRequest;
 import com.openjproxy.grpc.ResultSetFetchRequest;
+import com.openjproxy.grpc.ResourceType;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.SessionTerminationStatus;
 import com.openjproxy.grpc.StatementRequest;
@@ -29,6 +31,7 @@ import org.openjproxy.grpc.server.action.xa.XaPrepareAction;
 import org.openjproxy.grpc.server.action.xa.XaRecoverAction;
 import org.openjproxy.grpc.server.action.xa.XaRollbackAction;
 import org.openjproxy.grpc.server.action.xa.XaStartAction;
+import org.openjproxy.grpc.server.extension.PluginConfiguration;
 import org.openjproxy.grpc.server.extension.PluginConfigurationLoader;
 import org.openjproxy.grpc.server.extension.PluginManager;
 import org.openjproxy.grpc.server.extension.SqlRequestProcessor;
@@ -41,6 +44,8 @@ import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 import javax.sql.DataSource;
 import javax.sql.XADataSource;
 import java.io.InputStream;
+import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
@@ -59,6 +64,7 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     private final org.openjproxy.grpc.server.action.ActionContext actionContext;
     private PluginManager pluginManager = PluginManager.empty();
     private boolean pluginsInitialized;
+    private boolean requireSqlInterception;
     private final ThreadLocal<ConnectingDatasource> connectingDatasource = new ThreadLocal<>();
 
     private record ConnectingDatasource(String hash, String name) { }
@@ -198,24 +204,24 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @SneakyThrows
     @Override
     public void executeUpdate(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        if (!pluginManager.hasExtensions()) {
+        if (!requireSqlInterception && !pluginManager.hasExtensions()) {
             org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
                     .execute(actionContext, request, responseObserver);
             return;
         }
-        SqlRequestProcessor.execute(pluginManager, actionContext, request, "UPDATE", responseObserver,
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "UPDATE", responseObserver, requireSqlInterception,
                 (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
                         .execute(actionContext, effective, observer));
     }
 
     @Override
     public void executeQuery(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        if (!pluginManager.hasExtensions()) {
+        if (!requireSqlInterception && !pluginManager.hasExtensions()) {
             org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
                     .execute(actionContext, request, responseObserver);
             return;
         }
-        SqlRequestProcessor.execute(pluginManager, actionContext, request, "QUERY", responseObserver,
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "QUERY", responseObserver, requireSqlInterception,
                 (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
                         .execute(actionContext, effective, observer));
     }
@@ -279,7 +285,29 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public void callResource(CallResourceRequest request, StreamObserver<CallResourceResponse> responseObserver) {
+        if (requireSqlInterception && !isResourceCleanup(request)) {
+            GrpcExceptionHandler.sendSQLExceptionMetadata(
+                    new SQLException("Reflective resource calls are disabled when SQL interception is required", "0A000"),
+                    responseObserver);
+            return;
+        }
         CallResourceAction.getInstance().execute(actionContext, request, responseObserver);
+    }
+
+    private static boolean isResourceCleanup(CallResourceRequest request) {
+        if (request.getResourceUUID().isBlank() || request.getTarget().hasNextCall()
+                || request.getTarget().getParamsCount() != 0) {
+            return false;
+        }
+        ResourceType type = request.getResourceType();
+        boolean statement = type == ResourceType.RES_STATEMENT || type == ResourceType.RES_PREPARED_STATEMENT
+                || type == ResourceType.RES_CALLABLE_STATEMENT;
+        CallType call = request.getTarget().getCallType();
+        String name = request.getTarget().getResourceName();
+        return (call == CallType.CALL_CLOSE && name.isBlank()
+                && (statement || type == ResourceType.RES_RESULT_SET || type == ResourceType.RES_LOB))
+                || (statement && call == CallType.CALL_CANCEL && name.isBlank())
+                || (statement && call == CallType.CALL_CLEAR && "Batch".equals(name));
     }
 
     // ===== XA Transaction Operations =====
@@ -373,8 +401,22 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
         if (pluginsInitialized) {
             throw new IllegalStateException("Plugins are already initialized");
         }
-        pluginManager = PluginManager.discover(PluginConfigurationLoader.load(actionContext.getServerConfiguration()),
-                Thread.currentThread().getContextClassLoader());
+        boolean required = PluginConfigurationLoader.requireSqlInterception();
+        List<PluginConfiguration> configurations =
+                PluginConfigurationLoader.load(actionContext.getServerConfiguration());
+        if (required && configurations.stream()
+                .anyMatch(configuration -> configuration.enabled() && configuration.disableOnInitializationFailure())) {
+            throw new IllegalArgumentException("Required SQL interception cannot disable plugins on initialization failure");
+        }
+        pluginManager = PluginManager.discover(configurations, Thread.currentThread().getContextClassLoader());
+        if (required && !pluginManager.hasInterceptors()) {
+            pluginManager.close();
+            throw new IllegalArgumentException("Required SQL interception needs at least one active interceptor");
+        }
+        requireSqlInterception = required;
+        if (required) {
+            log.info("Required SQL interception enabled; reflective resource calls are restricted");
+        }
         actionContext.getSessionManager().setPreparedStatementSqlTracking(pluginManager.hasInterceptors());
         if (pluginManager.hasSessionListeners()) {
             actionContext.getSessionManager().setSessionLifecycleObserver((session, created) ->

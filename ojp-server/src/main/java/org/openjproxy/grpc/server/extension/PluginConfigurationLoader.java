@@ -62,6 +62,14 @@ public final class PluginConfigurationLoader {
         return LegacyPluginConfiguration.apply(configuration, load());
     }
 
+    public static boolean requireSqlInterception() {
+        String value = property("ojp.plugins.requireSqlInterception", "false");
+        if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+            throw new IllegalArgumentException("Invalid value for ojp.plugins.requireSqlInterception");
+        }
+        return Boolean.parseBoolean(value);
+    }
+
     private static Map<String, String> parseProperties(String id, String value) {
         Map<String, String> properties = new HashMap<>();
         if (value.isBlank()) {

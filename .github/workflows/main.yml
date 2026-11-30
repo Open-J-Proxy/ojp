@@ -644,6 +644,24 @@ jobs:
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
+      - name: Verify packaged SQL enhancer rewrite on PostgreSQL
+        if: matrix.java-version == 25
+        run: |
+          docker exec ojp-postgres createdb -U testuser ojp_enhancer_external_test
+          mvn -q -pl ojp-server,ojp-plugin-sql-enhancer -am package -DskipTests -Dgpg.skip=true
+          mvn -q -pl ojp-jdbc-driver dependency:copy-dependencies \
+            -DincludeGroupIds=org.postgresql -DincludeArtifactIds=postgresql \
+            -DoutputDirectory="$RUNNER_TEMP/ojp-postgres-driver"
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          DRIVER=$(find "$RUNNER_TEMP/ojp-postgres-driver" -maxdepth 1 -name 'postgresql-*.jar' -print -quit)
+          test -n "$DRIVER"
+          mvn -q -pl ojp-server -am test -Dtest=SqlEnhancerExternalIT \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" \
+            "-Dojp.test.jdbcDriver=$DRIVER" \
+            -Dojp.test.jdbcUrl=jdbc:postgresql://127.0.0.1:5432/ojp_enhancer_external_test \
+            -Dojp.test.jdbcUser=testuser -Dojp.test.jdbcPassword=testpassword -Dojp.test.dialect=POSTGRESQL
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:

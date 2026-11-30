@@ -35,7 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Run after packaging the plugin with -Dtest=SqlEnhancerExternalIT and -Dojp.test.enhancerJar=... */
+/**
+ * Run after packaging the plugin with -Dtest=SqlEnhancerExternalIT and -Dojp.test.enhancerJar=...
+ * The optional ojp.test.jdbcUrl, jdbcUser, jdbcPassword, jdbcDriver and dialect properties select
+ * another database and external driver. Use a disposable database: the test creates table T_A.
+ */
 class SqlEnhancerExternalIT {
     @TempDir
     Path directory;
@@ -47,6 +51,14 @@ class SqlEnhancerExternalIT {
             throw new IllegalStateException("Set ojp.test.enhancerJar to the packaged SQL enhancer JAR");
         }
         Files.copy(Path.of(pluginPath), directory.resolve("enhancer.jar"));
+        String databaseUrl = System.getProperty("ojp.test.jdbcUrl", "jdbc:h2:mem:enhancerExternal;DB_CLOSE_DELAY=-1");
+        String databaseUser = System.getProperty("ojp.test.jdbcUser", "");
+        String databasePassword = System.getProperty("ojp.test.jdbcPassword", "");
+        String dialect = System.getProperty("ojp.test.dialect", "H2");
+        String jdbcDriver = System.getProperty("ojp.test.jdbcDriver");
+        if (jdbcDriver != null) {
+            Files.copy(Path.of(jdbcDriver), directory.resolve("jdbc-driver.jar"));
+        }
         Path classes = Files.createDirectory(directory.resolve("classes"));
         Path source = Path.of(getClass().getResource("/extension/CaptureSqlPlugin.java").toURI());
         Path api = Path.of(OjpPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -74,36 +86,38 @@ class SqlEnhancerExternalIT {
         StatementServiceImpl service = null;
         Server server = null;
         ManagedChannel channel = null;
-        try (Connection db = DriverManager.getConnection("jdbc:h2:mem:enhancerExternal;DB_CLOSE_DELAY=-1");
-             Statement statement = db.createStatement()) {
-            statement.execute("create table T_A (ID integer)");
-            statement.execute("insert into T_A values (7)");
+        try {
             assertTrue(DriverLoader.loadDriversFromPath(directory.toString()));
             loader = (URLClassLoader) Thread.currentThread().getContextClassLoader();
-            Path captured = directory.resolve("effective.sql");
-            System.setProperty(keys[0], "sql-enhancer,sql-capture");
-            System.setProperty(keys[1], "mode=VALIDATE;dialect=H2");
-            System.setProperty(keys[2], "100");
-            System.setProperty(keys[3], "output=" + captured);
-            System.setProperty(keys[4], "default");
-            System.setProperty(keys[5], "mode=OPTIMIZE");
-            ServerConfiguration config = new ServerConfiguration();
-            service = new StatementServiceImpl(new SessionManagerImpl(),
-                    new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
-                    config, null);
-            service.initializePlugins();
-            server = ServerBuilder.forPort(0).addService(service).build().start();
-            channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort()).usePlaintext().build();
-            StatementServiceGrpc.StatementServiceBlockingStub client = StatementServiceGrpc.newBlockingStub(channel);
-            SessionInfo connection = client.connect(ConnectionDetails.newBuilder()
-                    .setUrl("jdbc:h2:mem:enhancerExternal;DB_CLOSE_DELAY=-1").setClientUUID("enhancer-test").build());
-            String original = "select id from t_a";
-            Iterator<OpResult> results = client.executeQuery(StatementRequest.newBuilder()
-                    .setSession(connection).setSql(original).build());
-            OpResult result = results.next();
-            assertEquals(7, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
-            assertNotEquals(original, Files.readString(captured));
-            client.terminateSession(result.getSession());
+            try (Connection db = DriverManager.getConnection(databaseUrl, databaseUser, databasePassword);
+                 Statement statement = db.createStatement()) {
+                statement.execute("create table T_A (ID integer)");
+                statement.execute("insert into T_A values (7)");
+                Path captured = directory.resolve("effective.sql");
+                System.setProperty(keys[0], "sql-enhancer,sql-capture");
+                System.setProperty(keys[1], "mode=VALIDATE;dialect=" + dialect);
+                System.setProperty(keys[2], "100");
+                System.setProperty(keys[3], "output=" + captured);
+                System.setProperty(keys[4], "default");
+                System.setProperty(keys[5], "mode=OPTIMIZE");
+                ServerConfiguration config = new ServerConfiguration();
+                service = new StatementServiceImpl(new SessionManagerImpl(),
+                        new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
+                        config, null);
+                service.initializePlugins();
+                server = ServerBuilder.forPort(0).addService(service).build().start();
+                channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort()).usePlaintext().build();
+                StatementServiceGrpc.StatementServiceBlockingStub client = StatementServiceGrpc.newBlockingStub(channel);
+                SessionInfo connection = client.connect(ConnectionDetails.newBuilder().setUrl(databaseUrl)
+                        .setUser(databaseUser).setPassword(databasePassword).setClientUUID("enhancer-test").build());
+                String original = "select id from t_a";
+                Iterator<OpResult> results = client.executeQuery(StatementRequest.newBuilder()
+                        .setSession(connection).setSql(original).build());
+                OpResult result = results.next();
+                assertEquals(7, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
+                assertNotEquals(original, Files.readString(captured));
+                client.terminateSession(result.getSession());
+            }
         } finally {
             if (channel != null) {
                 channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);

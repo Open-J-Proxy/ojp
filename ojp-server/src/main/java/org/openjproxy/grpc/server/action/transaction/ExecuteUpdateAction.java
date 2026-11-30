@@ -18,6 +18,7 @@ import org.openjproxy.grpc.server.LobDataBlocksInputStream;
 import org.openjproxy.grpc.server.SessionManager;
 import org.openjproxy.grpc.server.action.Action;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.extension.ExecutionSchemaConstraint;
 import org.openjproxy.grpc.server.sql.SqlSessionAffinityDetector;
 import org.openjproxy.grpc.server.statement.ParameterHandler;
 import org.openjproxy.grpc.server.statement.StatementFactory;
@@ -75,11 +76,16 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
     @SneakyThrows
     @Override
     public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver) {
+        execute(context, request, responseObserver, null);
+    }
+
+    public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver,
+                        ExecutionSchemaConstraint constraint) {
         log.debug("Executing update {}", request.getSql());
 
         executeWithResilience(context, request, responseObserver,
                 () -> {
-                    OpResult result = executeUpdateInternal(context, request);
+                    OpResult result = executeUpdateInternal(context, request, constraint);
                     responseObserver.onNext(result);
                     responseObserver.onCompleted();
                 },
@@ -96,7 +102,8 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
      * @throws SQLException if the update fails
      */
     @SuppressWarnings("java:S2095")
-    private OpResult executeUpdateInternal(ActionContext actionContext, StatementRequest request) throws SQLException {
+    private OpResult executeUpdateInternal(ActionContext actionContext, StatementRequest request,
+                                           ExecutionSchemaConstraint constraint) throws SQLException {
         int updated = 0;
         ConnectionSessionDTO dto = null;
 
@@ -119,6 +126,25 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
                             || requiresGeneratedKeys
                             || returnResultSet
                             || requiresSessionAffinity);
+
+            if (constraint != null) {
+                try {
+                    constraint.verify(dto.getConnection(), false);
+                } catch (SQLException | RuntimeException failure) {
+                    if (request.getSession().getSessionUUID().isBlank()) {
+                        try {
+                            if (dto.getSession() != null && !dto.getSession().getSessionUUID().isBlank()) {
+                                sessionManager.terminateSession(dto.getSession());
+                            } else {
+                                dto.getConnection().close();
+                            }
+                        } catch (SQLException | RuntimeException cleanupFailure) {
+                            failure.addSuppressed(cleanupFailure);
+                        }
+                    }
+                    throw failure;
+                }
+            }
 
             List<Parameter> params = ProtoConverter.fromProtoList(request.getParametersList());
             PreparedStatement ps = dto.getSession() != null && !dto.getSession().getSessionUUID().isBlank()

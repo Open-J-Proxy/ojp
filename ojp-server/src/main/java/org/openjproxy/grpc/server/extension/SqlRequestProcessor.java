@@ -36,8 +36,19 @@ public final class SqlRequestProcessor {
     public static void execute(PluginManager manager, ActionContext context, StatementRequest request,
                                String requestType, StreamObserver<OpResult> observer, boolean requireInterceptor,
                                BiConsumer<StatementRequest, StreamObserver<OpResult>> operation) {
+        execute(manager, context, request, requestType, observer, requireInterceptor, (effective, response, constraint) -> {
+            if (constraint != null) {
+                throw new IllegalStateException("Operation cannot enforce the requested execution schema");
+            }
+            operation.accept(effective, response);
+        });
+    }
+
+    public static void execute(PluginManager manager, ActionContext context, StatementRequest request,
+                               String requestType, StreamObserver<OpResult> observer, boolean requireInterceptor,
+                               SqlOperation operation) {
         if (!manager.hasExtensions() && !requireInterceptor) {
-            operation.accept(request, observer);
+            operation.accept(request, observer, null);
             return;
         }
         String connHash = sessionDatasourceId(context, request.getSession());
@@ -46,7 +57,7 @@ public final class SqlRequestProcessor {
         InterceptorExecutor executor = manager.executorFor(datasource);
         List<RequestCompletionListener> listeners = manager.listenersFor(datasource);
         if (executor.isEmpty() && listeners.isEmpty() && !requireInterceptor) {
-            operation.accept(request, observer);
+            operation.accept(request, observer, null);
             return;
         }
         TerminalObserver guardedObserver = new TerminalObserver(observer, listeners);
@@ -79,7 +90,8 @@ public final class SqlRequestProcessor {
                 if (!executor.isEmpty() && currentContext.isCancelled()) {
                     throw new SQLException("Request cancelled before execution", "57014");
                 }
-                operation.accept(currentContext.effectiveRequest(request), guardedObserver);
+                operation.accept(currentContext.effectiveRequest(request), guardedObserver,
+                        currentContext.executionSchemaConstraint());
             });
         } catch (VirtualMachineError | ThreadDeath fatal) {
             throw fatal;
@@ -103,6 +115,11 @@ public final class SqlRequestProcessor {
                 pluginContext.finish();
             }
         }
+    }
+
+    @FunctionalInterface
+    public interface SqlOperation {
+        void accept(StatementRequest request, StreamObserver<OpResult> observer, ExecutionSchemaConstraint constraint);
     }
 
     public static String datasourceName(ActionContext context, String connHash) {

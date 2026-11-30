@@ -32,6 +32,13 @@ public interface SqlRequestContext extends RequestContext {
     Optional<SchemaDescriptor> schemaMetadata(String catalog, String schema) throws SQLException;
 
     /**
+     * Requires execution on the primary datasource with the same default catalog
+     * and schema as the supplied metadata. Core rejects the request before SQL
+     * execution if it cannot establish that match. Call before proceeding.
+     */
+    void requireMatchingExecutionSchema(String catalog, String schema);
+
+    /**
      * Requests a transformation. Core may reject transformations that cannot
      * preserve existing parameter bindings or prepared statement identity,
      * including replacements containing parameter-marker characters.

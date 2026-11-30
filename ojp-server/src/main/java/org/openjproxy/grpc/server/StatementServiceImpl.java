@@ -211,8 +211,8 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
             return;
         }
         SqlRequestProcessor.execute(pluginManager, actionContext, request, "UPDATE", responseObserver, requireSqlInterception,
-                (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
-                        .execute(actionContext, effective, observer));
+                (effective, observer, constraint) -> org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
+                        .execute(actionContext, effective, observer, constraint));
     }
 
     @Override
@@ -223,8 +223,8 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
             return;
         }
         SqlRequestProcessor.execute(pluginManager, actionContext, request, "QUERY", responseObserver, requireSqlInterception,
-                (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
-                        .execute(actionContext, effective, observer));
+                (effective, observer, constraint) -> org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
+                        .execute(actionContext, effective, observer, constraint));
     }
 
     @Override

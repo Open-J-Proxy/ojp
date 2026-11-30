@@ -11,6 +11,7 @@ import org.openjproxy.grpc.server.ConnectionSessionDTO;
 import org.openjproxy.grpc.server.Session;
 import org.openjproxy.grpc.server.action.Action;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.extension.ExecutionSchemaConstraint;
 import org.openjproxy.grpc.server.cache.CacheConfiguration;
 import org.openjproxy.grpc.server.cache.QueryCacheHelper;
 import org.openjproxy.grpc.server.readwrite.ReadReplicaSelector;
@@ -53,21 +54,30 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
 
     @Override
     public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver) {
+        execute(context, request, responseObserver, null);
+    }
+
+    public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver,
+                        ExecutionSchemaConstraint constraint) {
         log.debug("Executing query for {}", request.getSql());
 
         executeWithResilience(context, request, responseObserver, () ->
-                        executeQueryInternal(context, request, responseObserver),
+                        executeQueryInternal(context, request, responseObserver, constraint),
                 null, "query");
     }
 
     /**
      * Internal method for executing queries without segregation logic.
      */
-    private void executeQueryInternal(ActionContext actionContext, StatementRequest request, StreamObserver<OpResult> responseObserver)
+    private void executeQueryInternal(ActionContext actionContext, StatementRequest request, StreamObserver<OpResult> responseObserver,
+                                      ExecutionSchemaConstraint constraint)
             throws SQLException {
 
         // Read/write splitting: route reads to a replica when applicable
         DataSource replicaDs = resolveReadReplicaDataSource(actionContext, request);
+        if (constraint != null && replicaDs != null) {
+            constraint.verify(null, true);
+        }
 
         // Always start a session (startSessionIfNone=true) so the session UUID is returned
         // to the driver — the client may need it for metadata access on the result set,
@@ -92,6 +102,20 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
             execConn = dto.getConnection();
             log.debug("[RW-SPLIT] executeQueryInternal: using PRIMARY connection for sessionUUID={}, connHash={}",
                     dto.getSession().getSessionUUID(), request.getSession().getConnHash());
+        }
+        if (constraint != null) {
+            try {
+                constraint.verify(execConn, false);
+            } catch (SQLException | RuntimeException failure) {
+                if (request.getSession().getSessionUUID().isBlank()) {
+                    try {
+                        actionContext.getSessionManager().terminateSession(dto.getSession());
+                    } catch (SQLException | RuntimeException cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+                throw failure;
+            }
         }
 
         // Build an execution DTO with the resolved connection so StatementFactory and

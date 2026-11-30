@@ -71,6 +71,7 @@ class SqlEnhancerPluginTest {
 
             verify(context, times(1)).schemaMetadata(isNull(), isNull());
             verify(context, times(2)).replaceSql(anyString());
+            verify(context, times(2)).requireMatchingExecutionSchema("PLUGIN", "PUBLIC");
             try (ResultSet result = statement.executeQuery(effective.get())) {
                 assertTrue(result.next());
                 assertEquals(7, result.getInt(1));

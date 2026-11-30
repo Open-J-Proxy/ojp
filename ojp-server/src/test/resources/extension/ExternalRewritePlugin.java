@@ -49,6 +49,9 @@ public final class ExternalRewritePlugin implements OjpPlugin, RequestIntercepto
         SqlRequestContext sql = (SqlRequestContext) context;
         if (sql.originalSql().equals("select 1")) {
             sql.replaceSql("select 2");
+        } else if (sql.originalSql().equals("select 11")
+                || sql.originalSql().equals("create table guard_test (id integer)")) {
+            sql.requireMatchingExecutionSchema("wrong-catalog", "PUBLIC");
         }
         chain.proceed();
     }

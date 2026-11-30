@@ -119,6 +119,8 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
                         if (loadSchemaIfNeeded(state, sql)) {
                             SqlEnhancementResult result = state.engine.enhance(sql.effectiveSql());
                             if (result.isModified()) {
+                                SchemaMetadata metadata = state.cache.getSchema(false);
+                                sql.requireMatchingExecutionSchema(metadata.getCatalogName(), metadata.getSchemaName());
                                 sql.replaceSql(result.getEnhancedSql());
                                 transformations.increment();
                             }

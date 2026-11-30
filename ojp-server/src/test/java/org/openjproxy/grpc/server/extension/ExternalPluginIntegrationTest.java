@@ -356,7 +356,7 @@ class ExternalPluginIntegrationTest {
             ServerConfiguration config = new ServerConfiguration();
             SessionManagerImpl sessionManager = new SessionManagerImpl();
             service = new StatementServiceImpl(sessionManager,
-                    new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
+                    new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), 1),
                     config, null);
             service.initializePlugins();
             server = ServerBuilder.forPort(0).addService(service).build().start();
@@ -366,10 +366,60 @@ class ExternalPluginIntegrationTest {
                     .setUrl("jdbc:h2:mem:strictPlugin").setClientUUID("strict-client")
                     .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("production"))
                     .build());
+            Field contextField = StatementServiceImpl.class.getDeclaredField("actionContext");
+            contextField.setAccessible(true);
+            ActionContext actionContext = (ActionContext) contextField.get(service);
+            var pool = (com.zaxxer.hikari.HikariDataSource) actionContext.getDatasourceMap().get(connection.getConnHash());
+            StatusRuntimeException schemaMismatch = assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
+                    StatementRequest.newBuilder().setSession(connection).setSql("select 11").build()).next());
+            assertEquals("0A000", schemaMismatch.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertTrue(sessionManager.getAllSessions().isEmpty());
+            assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
+            StatusRuntimeException updateMismatch = assertThrows(StatusRuntimeException.class, () -> client.executeUpdate(
+                    StatementRequest.newBuilder().setSession(connection)
+                            .setSql("create table guard_test (id integer)").build()));
+            assertEquals("0A000", updateMismatch.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertTrue(sessionManager.getAllSessions().isEmpty());
+            assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
+            StatusRuntimeException batchMismatch = assertThrows(StatusRuntimeException.class, () -> client.executeUpdate(
+                    StatementRequest.newBuilder().setSession(connection)
+                            .setSql("create table guard_test (id integer)")
+                            .addProperties(PropertyEntry.newBuilder().setKey(CommonConstants.PREPARED_STATEMENT_ADD_BATCH_FLAG)
+                                    .setBoolValue(true)).build()));
+            assertEquals("0A000", batchMismatch.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertTrue(sessionManager.getAllSessions().isEmpty());
+            assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
+            try (var db = java.sql.DriverManager.getConnection("jdbc:h2:mem:strictPlugin");
+                 var tables = db.getMetaData().getTables(null, null, "GUARD_TEST", null)) {
+                assertEquals(false, tables.next());
+            }
+            var registry = actionContext.getReadWriteDataSourceRegistry();
+            var replica = org.mockito.Mockito.mock(javax.sql.DataSource.class);
+            registry.registerPrimaryMapping(connection.getConnHash(), "guard-test-primary");
+            registry.registerReplica("guard-test-primary", replica);
+            try {
+                StatusRuntimeException replicaMismatch = assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
+                        StatementRequest.newBuilder().setSession(connection).setSql("select 11").build()).next());
+                assertTrue(replicaMismatch.getTrailers().get(
+                        ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getReason().contains("replica"));
+                assertTrue(sessionManager.getAllSessions().isEmpty());
+                org.mockito.Mockito.verifyNoInteractions(replica);
+            } finally {
+                registry.clearReplicas("guard-test-primary");
+                registry.removePrimaryMapping(connection.getConnHash());
+            }
             OpResult result = client.executeQuery(StatementRequest.newBuilder()
                     .setSession(connection).setSql("select 1").build()).next();
             assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
             SessionInfo session = result.getSession();
+            StatusRuntimeException existingMismatch = assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
+                    StatementRequest.newBuilder().setSession(result.getSession()).setSql("select 11").build()).next());
+            assertEquals("0A000", existingMismatch.getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertTrue(sessionManager.getSession(session) != null);
             SessionInfo spoofed = session.toBuilder().setConnHash("unscoped").build();
             assertThrows(StatusRuntimeException.class, () -> client.executeQuery(
                     StatementRequest.newBuilder().setSession(spoofed).setSql("select 1").build()).next());

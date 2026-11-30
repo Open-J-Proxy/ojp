@@ -93,6 +93,19 @@ class SqlRequestProcessorTest {
     }
 
     @Test
+    void shouldRequireConsistentSchemaConstraintsBeforeExecution() {
+        StatementRequest request = request().build();
+        SqlExecutionContext sql = new SqlExecutionContext(context(), request, "QUERY",
+                "datasource", "configured-datasource", "H2");
+        sql.requireMatchingExecutionSchema("catalog", "schema");
+        sql.requireMatchingExecutionSchema("catalog", "schema");
+        assertEquals(new ExecutionSchemaConstraint("catalog", "schema"), sql.executionSchemaConstraint());
+        assertThrows(IllegalArgumentException.class, () -> sql.requireMatchingExecutionSchema("catalog", "other"));
+        sql.effectiveRequest(request);
+        assertThrows(IllegalStateException.class, () -> sql.requireMatchingExecutionSchema("catalog", "schema"));
+    }
+
+    @Test
     void shouldPassEffectiveSqlToActionBeforeExecution() throws Exception {
         try (PluginManager manager = manager()) {
             StreamObserver<OpResult> observer = mock(StreamObserver.class);

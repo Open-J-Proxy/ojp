@@ -34,6 +34,7 @@ final class SqlExecutionContext implements SqlRequestContext {
     private final Optional<Instant> deadline;
     private final Map<String, Object> attributes = new HashMap<>();
     private String effectiveSql;
+    private ExecutionSchemaConstraint executionSchemaConstraint;
     private boolean frozen;
     private boolean active = true;
 
@@ -128,6 +129,23 @@ final class SqlExecutionContext implements SqlRequestContext {
     public Optional<SchemaDescriptor> schemaMetadata(String catalog, String schema) throws SQLException {
         checkMutable();
         return metadataReader.load(catalog, schema);
+    }
+
+    @Override
+    public void requireMatchingExecutionSchema(String catalog, String schema) {
+        checkMutable();
+        if (schema == null) {
+            throw new IllegalArgumentException("Metadata snapshot schema must not be null");
+        }
+        ExecutionSchemaConstraint required = new ExecutionSchemaConstraint(catalog, schema);
+        if (executionSchemaConstraint != null && !executionSchemaConstraint.equals(required)) {
+            throw new IllegalArgumentException("Conflicting execution schema constraints");
+        }
+        executionSchemaConstraint = required;
+    }
+
+    ExecutionSchemaConstraint executionSchemaConstraint() {
+        return executionSchemaConstraint;
     }
 
     @Override

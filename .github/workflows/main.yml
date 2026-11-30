@@ -862,6 +862,18 @@ jobs:
 
       - name: Grant MySQL XA recovery permission
         run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
           docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword \
             -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
 
@@ -3243,6 +3255,18 @@ jobs:
 
       - name: Grant MySQL XA recovery permission
         run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
           docker exec ${{ job.services.mysql.id }} \
             mysql -uroot -prootpassword \
             -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
@@ -3827,11 +3851,18 @@ jobs:
                 --env MYSQL_DATABASE=defaultdb --env MYSQL_USER=testuser \
                 --env MYSQL_PASSWORD="$database_password" --env MYSQL_ROOT_PASSWORD=rootpassword mysql:8.0
               for attempt in $(seq 1 90); do
-                if docker exec ojp-jdbc-l10-mysql mysqladmin ping -h localhost -uroot -prootpassword >/dev/null 2>&1; then
+                user_count=$(docker exec ojp-jdbc-l10-mysql mysql -Nuroot -prootpassword \
+                  -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+                if [ "$user_count" = "1" ]; then
                   break
                 fi
                 sleep 2
               done
+              if [ "$user_count" != "1" ]; then
+                docker logs ojp-jdbc-l10-mysql
+                echo "Timed out waiting for the MySQL testuser account to be initialized"
+                exit 1
+              fi
               docker exec ojp-jdbc-l10-mysql mysql -uroot -prootpassword \
                 -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
               ;;
@@ -3930,7 +3961,7 @@ jobs:
               --env JAVA_TOOL_OPTIONS="-Duser.timezone=UTC -Dojp.server.port=$port -Dojp.prometheus.port=$metrics_port -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=/etc/ojp/mtls/server-keystore.p12 -D${keystore_password_property}=ojp-test-only -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=/etc/ojp/mtls/server-truststore.p12 -D${truststore_password_property}=ojp-test-only -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true" \
               "$OJP_IMAGE"
             for attempt in $(seq 1 120); do
-              if nc -z localhost "$port"; then
+              if (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
                 break
               fi
               if [ "$(docker inspect --format '{{.State.Running}}' "ojp-jdbc-l10-server-$node")" != true ]; then
@@ -3939,7 +3970,11 @@ jobs:
               fi
               sleep 1
             done
-            nc -z localhost "$port"
+            if ! (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+              docker logs "ojp-jdbc-l10-server-$node"
+              echo "Timed out waiting for the mTLS OJP server on port $port"
+              exit 1
+            fi
           done
 
       - name: Build JDBC driver

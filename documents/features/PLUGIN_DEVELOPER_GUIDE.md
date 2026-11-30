@@ -99,6 +99,8 @@ permitted. Returning without proceeding or rejecting is an error. Rewrites of re
 bindings, batch additions, an existing statement ID or a `?` character in either SQL are
 rejected, not remapped. This conservative character check also prevents rewriting SQL with a
 literal `?`. There is no synthetic successful response contract.
+Nonfatal interceptor errors before execution reject the request; after a completed operation they
+are logged without changing its outcome. Fatal JVM errors and thread termination are not isolated.
 
 Implement `RequestCompletionListener` in a plugin to observe terminal responses:
 

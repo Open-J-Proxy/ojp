@@ -163,6 +163,43 @@ class SqlRequestProcessorTest {
     }
 
     @Test
+    void shouldRejectNonfatalInterceptorErrorBeforeExecution() throws Exception {
+        class ErrorPlugin implements OjpPlugin, RequestInterceptor {
+            public String id() { return "error"; }
+            public String version() { return "1"; }
+            public int apiMajorVersion() { return API_MAJOR_VERSION; }
+            public void initialize(Map<String, String> config) { }
+            public void shutdown() { }
+            public void intercept(RequestContext context, InterceptorChain chain) {
+                throw new AssertionError("plugin failure");
+            }
+        }
+        try (PluginManager manager = PluginManager.start(List.of(new ErrorPlugin()),
+                List.of(new PluginConfiguration("error", true, 0, Set.of(), Map.of())))) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+            SqlRequestProcessor.execute(manager, context(), request().build(), "UPDATE", observer,
+                    (effective, response) -> executions.incrementAndGet());
+            verify(observer).onError(any());
+            verify(observer, never()).onCompleted();
+            assertEquals(0, executions.get());
+        }
+    }
+
+    @Test
+    void shouldNotSendSecondTerminalResponseIfActionThrowsNonfatalErrorAfterCompletion() throws Exception {
+        try (PluginManager manager = manager()) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "UPDATE", observer, (effective, response) -> {
+                response.onCompleted();
+                throw new AssertionError("late failure");
+            });
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+        }
+    }
+
+    @Test
     void listenerOnlyPluginObservesEachTerminalResponseOnceWithoutChangingIt() throws Exception {
         List<RequestCompletion> events = new ArrayList<>();
         class Listener implements OjpPlugin, RequestCompletionListener {

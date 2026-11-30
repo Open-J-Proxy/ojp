@@ -35,9 +35,14 @@ class PluginMetricsTest {
             assertThrows(IllegalStateException.class, () -> metrics.instrument("example", (context, chain) -> {
                 throw new IllegalStateException("plugin failure");
             }).intercept(sql, () -> { }));
+            assertThrows(AssertionError.class, () -> metrics.instrument("example", (context, chain) -> {
+                throw new AssertionError("plugin error");
+            }).intercept(sql, () -> { }));
+            assertThrows(AssertionError.class, () -> metrics.instrument("example", (context, chain) -> chain.proceed())
+                    .intercept(sql, () -> { throw new AssertionError("downstream error"); }));
 
-            assertEquals(4, value(reader, "ojp.plugin.invocations"));
-            assertEquals(1, value(reader, "ojp.plugin.failures"));
+            assertEquals(6, value(reader, "ojp.plugin.invocations"));
+            assertEquals(2, value(reader, "ojp.plugin.failures"));
             assertEquals(1, value(reader, "ojp.plugin.rejections"));
             assertEquals(1, value(reader, "ojp.plugin.sql.transformations"));
             assertTrue(reader.collectAllMetrics().stream().filter(metric -> metric.getName().equals("ojp.plugin.invocations"))

@@ -35,7 +35,7 @@ final class PluginMetrics {
             invocations.add(1, attributes);
             SqlRequestContext sql = context instanceof SqlRequestContext ? (SqlRequestContext) context : null;
             String originalEffectiveSql = sql == null ? null : sql.effectiveSql();
-            Exception[] downstreamFailure = new Exception[1];
+            Throwable[] downstreamFailure = new Throwable[1];
             boolean[] continued = new boolean[1];
             try {
                 interceptor.intercept(context, () -> {
@@ -45,7 +45,7 @@ final class PluginMetrics {
                     continued[0] = true;
                     try {
                         chain.proceed();
-                    } catch (Exception exception) {
+                    } catch (Exception | Error exception) {
                         downstreamFailure[0] = exception;
                         throw exception;
                     }
@@ -67,6 +67,13 @@ final class PluginMetrics {
                     failures.add(1, attributes);
                 }
                 throw exception;
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Error error) {
+                if (error != downstreamFailure[0]) {
+                    failures.add(1, attributes);
+                }
+                throw error;
             } finally {
                 duration.record((System.nanoTime() - start) / 1_000_000.0, attributes);
             }

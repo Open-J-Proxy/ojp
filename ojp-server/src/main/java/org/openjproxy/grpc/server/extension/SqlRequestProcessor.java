@@ -57,8 +57,10 @@ public final class SqlRequestProcessor {
                 }
                 operation.accept(currentContext.effectiveRequest(request), guardedObserver);
             });
-        } catch (Exception exception) {
-            logger.warn("SQL request rejected or failed in plugin before execution", exception);
+        } catch (VirtualMachineError | ThreadDeath fatal) {
+            throw fatal;
+        } catch (Throwable exception) {
+            logger.warn("SQL request or extension failed", exception);
             if (!guardedObserver.isTerminated()) {
                 SQLException failure = exception instanceof SQLException sqlException ? sqlException
                         : new SQLException("SQL request rejected by extension", "42000", exception);

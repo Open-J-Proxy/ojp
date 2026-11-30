@@ -116,6 +116,60 @@ class InterceptorExecutorTest {
     }
 
     @Test
+    void shouldIsolateNonfatalErrorAfterSuccessfulExecution() throws Exception {
+        AtomicInteger executions = new AtomicInteger();
+        RequestInterceptor interceptor = (ctx, chain) -> {
+            chain.proceed();
+            throw new AssertionError("after execution");
+        };
+        new InterceptorExecutor(List.of(interceptor)).execute(context, executions::incrementAndGet);
+        assertEquals(1, executions.get());
+    }
+
+    @Test
+    void shouldPreserveNonfatalExecutionErrorEvenWhenInterceptorSwallowsIt() {
+        AssertionError failure = new AssertionError("execution error");
+        RequestInterceptor interceptor = (ctx, chain) -> {
+            try {
+                chain.proceed();
+            } catch (AssertionError ignored) {
+                // Simulate a plugin incorrectly swallowing the execution error.
+            }
+        };
+        InterceptorExecutor executor = new InterceptorExecutor(List.of(interceptor));
+        assertSame(failure, assertThrows(AssertionError.class, () -> executor.execute(context, () -> {
+            throw failure;
+        })));
+    }
+
+    @Test
+    void shouldNotSuppressFatalErrorAfterExecution() {
+        OutOfMemoryError failure = new OutOfMemoryError("fatal");
+        RequestInterceptor interceptor = (ctx, chain) -> {
+            chain.proceed();
+            throw failure;
+        };
+        InterceptorExecutor executor = new InterceptorExecutor(List.of(interceptor));
+        assertSame(failure, assertThrows(OutOfMemoryError.class, () -> executor.execute(context, () -> { })));
+    }
+
+    @Test
+    void shouldPropagateFatalExecutionErrorEvenWhenInterceptorSwallowsIt() {
+        OutOfMemoryError failure = new OutOfMemoryError("fatal");
+        RequestInterceptor interceptor = (ctx, chain) -> {
+            try {
+                chain.proceed();
+            } catch (OutOfMemoryError ignored) {
+                // Simulate a plugin incorrectly swallowing a fatal execution error.
+            }
+        };
+        InterceptorExecutor executor = new InterceptorExecutor(List.of(interceptor));
+        assertSame(failure, assertThrows(OutOfMemoryError.class, () -> executor.execute(context, () -> {
+            throw failure;
+        })));
+    }
+
+    @Test
     void shouldRejectRecursiveExecution() {
         AtomicReference<InterceptorExecutor> executor = new AtomicReference<>();
         RequestInterceptor interceptor = (ctx, chain) -> executor.get().execute(ctx, () -> { });

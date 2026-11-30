@@ -57,10 +57,12 @@ public final class InterceptorExecutor {
         }
 
         Continuation continuation = new Continuation(invocation, index + 1);
-        Exception interceptorFailure = null;
+        Throwable interceptorFailure = null;
         try {
             interceptors.get(index).intercept(invocation.context, continuation);
-        } catch (Exception exception) {
+        } catch (VirtualMachineError | ThreadDeath fatal) {
+            throw fatal;
+        } catch (Throwable exception) {
             interceptorFailure = exception;
         } finally {
             continuation.active = false;
@@ -70,18 +72,28 @@ public final class InterceptorExecutor {
             if (interceptorFailure != null && interceptorFailure != continuation.failure) {
                 continuation.failure.addSuppressed(interceptorFailure);
             }
-            throw continuation.failure;
+            rethrow(continuation.failure);
         }
         if (interceptorFailure != null) {
             if (invocation.completed) {
                 logger.warn("Interceptor failed after the operation completed", interceptorFailure);
                 return;
             }
-            throw interceptorFailure;
+            rethrow(interceptorFailure);
         }
         if (!continuation.called) {
             throw new IllegalStateException("Interceptor returned without proceeding or rejecting the request");
         }
+    }
+
+    private static void rethrow(Throwable failure) throws Exception {
+        if (failure instanceof Exception exception) {
+            throw exception;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new RuntimeException(failure);
     }
 
     @FunctionalInterface
@@ -106,7 +118,7 @@ public final class InterceptorExecutor {
         private final Thread owner = Thread.currentThread();
         private boolean active = true;
         private boolean called;
-        private Exception failure;
+        private Throwable failure;
 
         private Continuation(Invocation invocation, int index) {
             this.invocation = invocation;
@@ -124,9 +136,9 @@ public final class InterceptorExecutor {
             called = true;
             try {
                 invoke(invocation, index);
-            } catch (Exception exception) {
+            } catch (Throwable exception) {
                 failure = exception;
-                throw exception;
+                rethrow(exception);
             }
         }
     }

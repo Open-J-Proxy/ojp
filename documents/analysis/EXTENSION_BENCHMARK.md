@@ -82,4 +82,31 @@ For an initial gate under a stable fixed workload, require the median no-plugin 
 at least 97% of baseline, p95 and p99 latency at most 105% of baseline, and CPU, peak RSS, allocation
 rate and total GC pause time at most 105% of baseline. Treat noisy runs whose variation exceeds the
 threshold as inconclusive, not passing. Define separate workload-specific budgets for active plugins
-and failure profiles before measurement. No results have been measured for this implementation.
+and failure profiles before measurement.
+
+## Exploratory no-plugin measurements
+
+On 2026-11-30, baseline `173e4752` and extension commit `69bae710` were run alternately three
+times on a shared Linux host (AMD EPYC 9V74, two available CPUs, Temurin 25.0.5.1). Server and
+client were pinned to separate CPUs; the server used a 256-512 MiB heap, Serial GC, JFR `profile`
+and GC logging. The same JDBC driver and in-memory H2 database were used for both servers.
+Eight client threads used persistent connections and `SELECT 1`; each run had a 10-second warmup
+and 30-second measurement. No requests failed.
+
+CPU and peak RSS are server-process values including startup and warmup. Allocation is the sum of
+JFR allocation-sample weights divided by process elapsed time, not an exact allocation counter.
+GC counts and pause totals cover the server lifetime.
+
+| Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| Baseline 1 | 5839.87 | 1.057 / 3.528 / 6.801 | 90.7% | 339.3 | 196.7 | 146 / 1041.5 |
+| No plugins 1 | 5673.13 | 1.066 / 3.727 / 7.067 | 91.5% | 322.0 | 197.6 | 141 / 933.3 |
+| Baseline 2 | 5946.53 | 1.081 / 3.120 / 6.444 | 91.1% | 344.2 | 201.2 | 148 / 946.1 |
+| No plugins 2 | 5533.20 | 1.116 / 3.645 / 7.229 | 92.1% | 322.6 | 190.9 | 139 / 921.7 |
+| Baseline 3 | 5621.70 | 1.089 / 3.658 / 7.839 | 87.7% | 331.8 | 189.1 | 139 / 947.6 |
+| No plugins 3 | 5823.57 | 1.081 / 3.323 / 6.745 | 91.8% | 323.9 | 199.1 | 146 / 962.0 |
+
+These are **inconclusive**, not acceptance results: the host was shared, the runs were shorter than
+the protocol above, and baseline p95 and p99 varied by more than 5% between repetitions. Active
+interceptors and enhancer profiles have not been measured. Repeat the full protocol on dedicated
+hardware before claiming the performance gate passes.

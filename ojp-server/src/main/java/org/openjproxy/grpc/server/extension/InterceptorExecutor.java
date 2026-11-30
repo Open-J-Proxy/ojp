@@ -37,7 +37,7 @@ public final class InterceptorExecutor {
             operation.run();
             return;
         }
-        if (executing.get()) {
+        if (Boolean.TRUE.equals(executing.get())) {
             throw new IllegalStateException("Recursive interceptor execution is not permitted");
         }
         executing.set(true);

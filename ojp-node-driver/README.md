@@ -11,7 +11,7 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 
 | Assessment | Value |
 |---|---|
-| Target level | **L10** for CockroachDB, DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server |
+| Target level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server; **L8** for CockroachDB |
 | Cumulative level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server; **L9** for H2; **L8** for CockroachDB |
 | Higher-level features | L10 combines multinode recovery and XA behavior over mTLS |
 
@@ -21,11 +21,10 @@ CockroachDB L1–L8 uses the PostgreSQL JDBC driver and the fixture
 `testdata/cockroachdb_connections.csv`. The integration suites cover CRUD, typed
 parameters and native type boundaries, statements and generated keys, cursors,
 transactions and savepoints, hydrated `BYTES`/`STRING` streams, session affinity,
-and multinode recovery. The L9/L10 suites also exercise XA and mTLS on CockroachDB
-25.1 or later, which supports XA prepared transactions. With the current OJP server,
-a prepared branch discovered on another OJP node cannot be committed there; this
-prevents full L9/L10 recovery. The fixture enables CockroachDB's experimental
-temporary tables for the affinity scenarios.
+and multinode recovery. CockroachDB XA is not supported by this integration, so
+L8 is the maximum: L9 requires XA, and L10 includes L9. CockroachDB 24.3.4,
+used by JDBC CI, does not support `PREPARE TRANSACTION`. The fixture enables
+CockroachDB's experimental temporary tables for the affinity scenarios.
 
 Run the CockroachDB suites with the following environment, using dedicated
 containers that the tests may stop and restart:
@@ -35,32 +34,25 @@ export OJP_ENABLE_COCKROACHDB_TESTS=true
 export OJP_ENABLE_MULTINODE_FAILOVER_TESTS=true
 export OJP_ENABLE_COCKROACHDB_L7_TESTS=true
 export OJP_ENABLE_COCKROACHDB_L8_TESTS=true
-export OJP_ENABLE_COCKROACHDB_L9_TESTS=true
-export OJP_ENABLE_COCKROACHDB_L10_TESTS=true
 export OJP_TEST_SERVER_ENDPOINT=localhost:1059
 export OJP_TEST_NODE_CONTAINERS=ojp-node-1,ojp-node-2,ojp-node-3
 export OJP_TEST_NODE_PORTS=1059,1060,1061
 export OJP_TEST_COCKROACHDB_L8_THROTTLED_NODE_CONTAINER=ojp-throttled
 export OJP_TEST_COCKROACHDB_L8_THROTTLED_NODE_PORT=1062
-export OJP_TEST_MTLS_CERT_DIR=/path/to/test-certificates
-export OJP_TEST_COCKROACHDB_L10_MTLS_CONTAINERS=ojp-mtls-1,ojp-mtls-2
-export OJP_TEST_COCKROACHDB_L10_MTLS_ENDPOINTS=localhost:10593,localhost:10594
 npm run test:cockroachdb
 ```
 
 All servers must connect to the same database. The throttled server requires
-`-Dojp.server.maxConcurrentRequests=1`; both L10 servers must require a trusted
-client certificate. `scripts/generate-jdbc-mtls-test-certificates.sh` generates
-the test credentials. Use `OJP_TEST_COCKROACHDB_CSV` to override the JDBC URL,
-username and password fixture and `OJP_TEST_PASSWORD` to override its password.
+`-Dojp.server.maxConcurrentRequests=1`. Use `OJP_TEST_COCKROACHDB_CSV` to override
+the JDBC URL, username and password fixture and `OJP_TEST_PASSWORD` to override
+its password.
 
 `OjpClient` carries session and routing metadata automatically; `withOjpClient`
-and `withTransaction` also scope connection and transaction cleanup. XA users
-still explicitly coordinate XIDs and start/end/prepare/commit or rollback
-branches, while typed stream parameters and LOB references require explicit
-wrappers. CockroachDB's PostgreSQL JDBC path returns hydrated binary and text
-values rather than native JDBC Blob/Clob handles. SQL `INT`/`INTEGER` values are
-64-bit and are returned as JavaScript `bigint`; use `INT4` for 32-bit numbers.
+and `withTransaction` also scope connection and transaction cleanup. Typed stream
+parameters and LOB references require explicit wrappers. CockroachDB's PostgreSQL
+JDBC path returns hydrated binary and text values rather than native JDBC Blob/Clob
+handles. SQL `INT`/`INTEGER` values are 64-bit and are returned as JavaScript
+`bigint`; use `INT4` for 32-bit numbers.
 The Node API exposes result column labels but not the JDBC database metadata or
 scrollable result-set interfaces.
 

@@ -2,7 +2,6 @@ package org.openjproxy.jdbc.db2;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
 import org.openjproxy.jdbc.xa.OjpXADataSource;
@@ -90,24 +89,41 @@ class Db2XAIntegrationTest {
 
     @ParameterizedTest
     @CsvFileSource(resources = "/db2_connection.csv")
-    @Disabled("DB2 keeps the 2PC branch prepared after commit in CI; see run 46264639761")
     void testTwoPhaseCommitAndRecovery(String driverClass, String url, String user, String password) throws Exception {
         setUp(driverClass, url, user, password);
+        OjpXADataSource dataSource = new OjpXADataSource(url, user, password);
+        // With DB2 LUW 11.5.8 and JCC 11.5.9.0, scanning on the resource that prepared
+        // the branch caused commit(xid, false) to return successfully while the row
+        // remained invisible and the branch stayed prepared, holding locks. This was
+        // also reproduced directly against DB2 without OJP. Scan on a separate XA
+        // connection instead, and commit using the original resource.
+        verifyTwoPhaseCommitAndRecovery(dataSource.getXAConnection(user, password));
+    }
+
+    private void verifyTwoPhaseCommitAndRecovery(XAConnection recoveryConnection) throws Exception {
         XAResource resource = xaConnection.getXAResource();
-        Xid xid = xid(1, "db2-two-phase-commit");
+        XAResource recoveryResource = recoveryConnection.getXAResource();
+        Xid xid = xid(1, UUID.randomUUID().toString());
 
-        resource.start(xid, XAResource.TMNOFLAGS);
-        insert(1, "committed");
-        resource.end(xid, XAResource.TMSUCCESS);
-        assertEquals(XAResource.XA_OK, resource.prepare(xid), "A write transaction should prepare");
+        try {
+            resource.start(xid, XAResource.TMNOFLAGS);
+            insert(1, "committed");
+            resource.end(xid, XAResource.TMSUCCESS);
+            assertEquals(XAResource.XA_OK, resource.prepare(xid), "A write transaction should prepare");
 
-        Xid[] recovered = resource.recover(XAResource.TMSTARTRSCAN);
-        assertTrue(Arrays.stream(recovered).anyMatch(candidate -> sameXid(candidate, xid)),
-                "The prepared XID should be visible in the recovery scan");
-        resource.recover(XAResource.TMENDRSCAN);
-        resource.commit(xid, false);
-
-        assertEquals(1, countRows(1), "Two-phase commit should persist its row");
+            try {
+                assertTrue(isRecovered(recoveryResource, xid), "The prepared XID should be visible in the recovery scan");
+                resource.commit(xid, false);
+                assertEquals(1, countRows(1), "Two-phase commit should persist its row");
+                assertFalse(isRecovered(recoveryResource, xid), "The committed XID should not remain prepared");
+            } finally {
+                if (isRecovered(recoveryResource, xid)) {
+                    resource.rollback(xid);
+                }
+            }
+        } finally {
+            recoveryConnection.close();
+        }
     }
 
     @ParameterizedTest
@@ -200,6 +216,15 @@ class Db2XAIntegrationTest {
         return left.getFormatId() == right.getFormatId()
                 && Arrays.equals(left.getGlobalTransactionId(), right.getGlobalTransactionId())
                 && Arrays.equals(left.getBranchQualifier(), right.getBranchQualifier());
+    }
+
+    private static boolean isRecovered(XAResource resource, Xid xid) throws Exception {
+        try {
+            Xid[] recovered = resource.recover(XAResource.TMSTARTRSCAN);
+            return Arrays.stream(recovered).anyMatch(candidate -> sameXid(candidate, xid));
+        } finally {
+            resource.recover(XAResource.TMENDRSCAN);
+        }
     }
 
     private static final class TestXid implements Xid {

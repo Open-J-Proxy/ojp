@@ -15,12 +15,13 @@ import java.io.InputStream;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -29,12 +30,14 @@ import java.util.concurrent.atomic.LongAdder;
  */
 public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
     private static final Logger logger = LoggerFactory.getLogger(SqlEnhancerPlugin.class);
-    private final Map<String, EngineState> engines = new ConcurrentHashMap<>();
+    private final Map<String, EngineState> engines = new LinkedHashMap<>(16, 0.75f, true);
     private final LongAdder invocations = new LongAdder();
     private final LongAdder transformations = new LongAdder();
     private final LongAdder failures = new LongAdder();
     private Settings defaults;
     private Map<String, Settings> datasourceSettings = Map.of();
+    private int maxDatasourceEngines;
+    private boolean closed;
 
     @Override
     public String id() {
@@ -73,6 +76,10 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
     public void initialize(Map<String, String> configuration,
                            Map<String, Map<String, String>> datasourceConfigurations) {
         defaults = new Settings(configuration);
+        maxDatasourceEngines = Integer.parseInt(configuration.getOrDefault("maxDatasourceEngines", "256"));
+        if (maxDatasourceEngines <= 0) {
+            throw new IllegalArgumentException("SQL enhancer maximum datasource engines must be positive");
+        }
         Map<String, Settings> configured = new HashMap<>();
         datasourceConfigurations.forEach((name, values) -> configured.put(name, new Settings(values)));
         datasourceSettings = Map.copyOf(configured);
@@ -96,27 +103,33 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         SqlRequestContext sql = (SqlRequestContext) request;
         invocations.increment();
         try {
-            EngineState state = engines.computeIfAbsent(sql.datasourceId(), ignored -> {
-                String name = sql.datasourceName();
-                return createEngine(name == null ? defaults : datasourceSettings.getOrDefault(name, defaults));
-            });
-            synchronized (state) {
-                if (state.settings.failOnValidationError) {
-                    SqlValidationResult result = state.engine.validate(sql.effectiveSql());
-                    if (!result.isValid()) {
-                        throw new RequestRejectedException("SQL validation failed: " + result.getErrorMessage());
+            EngineState state = acquireEngine(sql);
+            try {
+                synchronized (state) {
+                    if (state.closed) {
+                        throw new SQLException("SQL enhancer is shutting down", "57014");
                     }
-                }
-                if (state.settings.mode.isConversionEnabled() && sql.canReplaceSql() && sql.sessionId().isBlank()) {
-                    if (loadSchemaIfNeeded(state, sql)) {
-                        SqlEnhancementResult result = state.engine.enhance(sql.effectiveSql());
-                        if (result.isModified()) {
-                            sql.replaceSql(result.getEnhancedSql());
-                            transformations.increment();
+                    if (state.settings.failOnValidationError) {
+                        SqlValidationResult result = state.engine.validate(sql.effectiveSql());
+                        if (!result.isValid()) {
+                            throw new RequestRejectedException("SQL validation failed: " + result.getErrorMessage());
                         }
                     }
-                } else if (state.settings.mode == SqlEnhancerMode.VALIDATE && !state.settings.failOnValidationError) {
-                    state.engine.enhance(sql.effectiveSql());
+                    if (state.settings.mode.isConversionEnabled() && sql.canReplaceSql() && sql.sessionId().isBlank()) {
+                        if (loadSchemaIfNeeded(state, sql)) {
+                            SqlEnhancementResult result = state.engine.enhance(sql.effectiveSql());
+                            if (result.isModified()) {
+                                sql.replaceSql(result.getEnhancedSql());
+                                transformations.increment();
+                            }
+                        }
+                    } else if (state.settings.mode == SqlEnhancerMode.VALIDATE && !state.settings.failOnValidationError) {
+                        state.engine.enhance(sql.effectiveSql());
+                    }
+                }
+            } finally {
+                synchronized (engines) {
+                    state.users--;
                 }
             }
         } catch (Exception exception) {
@@ -124,6 +137,38 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
             throw exception;
         }
         chain.proceed();
+    }
+
+    private EngineState acquireEngine(SqlRequestContext sql) throws SQLException {
+        synchronized (engines) {
+            if (closed) {
+                throw new SQLException("SQL enhancer is shutting down", "57014");
+            }
+            EngineState state = engines.get(sql.datasourceId());
+            if (state == null) {
+                if (engines.size() >= maxDatasourceEngines) {
+                    Iterator<EngineState> iterator = engines.values().iterator();
+                    boolean evicted = false;
+                    while (iterator.hasNext()) {
+                        EngineState candidate = iterator.next();
+                        if (candidate.users == 0) {
+                            iterator.remove();
+                            candidate.engine.shutdown();
+                            evicted = true;
+                            break;
+                        }
+                    }
+                    if (!evicted) {
+                        throw new SQLException("SQL enhancer datasource capacity is exhausted", "53000");
+                    }
+                }
+                String name = sql.datasourceName();
+                state = createEngine(name == null ? defaults : datasourceSettings.getOrDefault(name, defaults));
+                engines.put(sql.datasourceId(), state);
+            }
+            state.users++;
+            return state;
+        }
     }
 
     private EngineState createEngine(Settings settings) {
@@ -164,8 +209,18 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
 
     @Override
     public void shutdown() {
-        engines.values().forEach(state -> state.engine.shutdown());
-        engines.clear();
+        List<EngineState> remaining;
+        synchronized (engines) {
+            closed = true;
+            remaining = List.copyOf(engines.values());
+            engines.clear();
+        }
+        remaining.forEach(state -> {
+            synchronized (state) {
+                state.closed = true;
+                state.engine.shutdown();
+            }
+        });
         logger.info("SQL enhancer: {} invocations, {} transformations, {} failures",
                 invocations.sum(), transformations.sum(), failures.sum());
     }
@@ -175,6 +230,8 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         private final SchemaLoader loader;
         private final SqlEnhancerEngine engine;
         private final Settings settings;
+        private int users;
+        private boolean closed;
 
         private EngineState(SchemaCache cache, SchemaLoader loader, SqlEnhancerEngine engine, Settings settings) {
             this.cache = cache;

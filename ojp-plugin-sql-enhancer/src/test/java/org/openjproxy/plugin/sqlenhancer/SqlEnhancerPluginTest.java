@@ -18,6 +18,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -182,5 +185,82 @@ class SqlEnhancerPluginTest {
         } finally {
             plugin.shutdown();
         }
+    }
+
+    @Test
+    void shouldEvictIdleDatasourceEnginesAndReloadMetadata() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE", "maxDatasourceEngines", "2"));
+        SqlRequestContext first = metadataContext("first");
+        SqlRequestContext second = metadataContext("second");
+        SqlRequestContext third = metadataContext("third");
+        try {
+            plugin.intercept(first, () -> { });
+            plugin.intercept(second, () -> { });
+            plugin.intercept(first, () -> { });
+            plugin.intercept(third, () -> { });
+            plugin.intercept(first, () -> { });
+            plugin.intercept(second, () -> { });
+            verify(first, times(1)).schemaMetadata(isNull(), isNull());
+            verify(second, times(2)).schemaMetadata(isNull(), isNull());
+            verify(third, times(1)).schemaMetadata(isNull(), isNull());
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    @Test
+    void shouldRejectInvalidDatasourceCapacityAtStartup() {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        assertThrows(IllegalArgumentException.class,
+                () -> plugin.initialize(Map.of("maxDatasourceEngines", "0")));
+        plugin.shutdown();
+    }
+
+    @Test
+    void shouldNotEvictAnEngineInUse() throws Exception {
+        SqlEnhancerPlugin plugin = new SqlEnhancerPlugin();
+        plugin.initialize(Map.of("mode", "OPTIMIZE", "maxDatasourceEngines", "1"));
+        SqlRequestContext first = metadataContext("first");
+        SqlRequestContext second = metadataContext("second");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(first.schemaMetadata(isNull(), isNull())).thenAnswer(invocation -> {
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new SQLException("Test metadata request timed out");
+            }
+            return Optional.empty();
+        });
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var running = pool.submit(() -> {
+                plugin.intercept(first, () -> { });
+                return null;
+            });
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS));
+                SQLException failure = assertThrows(SQLException.class, () -> plugin.intercept(second, () -> { }));
+                assertEquals("53000", failure.getSQLState());
+            } finally {
+                release.countDown();
+            }
+            running.get(10, TimeUnit.SECONDS);
+            plugin.intercept(second, () -> { });
+            verify(second, times(1)).schemaMetadata(isNull(), isNull());
+        } finally {
+            plugin.shutdown();
+        }
+    }
+
+    private SqlRequestContext metadataContext(String datasource) throws SQLException {
+        SqlRequestContext context = mock(SqlRequestContext.class);
+        when(context.requestType()).thenReturn("QUERY");
+        when(context.datasourceId()).thenReturn(datasource);
+        when(context.sessionId()).thenReturn("");
+        when(context.canReplaceSql()).thenReturn(true);
+        when(context.effectiveSql()).thenReturn("select 1");
+        when(context.schemaMetadata(isNull(), isNull())).thenReturn(Optional.of(
+                new SchemaDescriptor("TEST", "PUBLIC", List.of())));
+        return context;
     }
 }

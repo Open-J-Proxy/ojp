@@ -241,6 +241,10 @@ schema fallback settings are mapped. Legacy optimization timeout, optimization l
 load timeout are not currently applied. Historical server behavior passed unsupported syntax
 through; this remains the default. Explicit `ojp.sql.enhancer.failOnValidationError=true`
 requests rejection instead. The plugin also accepts `failOnValidationError` in its config.
+The global plugin setting `maxDatasourceEngines` bounds retained datasource engines (default
+256). Idle engines are evicted least-recently-used; if every engine is processing a request,
+a request for another datasource is rejected with SQLState `53000` rather than bypassing
+validation. This setting is global and cannot be overridden per datasource.
 
 Enhancement is attempted on query requests without existing bindings, prepared statement identity
 or session, when a metadata snapshot can be acquired. Metadata uses a separate core-owned pooled

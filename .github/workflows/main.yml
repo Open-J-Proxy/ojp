@@ -303,6 +303,11 @@ jobs:
           mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
+      - name: Verify JDBC H2 L9 XA coverage
+        run: >-
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true
+          -DenableH2Tests=true -Dtest=H2XAIntegrationTest
+
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
         run: docker logs ojp-server 2>&1 || echo "ojp-server container not found"

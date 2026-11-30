@@ -49,7 +49,7 @@ This table describes what is currently demonstrated by tests in `ojp-jdbc-driver
 
 | Database | Highest achieved level (current tests) | Evidence highlights |
 |---|---:|---|
-| **H2** | **L8** | CRUD, type coverage, transaction/savepoint, session affinity, and non-XA operational behavior (`H2*` integration suites + multinode client tests). |
+| **H2** | **L9** | CRUD, type coverage, transaction/savepoint, session affinity, and XA lifecycle/recovery (`H2*` integration suites + multinode client tests). |
 | **PostgreSQL** | **L10** | Full non-XA + XA, session-affinity, operational, and multinode coverage, plus `MtlsIntegrationTest` against two OJP servers requiring client certificates. The test verifies trusted-client success and rejection of missing or untrusted certificates. |
 | **MySQL** | **L8** | CRUD/types/session-affinity and operational multinode behavior are covered; no dedicated MySQL XA suite found. |
 | **MariaDB** | **L6** | Covered mainly through shared MySQL/MariaDB suites and generic CRUD paths; dedicated MariaDB operational/XA depth is limited. |
@@ -60,9 +60,8 @@ This table describes what is currently demonstrated by tests in `ojp-jdbc-driver
 
 The JDBC PostgreSQL L10 CI job runs `MtlsIntegrationTest` with two OJP servers and a shared PostgreSQL database. The DB2 job runs its own DB2 XA, session-affinity, multinode failover/recovery, and mTLS suites against two DB2-connected OJP servers.
 
-The H2 Java reference client now has an XA lifecycle integration suite in
-`ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/h2/H2XAIntegrationTest.java`.
-H2 remains listed at L8 until the new suite passes CI.
+The H2 Java reference client's L9 XA lifecycle suite is explicitly run in the
+main CI workflow with `H2XAIntegrationTest`.
 
 ### Non-Java client implementation targets
 

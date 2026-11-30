@@ -77,10 +77,13 @@ public final class SqlRequestProcessor {
             if (!executor.isEmpty() && "UPDATE".equals(requestType)
                     && !request.getStatementUUID().isBlank()
                     && !request.getSession().getSessionUUID().isBlank()) {
-                String preparedSql = context.getSessionManager()
-                        .getPreparedStatementSql(request.getSession(), request.getStatementUUID());
-                if (preparedSql == null || !preparedSql.equals(request.getSql())) {
-                    throw new SQLException("Prepared statement SQL does not match the request", "42000");
+                if (context.getSessionManager().getPreparedStatement(request.getSession(),
+                        request.getStatementUUID()) != null) {
+                    String preparedSql = context.getSessionManager()
+                            .getPreparedStatementSql(request.getSession(), request.getStatementUUID());
+                    if (preparedSql == null || !preparedSql.equals(request.getSql())) {
+                        throw new SQLException("Prepared statement SQL does not match the request", "42000");
+                    }
                 }
             }
             if (!executor.isEmpty() && currentContext.isCancelled()) {

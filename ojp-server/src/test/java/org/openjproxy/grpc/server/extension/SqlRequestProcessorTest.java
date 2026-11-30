@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -313,6 +314,63 @@ class SqlRequestProcessorTest {
                     "UPDATE", generatedKeysObserver, (effective, response) -> executions.incrementAndGet());
             verify(generatedKeysObserver).onError(any());
             assertEquals(0, executions.get());
+        }
+    }
+
+    @Test
+    void shouldAllowRegularStatementWhenInterceptorIsConfigured() throws Exception {
+        TestInterceptorPlugin plugin = new TestInterceptorPlugin("observer", (context, chain) -> chain.proceed());
+        try (PluginManager manager = PluginManager.start(List.of(plugin),
+                List.of(new PluginConfiguration("observer", true, 0, Set.of(), Map.of())))) {
+            SessionManager sessionManager = mock(SessionManager.class);
+            ActionContext actionContext = context();
+            when(actionContext.getSessionManager()).thenReturn(sessionManager);
+            StatementRequest statementRequest = request()
+                    .setSession(SessionInfo.newBuilder().setConnHash("datasource").setSessionUUID("session"))
+                    .setStatementUUID("statement")
+                    .setSql("UPDATE sample SET value = 1")
+                    .build();
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+
+            SqlRequestProcessor.execute(manager, actionContext, statementRequest, "UPDATE", observer,
+                    (effective, response) -> {
+                        executions.incrementAndGet();
+                        response.onCompleted();
+                    });
+
+            assertEquals(1, executions.get());
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+        }
+    }
+
+    @Test
+    void shouldRejectPreparedStatementWhenRequestSqlDoesNotMatch() throws Exception {
+        TestInterceptorPlugin plugin = new TestInterceptorPlugin("observer", (context, chain) -> chain.proceed());
+        try (PluginManager manager = PluginManager.start(List.of(plugin),
+                List.of(new PluginConfiguration("observer", true, 0, Set.of(), Map.of())))) {
+            SessionManager sessionManager = mock(SessionManager.class);
+            when(sessionManager.getPreparedStatement(any(), any()))
+                    .thenReturn(mock(PreparedStatement.class));
+            when(sessionManager.getPreparedStatementSql(any(), any()))
+                    .thenReturn("UPDATE sample SET value = ?");
+            ActionContext actionContext = context();
+            when(actionContext.getSessionManager()).thenReturn(sessionManager);
+            StatementRequest statementRequest = request()
+                    .setSession(SessionInfo.newBuilder().setConnHash("datasource").setSessionUUID("session"))
+                    .setStatementUUID("statement")
+                    .setSql("UPDATE other_table SET value = ?")
+                    .build();
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+
+            SqlRequestProcessor.execute(manager, actionContext, statementRequest, "UPDATE", observer,
+                    (effective, response) -> executions.incrementAndGet());
+
+            assertEquals(0, executions.get());
+            verify(observer).onError(any());
+            verify(observer, never()).onCompleted();
         }
     }
 

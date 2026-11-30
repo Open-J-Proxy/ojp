@@ -16,9 +16,9 @@ functions and the remaining work.
 | SQL Server | **L10** |
 | MySQL | **L10** |
 | MariaDB | **L10** |
-| Oracle | **L10** |
-| DB2 | **L10** |
-| CockroachDB | **L10** |
+| Oracle | **L1** |
+| DB2 | **L2** |
+| CockroachDB | **L1** |
 
 ### MariaDB streamed CLOB limitation
 

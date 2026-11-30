@@ -152,8 +152,9 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
                         if (!request.getPropertiesList().isEmpty()) {
                             mapProperties = ProtoConverter.propertiesFromProto(request.getPropertiesList());
                         }
-                        ps = csDto.getConnection().prepareStatement((String) mapProperties.get(CommonConstants.PREPARED_STATEMENT_SQL_KEY));
-                        String uuid = context.getSessionManager().registerPreparedStatement(csDto.getSession(), ps);
+                        String sql = (String) mapProperties.get(CommonConstants.PREPARED_STATEMENT_SQL_KEY);
+                        ps = csDto.getConnection().prepareStatement(sql);
+                        String uuid = context.getSessionManager().registerPreparedStatement(csDto.getSession(), ps, sql);
                         responseBuilder.setResourceUUID(uuid);
                     }
                     resource = ps;

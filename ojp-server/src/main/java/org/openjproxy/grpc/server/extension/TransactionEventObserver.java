@@ -27,7 +27,8 @@ public final class TransactionEventObserver {
         if (!manager.hasTransactionListeners()) {
             return delegate;
         }
-        String datasource = SqlRequestProcessor.datasourceName(context, requestSession.getConnHash());
+        String datasourceId = SqlRequestProcessor.sessionDatasourceId(context, requestSession);
+        String datasource = SqlRequestProcessor.datasourceName(context, datasourceId);
         List<TransactionLifecycleListener> listeners = manager.transactionListenersFor(datasource);
         if (listeners.isEmpty()) {
             return delegate;
@@ -79,7 +80,7 @@ public final class TransactionEventObserver {
                         ? requestSession.getSessionUUID() : responseSession.getSessionUUID();
                 Integer prepareResult = current == null ? null : current.prepareResult();
                 PluginManager.notifyTransactionLifecycle(listeners, new TransactionLifecycleEvent(operation,
-                        requestSession.getConnHash(), datasource, sessionId, successful, prepareResult));
+                        datasourceId, datasource, sessionId, successful, prepareResult));
             }
         };
     }

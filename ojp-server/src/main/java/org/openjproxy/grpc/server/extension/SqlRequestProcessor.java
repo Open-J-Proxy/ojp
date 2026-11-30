@@ -2,9 +2,11 @@ package org.openjproxy.grpc.server.extension;
 
 import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.StatementRequest;
 import io.grpc.stub.StreamObserver;
 import org.openjproxy.grpc.server.GrpcExceptionHandler;
+import org.openjproxy.grpc.server.Session;
 import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.extension.RequestCompletion;
 import org.openjproxy.extension.RequestCompletionListener;
@@ -32,7 +34,8 @@ public final class SqlRequestProcessor {
             operation.accept(request, observer);
             return;
         }
-        String connHash = request.getSession().getConnHash();
+        String connHash = sessionDatasourceId(context, request.getSession());
+        boolean mismatchedDatasource = !connHash.equals(request.getSession().getConnHash());
         String datasource = datasourceName(context, connHash);
         InterceptorExecutor executor = manager.executorFor(datasource);
         List<RequestCompletionListener> listeners = manager.listenersFor(datasource);
@@ -48,11 +51,23 @@ public final class SqlRequestProcessor {
                     dbName == null ? "" : dbName.name());
             SqlExecutionContext currentContext = pluginContext;
             guardedObserver.context = currentContext;
-            if (currentContext.isCancelled()) {
+            if (mismatchedDatasource && !executor.isEmpty()) {
+                throw new SQLException("Session datasource does not match request datasource", "08003");
+            }
+            if (!executor.isEmpty() && "UPDATE".equals(requestType)
+                    && !request.getStatementUUID().isBlank()
+                    && !request.getSession().getSessionUUID().isBlank()) {
+                String preparedSql = context.getSessionManager()
+                        .getPreparedStatementSql(request.getSession(), request.getStatementUUID());
+                if (preparedSql == null || !preparedSql.equals(request.getSql())) {
+                    throw new SQLException("Prepared statement SQL does not match the request", "42000");
+                }
+            }
+            if (!executor.isEmpty() && currentContext.isCancelled()) {
                 throw new SQLException("Request cancelled before interception", "57014");
             }
             executor.execute(currentContext, () -> {
-                if (currentContext.isCancelled()) {
+                if (!executor.isEmpty() && currentContext.isCancelled()) {
                     throw new SQLException("Request cancelled before execution", "57014");
                 }
                 operation.accept(currentContext.effectiveRequest(request), guardedObserver);
@@ -60,6 +75,14 @@ public final class SqlRequestProcessor {
         } catch (VirtualMachineError | ThreadDeath fatal) {
             throw fatal;
         } catch (Throwable exception) {
+            if (executor.isEmpty()) {
+                if (exception instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                if (exception instanceof Error error) {
+                    throw error;
+                }
+            }
             logger.warn("SQL request or extension failed", exception);
             if (!guardedObserver.isTerminated()) {
                 SQLException failure = exception instanceof SQLException sqlException ? sqlException
@@ -82,6 +105,16 @@ public final class SqlRequestProcessor {
             datasource = connHash;
         }
         return datasource;
+    }
+
+    public static String sessionDatasourceId(ActionContext context, SessionInfo requestSession) {
+        if (!requestSession.getSessionUUID().isBlank()) {
+            Session session = context.getSessionManager().getSession(requestSession);
+            if (session != null) {
+                return session.getConnectionHash();
+            }
+        }
+        return requestSession.getConnHash();
     }
 
     private static final class TerminalObserver implements StreamObserver<OpResult> {

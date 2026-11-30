@@ -209,10 +209,10 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
         Collection<Object> lobs = sessionManager.getLobs(dto.getSession());
         for (Object o : lobs) {
             LobDataBlocksInputStream lobIS = (LobDataBlocksInputStream) o;
-            Map<String, Object> metadata = (Map<String, Object>) sessionManager.getAttr(dto.getSession(),
+            Map<Integer, Object> metadata = (Map<Integer, Object>) sessionManager.getAttr(dto.getSession(),
                     lobIS.getUuid());
             Integer parameterIndex = (Integer) metadata
-                    .get(CommonConstants.PREPARED_STATEMENT_BINARY_STREAM_INDEX + "");
+                    .get(CommonConstants.PREPARED_STATEMENT_BINARY_STREAM_INDEX);
             ps.setBinaryStream(parameterIndex, lobIS);
         }
         if (DbName.POSTGRES.equals(dto.getDbName())) {
@@ -238,7 +238,7 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
                                             StatementRequest request, PreparedStatement ps) throws SQLException {
         if (StatementRequestValidator.requiresGeneratedKeysTracking(request)
                 && !StatementRequestValidator.isAddBatchOperation(request)) {
-            return sessionManager.registerPreparedStatement(dto.getSession(), ps);
+            return sessionManager.registerPreparedStatement(dto.getSession(), ps, request.getSql());
         }
         return "";
     }
@@ -258,7 +258,7 @@ public class ExecuteUpdateAction implements Action<StatementRequest, OpResult> {
                                                PreparedStatement ps, StatementRequest request) throws SQLException {
         ps.addBatch();
         if (request.getStatementUUID().isBlank()) {
-            return sessionManager.registerPreparedStatement(dto.getSession(), ps);
+            return sessionManager.registerPreparedStatement(dto.getSession(), ps, request.getSql());
         } else {
             return request.getStatementUUID();
         }

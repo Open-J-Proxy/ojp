@@ -7,6 +7,8 @@ import org.openjproxy.extension.OjpPlugin;
 import org.openjproxy.extension.TransactionLifecycleEvent;
 import org.openjproxy.extension.TransactionLifecycleListener;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.SessionManager;
+import org.openjproxy.grpc.server.Session;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +69,7 @@ class TransactionEventObserverTest {
                 List.of(new PluginConfiguration("failing", true, 0, Set.of("production"), Map.of()),
                         new PluginConfiguration("healthy", true, 1, Set.of("production"), Map.of())))) {
             ActionContext context = mock(ActionContext.class);
+            when(context.getSessionManager()).thenReturn(mock(SessionManager.class));
             when(context.getDatasourceNames()).thenReturn(Map.of("hash", "production", "other", "other"));
             SessionInfo session = SessionInfo.newBuilder().setConnHash("hash").setSessionUUID("session").build();
             @SuppressWarnings("unchecked")
@@ -104,6 +107,7 @@ class TransactionEventObserverTest {
         try (PluginManager manager = PluginManager.start(List.of(new Listener("listener", events, false)),
                 List.of(new PluginConfiguration("listener", true, 0, Set.of(), Map.of())))) {
             ActionContext context = mock(ActionContext.class);
+            when(context.getSessionManager()).thenReturn(mock(SessionManager.class));
             when(context.getDatasourceNames()).thenReturn(Map.of("hash", "production"));
             SessionInfo session = SessionInfo.newBuilder().setConnHash("hash").setSessionUUID("session").build();
             @SuppressWarnings("unchecked")
@@ -126,6 +130,7 @@ class TransactionEventObserverTest {
         try (PluginManager manager = PluginManager.start(List.of(new Listener("listener", events, false)),
                 List.of(new PluginConfiguration("listener", true, 0, Set.of(), Map.of())))) {
             ActionContext context = mock(ActionContext.class);
+            when(context.getSessionManager()).thenReturn(mock(SessionManager.class));
             when(context.getDatasourceNames()).thenReturn(Map.of("hash", "production"));
             SessionInfo request = SessionInfo.newBuilder().setConnHash("hash").build();
             SessionInfo response = request.toBuilder().setSessionUUID("created").build();
@@ -139,6 +144,33 @@ class TransactionEventObserverTest {
             assertEquals(1, events.size());
             assertFalse(events.get(0).successful());
             assertEquals("created", events.get(0).sessionId());
+        }
+    }
+
+    @Test
+    void selectsListenerFromRegisteredSessionWithoutBlockingRollback() throws Exception {
+        List<TransactionLifecycleEvent> events = new ArrayList<>();
+        try (PluginManager manager = PluginManager.start(List.of(new Listener("listener", events, false)),
+                List.of(new PluginConfiguration("listener", true, 0, Set.of("production"), Map.of())))) {
+            ActionContext context = mock(ActionContext.class);
+            SessionManager sessions = mock(SessionManager.class);
+            Session actual = mock(Session.class);
+            SessionInfo request = SessionInfo.newBuilder().setConnHash("untrusted").setSessionUUID("session").build();
+            when(context.getSessionManager()).thenReturn(sessions);
+            when(sessions.getSession(request)).thenReturn(actual);
+            when(actual.getConnectionHash()).thenReturn("hash");
+            when(context.getDatasourceNames()).thenReturn(Map.of("hash", "production"));
+            @SuppressWarnings("unchecked")
+            StreamObserver<String> delegate = mock(StreamObserver.class);
+            StreamObserver<String> observer = TransactionEventObserver.observe(manager, context, request,
+                    TransactionLifecycleEvent.Operation.ROLLBACK, delegate,
+                    value -> new TransactionEventObserver.Outcome(request, true, null));
+            observer.onNext("rolled back");
+            observer.onCompleted();
+            verify(delegate).onCompleted();
+            assertEquals(1, events.size());
+            assertEquals("hash", events.get(0).datasourceId());
+            assertEquals("production", events.get(0).datasourceName());
         }
     }
 }

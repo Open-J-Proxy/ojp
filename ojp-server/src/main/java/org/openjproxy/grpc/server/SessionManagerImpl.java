@@ -27,12 +27,14 @@ import java.util.function.BiConsumer;
 @Slf4j
 public class SessionManagerImpl implements SessionManager {
 
+    private static final String PREPARED_SQL_PREFIX = "org.openjproxy.prepared-sql:";
     private Map<String, String> connectionHashMap = new ConcurrentHashMap<>();
     private Map<String, Session> sessionMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, AtomicInteger>> clientRefCounts = new ConcurrentHashMap<>();
     private final Map<String, CacheConfiguration> cacheConfigurationMap;
     private volatile BiConsumer<SessionInfo, Boolean> sessionLifecycleObserver;
     private volatile ResultSetLifecycleObserver resultSetLifecycleObserver;
+    private volatile boolean trackPreparedStatementSql;
     private final Map<String, Map<String, EnumSet<ResultSetLifecycleEvent.Kind>>> resultSetEvents =
             new ConcurrentHashMap<>();
 
@@ -296,9 +298,29 @@ public class SessionManagerImpl implements SessionManager {
 
     @Override
     public String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps) {
+        return registerPreparedStatement(sessionInfo, ps, null);
+    }
+
+    @Override
+    public String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps, String sql) {
         String uuid = UUID.randomUUID().toString();
-        this.sessionMap.get(sessionInfo.getSessionUUID()).addPreparedStatement(uuid, ps);
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        session.addPreparedStatement(uuid, ps);
+        if (trackPreparedStatementSql && sql != null) {
+            session.addAttr(PREPARED_SQL_PREFIX + uuid, sql);
+        }
         return uuid;
+    }
+
+    @Override
+    public void setPreparedStatementSqlTracking(boolean enabled) {
+        trackPreparedStatementSql = enabled;
+    }
+
+    @Override
+    public String getPreparedStatementSql(SessionInfo sessionInfo, String uuid) {
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        return session == null ? null : (String) session.getAttr(PREPARED_SQL_PREFIX + uuid);
     }
 
     @Override

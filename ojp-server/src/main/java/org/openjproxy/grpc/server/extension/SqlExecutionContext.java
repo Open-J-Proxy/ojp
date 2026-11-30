@@ -25,6 +25,7 @@ final class SqlExecutionContext implements SqlRequestContext {
     private final String sessionId;
     private final String databaseType;
     private final String originalSql;
+    private final StatementRequest request;
     private final boolean hasParameters;
     private final boolean hasExistingStatement;
     private final Context grpcContext;
@@ -42,12 +43,12 @@ final class SqlExecutionContext implements SqlRequestContext {
         this.datasourceId = datasourceId;
         this.datasourceName = datasourceName;
         this.databaseType = databaseType;
+        this.request = request;
         this.sessionId = request.getSession().getSessionUUID();
         this.originalSql = request.getSql();
         this.effectiveSql = originalSql;
         this.hasParameters = request.getParametersCount() > 0;
-        this.hasExistingStatement = !request.getStatementUUID().isBlank()
-                || StatementRequestValidator.isAddBatchOperation(request);
+        this.hasExistingStatement = !request.getStatementUUID().isBlank();
         this.grpcContext = Context.current();
         this.metadataReader = new MetadataReader(context, request, grpcContext);
         Deadline grpcDeadline = grpcContext.getDeadline();
@@ -118,7 +119,9 @@ final class SqlExecutionContext implements SqlRequestContext {
     @Override
     public boolean canReplaceSql() {
         return active && !frozen && Thread.currentThread() == owner && !hasParameters
-                && !hasExistingStatement && effectiveSql.indexOf('?') < 0;
+                && !hasExistingStatement && effectiveSql.indexOf('?') < 0
+                && !StatementRequestValidator.isAddBatchOperation(request)
+                && !("UPDATE".equals(requestType) && StatementRequestValidator.requiresGeneratedKeysTracking(request));
     }
 
     @Override
@@ -136,7 +139,7 @@ final class SqlExecutionContext implements SqlRequestContext {
         }
         if ((!canReplaceSql() || sql.indexOf('?') >= 0) && !sql.equals(effectiveSql)) {
             throw new IllegalArgumentException(
-                    "Cannot rewrite SQL with bindings, parameter markers, batches or an existing statement");
+                    "Cannot rewrite SQL with bindings, parameter markers, batches or a tracked statement");
         }
         effectiveSql = sql;
     }

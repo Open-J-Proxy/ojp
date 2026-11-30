@@ -99,6 +99,11 @@ permitted. Returning without proceeding or rejecting is an error. Rewrites of re
 bindings, batch additions, an existing statement ID or a `?` character in either SQL are
 rejected, not remapped. This conservative character check also prevents rewriting SQL with a
 literal `?`. There is no synthetic successful response contract.
+For intercepted updates reusing a registered prepared-statement ID, OJP checks that the supplied
+SQL exactly matches the SQL recorded when that statement was created; unknown or mismatched
+identities are rejected before interception. Rewrites are also disabled when creating a
+generated-key-tracked statement so later reuse retains the same SQL identity. This check does not
+cover reflective execution.
 Nonfatal interceptor errors before execution reject the request; after a completed operation they
 are logged without changing its outcome. Fatal JVM errors and thread termination are not isolated.
 
@@ -168,6 +173,10 @@ ojp.plugin.example.datasource.production.config=action=validate
 Omit `datasources` to apply to all. The selector uses the datasource name supplied at connection
 time, or `default` when no name is supplied. `datasourceId()` currently returns the opaque
 connection hash to distinguish metadata caches; `datasourceName()` returns the selector name.
+When SQL interceptors apply, a request identifying an existing session must use that session's
+datasource ID; mismatches are rejected before execution. Listener-only configurations observe the
+registered datasource without rejecting requests. Transaction notifications use the
+registered session's datasource without blocking rollback or other transaction operations.
 `datasourceOverrides` lists names with overrides (letters, digits, `_` and `-`); each override
 is merged over the global config. Plugins supporting overrides implement the two-argument
 `initialize` method and select a prevalidated configuration using `datasourceName()`. A plugin

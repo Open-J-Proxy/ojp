@@ -19,6 +19,9 @@ containing a `?` character (including literals, conservatively). Interceptors
 must call their synchronous, thread-confined continuation at most once or explicitly reject; implicit
 short-circuits fail. Successful synthetic responses are not supported. Exceptions from post-execution
 interceptor work are logged rather than turning a successful operation into a reported failure.
+Intercepted updates that reuse prepared-statement identifiers must match the SQL recorded at
+statement creation; unverifiable or mismatched identifiers are rejected before interception.
+Rewrites are also disabled when creating generated-key-tracked statements.
 Terminal response notifications are observational, exactly once per terminal SQL response, and do not
 mean a server-side result set has been consumed or closed.
 Logical session creation and manager removal are also observable, once per registered session and
@@ -36,6 +39,9 @@ Datasource overrides are merged with global plugin settings and supplied as immu
 maps at initialization. Plugins opt in to applying these using the request's datasource name;
 plugins that do not support overrides reject them at startup. The connection-hash datasource ID
 remains separate so the enhancer does not share metadata caches across connection identities.
+When SQL interceptors apply, requests for existing sessions with a mismatched datasource ID are
+rejected before execution. Listener-only configurations and transaction events use the registered
+session's datasource without rejecting requests.
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin

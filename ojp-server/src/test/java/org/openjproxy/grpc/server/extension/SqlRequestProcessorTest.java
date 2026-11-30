@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server.extension;
 
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ParameterProto;
+import com.openjproxy.grpc.PropertyEntry;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.StatementRequest;
 import io.grpc.stub.StreamObserver;
@@ -14,7 +15,10 @@ import org.openjproxy.extension.RequestInterceptor;
 import org.openjproxy.extension.RequestCompletion;
 import org.openjproxy.extension.RequestCompletionListener;
 import org.openjproxy.extension.SqlRequestContext;
+import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.Session;
+import org.openjproxy.grpc.server.SessionManager;
 import org.openjproxy.grpc.server.readwrite.ReadWriteDataSourceRegistry;
 
 import java.util.List;
@@ -25,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -101,6 +106,59 @@ class SqlRequestProcessorTest {
     }
 
     @Test
+    void listenerOnlyDoesNotRejectMismatchedDatasource() throws Exception {
+        List<RequestCompletion> completions = new ArrayList<>();
+        class ListenerPlugin implements OjpPlugin, RequestCompletionListener {
+            public String id() { return "listener"; }
+            public String version() { return "1"; }
+            public int apiMajorVersion() { return API_MAJOR_VERSION; }
+            public void initialize(Map<String, String> config) { }
+            public void shutdown() { }
+            public void onRequestCompleted(RequestCompletion completion) { completions.add(completion); }
+        }
+        try (PluginManager manager = PluginManager.start(List.of(new ListenerPlugin()),
+                List.of(new PluginConfiguration("listener", true, 0, Set.of(), Map.of())))) {
+            ActionContext actionContext = context();
+            SessionManager sessionManager = mock(SessionManager.class);
+            Session session = mock(Session.class);
+            when(actionContext.getSessionManager()).thenReturn(sessionManager);
+            when(sessionManager.getSession(any())).thenReturn(session);
+            when(session.getConnectionHash()).thenReturn("datasource");
+            StatementRequest request = request().setSession(SessionInfo.newBuilder()
+                    .setConnHash("different").setSessionUUID("session")).build();
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, actionContext, request, "QUERY", observer, (effective, response) -> {
+                assertEquals(request, effective);
+                response.onCompleted();
+            });
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+            assertEquals(1, completions.size());
+            assertEquals("datasource", completions.get(0).datasourceId());
+            Context.CancellableContext cancelled = Context.current().withCancellation();
+            cancelled.cancel(null);
+            StreamObserver<OpResult> cancelledObserver = mock(StreamObserver.class);
+            cancelled.run(() -> SqlRequestProcessor.execute(manager, actionContext, request, "QUERY",
+                    cancelledObserver, (effective, response) -> response.onCompleted()));
+            verify(cancelledObserver).onCompleted();
+            verify(cancelledObserver, never()).onError(any());
+            assertEquals(2, completions.size());
+            StatementRequest unusualQuery = request.toBuilder().addProperties(PropertyEntry.newBuilder()
+                    .setKey(CommonConstants.STATEMENT_AUTO_GENERATED_KEYS_KEY).setStringValue("not-an-integer")).build();
+            StreamObserver<OpResult> unusualObserver = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, actionContext, unusualQuery, "QUERY", unusualObserver,
+                    (effective, response) -> response.onCompleted());
+            verify(unusualObserver).onCompleted();
+            IllegalStateException failure = new IllegalStateException("operation failure");
+            StreamObserver<OpResult> failureObserver = mock(StreamObserver.class);
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                    SqlRequestProcessor.execute(manager, actionContext, request, "QUERY", failureObserver,
+                            (effective, response) -> { throw failure; })));
+            verify(failureObserver, never()).onError(any());
+        }
+    }
+
+    @Test
     void shouldRejectRewritesWithParametersOrPreviouslyPreparedStatement() throws Exception {
         try (PluginManager manager = manager()) {
             StreamObserver<OpResult> observer = mock(StreamObserver.class);
@@ -112,6 +170,13 @@ class SqlRequestProcessorTest {
             SqlRequestProcessor.execute(manager, context(), request().setStatementUUID("statement").build(),
                     "UPDATE", secondObserver, (effective, response) -> executions.incrementAndGet());
             verify(secondObserver).onError(any());
+            StreamObserver<OpResult> generatedKeysObserver = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request()
+                            .addProperties(PropertyEntry.newBuilder()
+                                    .setKey(CommonConstants.STATEMENT_AUTO_GENERATED_KEYS_KEY)
+                                    .setIntValue(java.sql.Statement.RETURN_GENERATED_KEYS)).build(),
+                    "UPDATE", generatedKeysObserver, (effective, response) -> executions.incrementAndGet());
+            verify(generatedKeysObserver).onError(any());
             assertEquals(0, executions.get());
         }
     }

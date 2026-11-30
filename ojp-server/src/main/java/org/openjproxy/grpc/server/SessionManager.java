@@ -68,7 +68,10 @@ public interface SessionManager {
     String registerStatement(SessionInfo sessionInfo, Statement stmt);
     Statement getStatement(SessionInfo sessionInfo, String uuid);
     String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps);
+    String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps, String sql);
     PreparedStatement getPreparedStatement(SessionInfo sessionInfo, String uuid);
+    void setPreparedStatementSqlTracking(boolean enabled);
+    String getPreparedStatementSql(SessionInfo sessionInfo, String uuid);
     String registerCallableStatement(SessionInfo sessionInfo, CallableStatement cs);
     CallableStatement getCallableStatement(SessionInfo sessionInfo, String uuid);
     void registerLob(SessionInfo sessionInfo, Object o, String lobUuid);

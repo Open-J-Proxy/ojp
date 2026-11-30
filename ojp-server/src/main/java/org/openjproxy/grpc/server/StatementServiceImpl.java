@@ -375,6 +375,7 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
         }
         pluginManager = PluginManager.discover(PluginConfigurationLoader.load(actionContext.getServerConfiguration()),
                 Thread.currentThread().getContextClassLoader());
+        actionContext.getSessionManager().setPreparedStatementSqlTracking(pluginManager.hasInterceptors());
         if (pluginManager.hasSessionListeners()) {
             actionContext.getSessionManager().setSessionLifecycleObserver((session, created) ->
                     pluginManager.notifySessionLifecycle(

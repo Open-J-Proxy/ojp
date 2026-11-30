@@ -17,8 +17,9 @@ public interface SqlRequestContext extends RequestContext {
 
     /**
      * Whether this request can accept a rewrite without changing existing bindings,
-     * batch contents or a previously prepared statement. Implementations may
-     * conservatively reject SQL containing parameter-marker characters.
+     * batch contents or a prepared statement identity. Implementations may also
+     * conservatively reject SQL containing parameter-marker characters or requests
+     * that create a tracked statement.
      */
     boolean canReplaceSql();
 

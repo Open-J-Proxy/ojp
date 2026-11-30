@@ -4,6 +4,9 @@ import com.google.protobuf.ByteString;
 import com.openjproxy.grpc.CallResourceRequest;
 import com.openjproxy.grpc.CallType;
 import com.openjproxy.grpc.ConnectionDetails;
+import com.openjproxy.grpc.LobDataBlock;
+import com.openjproxy.grpc.LobReference;
+import com.openjproxy.grpc.LobType;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ParameterProto;
 import com.openjproxy.grpc.ParameterTypeProto;
@@ -25,9 +28,11 @@ import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
+import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openjproxy.extension.OjpPlugin;
+import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.server.CircuitBreakerRegistry;
 import org.openjproxy.grpc.server.ServerConfiguration;
 import org.openjproxy.grpc.server.SessionManagerImpl;
@@ -46,7 +51,9 @@ import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -114,6 +121,9 @@ class ExternalPluginIntegrationTest {
             OpResult result = results.next();
             assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
             SessionInfo session = result.getSession();
+            SessionInfo mismatched = session.toBuilder().setConnHash("unscoped-datasource").build();
+            assertThrows(io.grpc.StatusRuntimeException.class, () -> client.executeQuery(
+                    StatementRequest.newBuilder().setSession(mismatched).setSql("select 1").build()).next());
             String resultSetId = result.getQueryResult().getResultSetUUID();
             while (results.hasNext()) {
                 results.next();
@@ -142,12 +152,87 @@ class ExternalPluginIntegrationTest {
             client.callResource(close.toBuilder().setResourceUUID(reflectiveId).build());
             session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
                     .setSql("create table T (ID integer primary key)").build()).getSession();
+            session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("create table BIN (DATA varbinary)").build()).getSession();
             session = client.startTransaction(session);
             ParameterProto parameter = ParameterProto.newBuilder().setIndex(1).setType(ParameterTypeProto.PT_INT)
                     .addValues(ParameterValue.newBuilder().setIntValue(7)).build();
+            OpResult batch = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("insert into T values (?)").addParameters(parameter)
+                    .addProperties(PropertyEntry.newBuilder().setKey(CommonConstants.PREPARED_STATEMENT_ADD_BATCH_FLAG)
+                            .setBoolValue(true)).build());
+            String preparedId = batch.getUuidValue();
+            assertTrue(!preparedId.isBlank());
+            StatementRequest mismatchedSql = StatementRequest.newBuilder().setSession(batch.getSession())
+                    .setStatementUUID(preparedId).setSql("delete from T where ID = ?").addParameters(parameter).build();
+            assertThrows(io.grpc.StatusRuntimeException.class, () -> client.executeUpdate(mismatchedSql));
+            StatementRequest unknownStatement = mismatchedSql.toBuilder().setStatementUUID("unknown")
+                    .setSql("insert into T values (?)").build();
+            assertThrows(io.grpc.StatusRuntimeException.class, () -> client.executeUpdate(unknownStatement));
             OpResult inserted = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
-                    .setSql("insert into T values (?)").addParameters(parameter).build());
+                    .setSql("insert into T values (?)").setStatementUUID(preparedId).addParameters(parameter).build());
             assertEquals(1, inserted.getIntValue());
+            ParameterProto eighth = parameter.toBuilder().clearValues()
+                    .addValues(ParameterValue.newBuilder().setIntValue(8)).build();
+            OpResult generated = client.executeUpdate(StatementRequest.newBuilder().setSession(inserted.getSession())
+                    .setSql("insert into T values (?)").addParameters(eighth)
+                    .addProperties(PropertyEntry.newBuilder().setKey(CommonConstants.STATEMENT_AUTO_GENERATED_KEYS_KEY)
+                            .setIntValue(java.sql.Statement.RETURN_GENERATED_KEYS)).build());
+            assertTrue(!generated.getUuid().isBlank());
+            ParameterProto ninth = parameter.toBuilder().clearValues()
+                    .addValues(ParameterValue.newBuilder().setIntValue(9)).build();
+            assertEquals(1, client.executeUpdate(StatementRequest.newBuilder().setSession(generated.getSession())
+                    .setSql("insert into T values (?)").setStatementUUID(generated.getUuid())
+                    .addParameters(ninth).build()).getIntValue());
+            var reflectedPrepared = client.callResource(CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_PREPARED_STATEMENT)
+                    .addProperties(PropertyEntry.newBuilder().setKey(CommonConstants.PREPARED_STATEMENT_SQL_KEY)
+                            .setStringValue("insert into T values (?)"))
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_GET)
+                            .setResourceName("ParameterMetaData")
+                            .setNextCall(TargetCall.newBuilder().setCallType(CallType.CALL_GET)
+                                    .setResourceName("ParameterCount"))).build());
+            assertEquals(1, reflectedPrepared.getValues(0).getIntValue());
+            ParameterProto tenth = parameter.toBuilder().clearValues()
+                    .addValues(ParameterValue.newBuilder().setIntValue(10)).build();
+            assertEquals(1, client.executeUpdate(StatementRequest.newBuilder().setSession(reflectedPrepared.getSession())
+                    .setSql("insert into T values (?)").setStatementUUID(reflectedPrepared.getResourceUUID())
+                    .addParameters(tenth).build()).getIntValue());
+            CompletableFuture<LobReference> lobResult = new CompletableFuture<>();
+            AtomicReference<LobReference> lobReference = new AtomicReference<>();
+            StreamObserver<LobDataBlock> lobStream = StatementServiceGrpc.newStub(channel).createLob(
+                    new StreamObserver<>() {
+                        @Override
+                        public void onNext(LobReference value) {
+                            lobReference.set(value);
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            lobResult.completeExceptionally(error);
+                        }
+
+                        @Override
+                        public void onCompleted() {
+                            lobResult.complete(lobReference.get());
+                        }
+                    });
+            lobStream.onNext(LobDataBlock.newBuilder().setSession(session).setLobType(LobType.LT_BINARY_STREAM)
+                    .setData(ByteString.copyFromUtf8("test"))
+                    .addMetadata(PropertyEntry.newBuilder()
+                            .setKey(Integer.toString(CommonConstants.PREPARED_STATEMENT_BINARY_STREAM_SQL))
+                            .setStringValue("insert into BIN values (?)"))
+                    .addMetadata(PropertyEntry.newBuilder()
+                            .setKey(Integer.toString(CommonConstants.PREPARED_STATEMENT_BINARY_STREAM_INDEX))
+                            .setIntValue(1)).build());
+            lobStream.onCompleted();
+            LobReference streamed = lobResult.get(10, TimeUnit.SECONDS);
+            assertTrue(!streamed.getStmtUUID().isBlank());
+            assertEquals(1, client.executeUpdate(StatementRequest.newBuilder().setSession(streamed.getSession())
+                    .setSql("insert into BIN values (?)").setStatementUUID(streamed.getStmtUUID()).build()).getIntValue());
+            OpResult binary = client.executeQuery(StatementRequest.newBuilder().setSession(streamed.getSession())
+                    .setSql("select DATA from BIN").build()).next();
+            assertEquals(ByteString.copyFromUtf8("test"), binary.getQueryResult().getRows(0).getColumns(0).getBytesValue());
             result = client.executeQuery(StatementRequest.newBuilder().setSession(inserted.getSession())
                     .setSql("select count(*) from T where ID = ?").addParameters(parameter).build()).next();
             assertEquals(1L, result.getQueryResult().getRows(0).getColumns(0).getLongValue());

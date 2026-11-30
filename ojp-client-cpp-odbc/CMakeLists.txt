@@ -351,6 +351,175 @@ if(BUILD_TESTING)
             "OJP_TEST_POSTGRESQL"
             "OJP_TEST_POSTGRESQL_ADDR"
             "42601")
+    add_test(NAME OjpOdbcOracleL1Integration
+        COMMAND ojp_odbc_l1_integration_test
+            "Oracle"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/oracle_l1_connection.csv"
+            "OJP_TEST_ORACLE"
+            "OJP_TEST_ORACLE_ADDR"
+            "42000")
+    add_test(NAME OjpOdbcDB2L1Integration
+        COMMAND ojp_odbc_l1_integration_test
+            "DB2"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/db2_l1_connection.csv"
+            "OJP_TEST_DB2"
+            "OJP_TEST_DB2_ADDR"
+            "42601")
+    add_executable(ojp_odbc_db2_l2_integration_test
+        tests/h2_l2_integration_test.cpp)
+    target_link_libraries(ojp_odbc_db2_l2_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_db2_l2_integration_test ojp_odbc)
+    add_test(NAME OjpOdbcDB2L2Integration
+        COMMAND ojp_odbc_db2_l2_integration_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/db2_l1_connection.csv"
+            "OJP_TEST_DB2"
+            "OJP_TEST_DB2_ADDR")
+    add_executable(ojp_odbc_database_l2_integration_test
+        tests/database_l2_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l2_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l2_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L2Integration"
+            COMMAND ojp_odbc_database_l2_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}"
+                "OJP_TEST_${DATABASE_ENV}_ADDR")
+    endforeach()
+    add_test(NAME OjpOdbcCockroachDBL1Integration
+        COMMAND ojp_odbc_l1_integration_test
+            "CockroachDB"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/cockroachdb_l1_connection.csv"
+            "OJP_TEST_COCKROACHDB"
+            "OJP_TEST_COCKROACHDB_ADDR"
+            "42601")
+    add_executable(ojp_odbc_database_l3_integration_test
+        tests/database_l3_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l3_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l3_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2 CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L3Integration"
+            COMMAND ojp_odbc_database_l3_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}"
+                "OJP_TEST_${DATABASE_ENV}_ADDR")
+    endforeach()
+    add_executable(ojp_odbc_database_l4_integration_test
+        tests/database_l4_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l4_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l4_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2 CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L4Integration"
+            COMMAND ojp_odbc_database_l4_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}"
+                "OJP_TEST_${DATABASE_ENV}_ADDR")
+    endforeach()
+    add_executable(ojp_odbc_native_l5_integration_test
+        tests/h2_l5_integration_test.cpp)
+    target_link_libraries(ojp_odbc_native_l5_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_native_l5_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L5Integration"
+            COMMAND ojp_odbc_native_l5_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}"
+                "OJP_TEST_${DATABASE_ENV}_ADDR")
+    endforeach()
+    add_executable(ojp_odbc_cockroachdb_l5_integration_test
+        tests/postgresql_l5_integration_test.cpp)
+    target_link_libraries(ojp_odbc_cockroachdb_l5_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_cockroachdb_l5_integration_test ojp_odbc)
+    add_test(NAME OjpOdbcCockroachDBL5Integration
+        COMMAND ojp_odbc_cockroachdb_l5_integration_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/cockroachdb_l1_connection.csv"
+            "OJP_TEST_COCKROACHDB"
+            "OJP_TEST_COCKROACHDB_ADDR")
+    add_executable(ojp_odbc_database_l6_integration_test
+        tests/database_l6_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l6_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l6_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2 CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L6Integration"
+            COMMAND ojp_odbc_database_l6_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}_L6"
+                "OJP_TEST_${DATABASE_ENV}_L6_ADDRS")
+    endforeach()
+    add_executable(ojp_odbc_database_l7_integration_test
+        tests/postgresql_l7_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l7_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l7_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2 CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L7Integration"
+            COMMAND ojp_odbc_database_l7_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}_L7"
+                "OJP_TEST_${DATABASE_ENV}_L7_ADDRS"
+                "OJP_TEST_${DATABASE_ENV}_L7_UNAVAILABLE_ADDR")
+    endforeach()
+    add_executable(ojp_odbc_database_l8_integration_test
+        tests/postgresql_l8_integration_test.cpp)
+    target_link_libraries(ojp_odbc_database_l8_integration_test PRIVATE ODBC::ODBC)
+    add_dependencies(ojp_odbc_database_l8_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2 CockroachDB)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L8Integration"
+            COMMAND ojp_odbc_database_l8_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}_L8"
+                "OJP_TEST_${DATABASE_ENV}_L8_ADDRS"
+                "OJP_TEST_${DATABASE_ENV}_L8_FIRST_SERVER_PID_FILE"
+                "${DATABASE}")
+    endforeach()
+    add_executable(ojp_odbc_database_l9_integration_test
+        tests/postgresql_l9_integration_test.cpp)
+    target_include_directories(ojp_odbc_database_l9_integration_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" ${ODBC_INCLUDE_DIRS})
+    target_link_libraries(ojp_odbc_database_l9_integration_test PRIVATE
+        ojp_odbc ${CMAKE_DL_LIBS})
+    add_dependencies(ojp_odbc_database_l9_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L9Integration"
+            COMMAND ojp_odbc_database_l9_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}_L9"
+                "OJP_TEST_${DATABASE_ENV}_L9_ADDRS"
+                "OJP_TEST_${DATABASE_ENV}_L9_TARGET_PID_FILE"
+                "$<TARGET_FILE:ojp_odbc>")
+    endforeach()
+    add_executable(ojp_odbc_database_l10_integration_test
+        tests/postgresql_l10_integration_test.cpp)
+    target_include_directories(ojp_odbc_database_l10_integration_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" ${ODBC_INCLUDE_DIRS})
+    target_link_libraries(ojp_odbc_database_l10_integration_test PRIVATE
+        ojp_odbc ${CMAKE_DL_LIBS})
+    add_dependencies(ojp_odbc_database_l10_integration_test ojp_odbc)
+    foreach(DATABASE IN ITEMS Oracle DB2)
+        string(TOUPPER "${DATABASE}" DATABASE_ENV)
+        string(TOLOWER "${DATABASE}" DATABASE_FILE)
+        add_test(NAME "OjpOdbc${DATABASE}L10Integration"
+            COMMAND ojp_odbc_database_l10_integration_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/testdata/${DATABASE_FILE}_l1_connection.csv"
+                "OJP_TEST_${DATABASE_ENV}_L10"
+                "OJP_TEST_${DATABASE_ENV}_L10_ADDRS"
+                "OJP_TEST_${DATABASE_ENV}_L10_TARGET_PID_FILE"
+                "$<TARGET_FILE:ojp_odbc>")
+    endforeach()
     add_executable(ojp_odbc_postgresql_l2_integration_test
         tests/postgresql_l2_integration_test.cpp)
     target_link_libraries(ojp_odbc_postgresql_l2_integration_test PRIVATE ODBC::ODBC)
@@ -666,6 +835,34 @@ if(BUILD_TESTING)
         OjpOdbcH2L8Integration
         OjpOdbcH2L9Integration
         OjpOdbcPostgreSqlL1Integration
+        OjpOdbcOracleL1Integration
+        OjpOdbcOracleL2Integration
+        OjpOdbcOracleL3Integration
+        OjpOdbcOracleL4Integration
+        OjpOdbcOracleL5Integration
+        OjpOdbcOracleL6Integration
+        OjpOdbcOracleL7Integration
+        OjpOdbcOracleL8Integration
+        OjpOdbcOracleL9Integration
+        OjpOdbcOracleL10Integration
+        OjpOdbcDB2L1Integration
+        OjpOdbcDB2L2Integration
+        OjpOdbcDB2L3Integration
+        OjpOdbcDB2L4Integration
+        OjpOdbcDB2L5Integration
+        OjpOdbcDB2L6Integration
+        OjpOdbcDB2L7Integration
+        OjpOdbcDB2L8Integration
+        OjpOdbcDB2L9Integration
+        OjpOdbcDB2L10Integration
+        OjpOdbcCockroachDBL1Integration
+        OjpOdbcCockroachDBL2Integration
+        OjpOdbcCockroachDBL3Integration
+        OjpOdbcCockroachDBL4Integration
+        OjpOdbcCockroachDBL5Integration
+        OjpOdbcCockroachDBL6Integration
+        OjpOdbcCockroachDBL7Integration
+        OjpOdbcCockroachDBL8Integration
         OjpOdbcPostgreSqlL2Integration
         OjpOdbcPostgreSqlL3Integration
         OjpOdbcPostgreSqlL4Integration
@@ -709,6 +906,13 @@ if(BUILD_TESTING)
     set_tests_properties(OjpOdbcSqlServerL8Integration PROPERTIES
         ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
         TIMEOUT 0)
+    set_tests_properties(
+        OjpOdbcOracleL8Integration
+        OjpOdbcDB2L8Integration
+        OjpOdbcCockroachDBL8Integration
+        PROPERTIES
+        ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
+        TIMEOUT 0)
     set_tests_properties(OjpOdbcPostgreSqlL8Integration PROPERTIES
         ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
         TIMEOUT 0)
@@ -722,6 +926,18 @@ if(BUILD_TESTING)
         ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
         TIMEOUT 0)
     set_tests_properties(OjpOdbcPostgreSqlL9Integration PROPERTIES
+        ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
+        TIMEOUT 0)
+    set_tests_properties(
+        OjpOdbcOracleL9Integration
+        OjpOdbcDB2L9Integration
+        PROPERTIES
+        ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
+        TIMEOUT 0)
+    set_tests_properties(
+        OjpOdbcOracleL10Integration
+        OjpOdbcDB2L10Integration
+        PROPERTIES
         ENVIRONMENT "ODBCSYSINI=${CMAKE_CURRENT_BINARY_DIR}/odbc;OJP_HEALTH_CHECK_INTERVAL_MS=500"
         TIMEOUT 0)
     set_tests_properties(OjpOdbcPostgreSqlL10Integration PROPERTIES

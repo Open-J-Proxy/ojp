@@ -252,9 +252,9 @@ int run_connection(const DatabaseConfig& config,
 }
 
 int run_integration_test(int argc, char** argv) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5) {
         throw std::runtime_error(
-            "expected PostgreSQL L7 CSV path, enable variable, and endpoints variable");
+            "expected L7 CSV path, enable variable, endpoints variable, and optional unavailable-endpoint variable");
     }
     const std::string enable_variable = argv[2];
     const std::string endpoints_variable = argv[3];
@@ -265,10 +265,12 @@ int run_integration_test(int argc, char** argv) {
     }
     const std::string configured_endpoints = environment_value(endpoints_variable);
     const auto endpoints = split_endpoints(configured_endpoints);
+    const std::string unavailable_variable = argc == 5
+        ? argv[4] : "OJP_TEST_POSTGRESQL_L7_UNAVAILABLE_ADDR";
     const std::string unavailable_endpoint =
-        environment_value("OJP_TEST_POSTGRESQL_L7_UNAVAILABLE_ADDR").empty()
+        environment_value(unavailable_variable).empty()
             ? "127.0.0.1:1"
-            : environment_value("OJP_TEST_POSTGRESQL_L7_UNAVAILABLE_ADDR");
+            : environment_value(unavailable_variable);
     if (std::find(endpoints.begin(), endpoints.end(), unavailable_endpoint) != endpoints.end()) {
         throw std::runtime_error(
             "the unavailable test endpoint must not be a healthy endpoint");

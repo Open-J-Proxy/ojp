@@ -213,8 +213,11 @@ int row_count(SQLHSTMT statement, const std::string& table, int id) {
     return count;
 }
 
-void verify_endpoint_available(SQLHSTMT statement) {
-    execute_direct(statement, "SELECT 1");
+void verify_endpoint_available(SQLHSTMT statement, const DatabaseConfig& config) {
+    const std::string query = config.url.rfind("jdbc:oracle:", 0) == 0
+        ? "SELECT 1 FROM DUAL"
+        : (config.url.rfind("jdbc:db2:", 0) == 0 ? "VALUES 1" : "SELECT 1");
+    execute_direct(statement, query);
     require_success(SQLFetch(statement), "SQLFetch(endpoint availability)",
                     SQL_HANDLE_STMT, statement);
     SQLINTEGER value = 0;
@@ -485,7 +488,7 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("PostgreSQL XA node loss must report XAER_RMFAIL without rerouting");
         }
 
-        verify_endpoint_available(surviving_statement);
+        verify_endpoint_available(surviving_statement, config);
         if (row_count(surviving_statement, table, 10) != 1 ||
             row_count(surviving_statement, table, 1) !=
                 (prepare_result == OJP_XA_XA_OK ? 1 : 0)) {
@@ -513,7 +516,7 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, recovered_connection,
                                        reinterpret_cast<SQLHANDLE*>(&recovered_statement)),
                         "SQLAllocHandle(recovered statement)", SQL_HANDLE_DBC, recovered_connection);
-        verify_endpoint_available(recovered_statement);
+        verify_endpoint_available(recovered_statement, config);
         if (row_count(recovered_statement, table, 10) != 1) {
             throw std::runtime_error("recovered PostgreSQL OJP node did not reuse the database");
         }

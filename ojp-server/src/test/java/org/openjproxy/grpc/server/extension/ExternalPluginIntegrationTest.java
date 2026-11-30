@@ -2,6 +2,9 @@ package org.openjproxy.grpc.server.extension;
 
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.ParameterProto;
+import com.openjproxy.grpc.ParameterTypeProto;
+import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.PropertyEntry;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.StatementRequest;
@@ -85,7 +88,33 @@ class ExternalPluginIntegrationTest {
                     .setSession(connection).setSql("select 1").build());
             OpResult result = results.next();
             assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
-            client.terminateSession(result.getSession());
+            SessionInfo session = result.getSession();
+            session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("create table T (ID integer primary key)").build()).getSession();
+            session = client.startTransaction(session);
+            ParameterProto parameter = ParameterProto.newBuilder().setIndex(1).setType(ParameterTypeProto.PT_INT)
+                    .addValues(ParameterValue.newBuilder().setIntValue(7)).build();
+            OpResult inserted = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("insert into T values (?)").addParameters(parameter).build());
+            assertEquals(1, inserted.getIntValue());
+            result = client.executeQuery(StatementRequest.newBuilder().setSession(inserted.getSession())
+                    .setSql("select count(*) from T where ID = ?").addParameters(parameter).build()).next();
+            assertEquals(1L, result.getQueryResult().getRows(0).getColumns(0).getLongValue());
+            session = client.rollbackTransaction(result.getSession());
+            result = client.executeQuery(StatementRequest.newBuilder().setSession(session)
+                    .setSql("select count(*) from T").build()).next();
+            assertEquals(0L, result.getQueryResult().getRows(0).getColumns(0).getLongValue());
+            session = result.getSession();
+            OpResult update = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
+                    .setSql("insert into T values (7)").build());
+            assertEquals(1, update.getIntValue());
+            update = client.executeUpdate(StatementRequest.newBuilder().setSession(update.getSession())
+                    .setSql("update T set ID = 8 where ID = 7").build());
+            assertEquals(1, update.getIntValue());
+            update = client.executeUpdate(StatementRequest.newBuilder().setSession(update.getSession())
+                    .setSql("delete from T where ID = 8").build());
+            assertEquals(1, update.getIntValue());
+            client.terminateSession(update.getSession());
         } finally {
             if (channel != null) {
                 channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);

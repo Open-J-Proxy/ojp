@@ -1,12 +1,19 @@
-# Extension benchmark protocol
+# Measuring extension performance
 
-This is a reproducible test setup; the shared-host results below are not acceptance results. Run on dedicated machines with
-the same Java version, CPU limits, heap, GC, OJP settings, backend, dataset and client configuration.
-Record the commit, plugin layout fingerprint, hardware, JVM flags and workload with every result.
+This guide measures how OJP extensions affect throughput, latency and resource use. It compares OJP
+before extensions, OJP with no plugins, chains of no-op plugins, the SQL enhancer and a rejecting
+plugin. Use it to assess extension overhead and the cost of selected plugins—not to test whether a
+plugin works correctly. Test plugin behavior separately.
+
+The measurements below are exploratory, not acceptance results. For a useful comparison, run on
+dedicated machines and keep the Java version, CPU limits, heap, garbage collector, OJP settings,
+database, dataset and client settings the same. Record the commit, plugin layout fingerprint,
+hardware, JVM flags and workload for every run.
 
 ## Build
 
-With JDK 25, build the server, JDBC driver and experimental enhancer:
+Use JDK 25 to build the server, JDBC driver and experimental enhancer, then prepare the benchmark
+plugins and client:
 
 ```bash
 ./mvnw -pl ojp-server,ojp-jdbc-driver,ojp-plugin-sql-enhancer -am package -DskipTests
@@ -25,15 +32,14 @@ cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" targe
   -DoutputDirectory="$PWD/target/extension-benchmark"
 ```
 
-For the pre-extension baseline, build the merge-base/main commit in a separate worktree and use
-its server artifact with the same H2 driver, Java flags and client. Do not install the new
-plugins in the baseline. Use a disposable database and isolated ports.
+To create the baseline, build the main/merge-base commit in a separate worktree and use its server
+with the same H2 driver, Java flags and client. Do not add the new plugins to the baseline. Use a
+disposable database and separate ports.
 
 ## Profiles
 
-Start a fresh server for each profile. Set `ojp.libs.path` to the prepared `libs` directory and
-select the plugin properties below as JVM `-D` options before `-jar`. No plugin is activated
-merely because its JAR is present.
+Start a new server for each profile. Set `ojp.libs.path` to the prepared `libs` directory. Add the
+profile's JVM `-D` options before `-jar`. A plugin JAR is not activated unless it is selected.
 
 | Profile | Additional JVM options |
 | --- | --- |
@@ -53,49 +59,51 @@ java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
   -Dojp.plugins=bench-1 -jar "ojp-server/target/ojp-server-${VERSION}.jar"
 ```
 
-Run the client from a separate process, for example:
+Run the client in a separate process:
 
 ```bash
 java -cp "target/extension-benchmark/classes:ojp-jdbc-driver/target/ojp-jdbc-driver-${VERSION}.jar:target/extension-benchmark/slf4j-api-2.0.20.jar" \
   JdbcBenchmark 'jdbc:ojp[localhost:1059]_h2:mem:bench;DB_CLOSE_DELAY=-1' 8 30 120 true
 ```
 
-Arguments are URL, client threads, warmup seconds, measurement seconds and whether to open/close
-a connection on each operation. Set `OJP_BENCH_USER`, `OJP_BENCH_PASSWORD` and `OJP_BENCH_SQL`
-as needed; the default query is `SELECT 1`. Use reconnect=true for the enhancer profile so requests
-can reach its pre-session metadata boundary; also run reconnect=false to characterize long-lived
-sessions. Connection setup and teardown are included in reconnect latency. The client prints total
-successful and failed requests, throughput and p50/p95/p99 latency from the first million samples.
-The rejection profile should report failures, not successful queries. Do not compare its error
-latency as if it were database execution latency. For production-shaped workloads, repeat using
-STRESSAR or the workload harness in the performance engineering guide.
+The arguments are the JDBC URL, client thread count, warmup seconds, measurement seconds, and
+whether to open and close a connection for every operation. Set `OJP_BENCH_USER`,
+`OJP_BENCH_PASSWORD` and `OJP_BENCH_SQL` if needed. The default query is `SELECT 1`.
 
-For CPU and peak RSS, start each server using `/usr/bin/time -v` and record its output on exit.
-For allocation and GC behavior, run with
-`-XX:StartFlightRecording=filename=server.jfr,settings=profile,dumponexit=true`
-and `-Xlog:gc*:file=server-gc.log`, then inspect JFR allocation events and GC pause/count/heap
-statistics. Record process/container CPU and RSS throughout the run as well as peaks. Use the same
-instrumentation on baseline and candidates. Run at least three independent repetitions per profile
-after warmup, and publish all runs rather than only the best.
+For the enhancer profile, use `reconnect=true` so each operation opens a fresh OJP session and
+exercises the enhancer's metadata check. Also run with `reconnect=false` to measure long-lived
+sessions. Reconnect latency includes opening and closing the connection. The client reports
+successful and failed requests, throughput, and p50/p95/p99 latency for up to one million samples.
 
-For an initial gate under a stable fixed workload, require the median no-plugin throughput to be
-at least 97% of baseline, p95 and p99 latency at most 105% of baseline, and CPU, peak RSS, allocation
-rate and total GC pause time at most 105% of baseline. Treat noisy runs whose variation exceeds the
-threshold as inconclusive, not passing. Define separate workload-specific budgets for active plugins
-and failure profiles before measurement.
+The rejection profile should produce failures. Its error latency is not query execution latency, so
+do not compare it with successful query profiles. For workloads closer to production, use STRESSAR
+or the workload harness in the performance engineering guide.
+
+Measure CPU and peak memory (RSS) by starting each server with `/usr/bin/time -v` and saving its
+output. To measure allocations and garbage collection, add
+`-XX:StartFlightRecording=filename=server.jfr,settings=profile,dumponexit=true` and
+`-Xlog:gc*:file=server-gc.log`; then inspect JFR allocation samples and GC statistics. Track CPU
+and RSS during each run, not only at the end. Use the same measurements for the baseline and every
+profile. After warmup, run each profile at least three times and publish every result.
+
+For an initial performance gate with a stable workload, compare the median results. No-plugin
+throughput must be at least 97% of baseline. p95 and p99 latency, CPU, peak RSS, allocation rate
+and total GC pause time must each be no more than 105% of baseline. If run-to-run variation is
+larger than these limits, the result is inconclusive, not a pass. Set separate budgets for active
+plugins and rejection tests before running them.
 
 ## Exploratory no-plugin measurements
 
-On 2026-11-30, baseline `173e4752` and extension commit `69bae710` were run alternately three
-times on a shared Linux host (AMD EPYC 9V74, two available CPUs, Temurin 25.0.5.1). Server and
-client were pinned to separate CPUs; the server used a 256-512 MiB heap, Serial GC, JFR `profile`
-and GC logging. The same JDBC driver and in-memory H2 database were used for both servers.
-Eight client threads used persistent connections and `SELECT 1`; each run had a 10-second warmup
-and 30-second measurement. No requests failed.
+On 2026-11-30, baseline `173e4752` and extension commit `69bae710` were each run three times,
+alternating on a shared Linux host (AMD EPYC 9V74, two available CPUs, Temurin 25.0.5.1). The
+server and client used separate CPUs. The server used a 256–512 MiB heap, Serial GC, JFR `profile`
+and GC logging. Both used the same JDBC driver and in-memory H2 database. Eight client threads
+used persistent connections and `SELECT 1`; each run had a 10-second warmup and a 30-second
+measurement. No requests failed.
 
-CPU and peak RSS are server-process values including startup and warmup. Allocation is the sum of
-JFR allocation-sample weights divided by process elapsed time, not an exact allocation counter.
-GC counts and pause totals cover the server lifetime.
+CPU and peak RSS cover the server process, including startup and warmup. Estimated allocation is
+the JFR allocation-sample weight divided by process runtime; it is not an exact count. GC counts
+and pause totals cover the server's full lifetime.
 
 | Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
 | --- | ---: | --- | ---: | ---: | ---: | --- |
@@ -106,12 +114,12 @@ GC counts and pause totals cover the server lifetime.
 | Baseline 3 | 5621.70 | 1.089 / 3.658 / 7.839 | 87.7% | 331.8 | 189.1 | 139 / 947.6 |
 | No plugins 3 | 5823.57 | 1.081 / 3.323 / 6.745 | 91.8% | 323.9 | 199.1 | 146 / 962.0 |
 
-These are **inconclusive**, not acceptance results: the host was shared, the runs were shorter than
-the protocol above, and baseline p95 and p99 varied by more than 5% between repetitions.
+These results are **inconclusive**, not acceptance results. The host was shared, the runs were
+shorter than the protocol above, and baseline p95 and p99 varied by more than 5% between runs.
 
 ## Longer shared-host measurements
 
-The same setup was repeated with 30 seconds warmup and 120 seconds measurement per run. All
+The same setup was repeated with a 30-second warmup and 120-second measurement per run. All
 requests succeeded. CPU, RSS, allocation and GC measurements use the same definitions as above.
 
 | Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
@@ -123,6 +131,6 @@ requests succeeded. CPU, RSS, allocation and GC measurements use the same defini
 | Baseline 3 | 7054.32 | 1.024 / 1.421 / 4.103 | 94.0% | 612.5 | 288.7 | 734 / 6692.0 |
 | No plugins 3 | 6887.75 | 1.044 / 1.451 / 4.517 | 94.2% | 596.8 | 287.3 | 724 / 6281.5 |
 
-These results are also **inconclusive**: baseline p99 varied by more than 20% and the host was
-shared. Active interceptors and enhancer profiles have not been measured. Repeat the protocol
-on dedicated hardware before claiming the performance gate passes.
+These results are also **inconclusive**: baseline p99 varied by more than 20%, and the host was
+shared. Active interceptors and enhancer profiles have not been measured. Run the protocol on
+dedicated hardware before claiming the performance gate passes.

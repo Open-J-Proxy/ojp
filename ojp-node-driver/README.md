@@ -16,10 +16,17 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 | Higher-level features | L10 combines multinode recovery and XA behavior over mTLS |
 
 Levels are cumulative: partial support for a higher level does not make it achieved.
-The DB2 L1 suite uses `testdata/db2_connections.csv`; set `OJP_ENABLE_DB2_TESTS=true`
-and run `npm run test:db2-l1` against an OJP server with the DB2 JDBC driver and a DB2
-database. `OJP_TEST_DB2_CSV`, `OJP_TEST_DB2_PASSWORD`, and `OJP_TEST_SERVER_ENDPOINT`
-override the fixture, password, and OJP endpoint respectively.
+The DB2 suites use `testdata/db2_connections.csv`; set `OJP_ENABLE_DB2_TESTS=true`
+and run `npx jest --runInBand 'test/integration\.db2\..*\.test\.ts$'` against an OJP
+server with the DB2 JDBC driver and a DB2 database. `OJP_TEST_DB2_CSV`,
+`OJP_TEST_DB2_PASSWORD`, and `OJP_TEST_SERVER_ENDPOINT` override the fixture, password,
+and OJP endpoint respectively. DB2 needs a user temporary tablespace for the affinity
+test. The suites cover typed statements, cursor blocks, transactions, LOBs and XA,
+including recovery scans on a separate XA connection as in the JDBC reference.
+For multinode outage tests, also set `OJP_ENABLE_DB2_MULTINODE_TESTS=true`,
+`OJP_TEST_NODE_CONTAINERS` to two dedicated OJP Docker container names, and
+`OJP_TEST_NODE_PORTS` to their corresponding ports. These tests stop and restart
+the containers. Higher-level coverage is partial and does not establish L9 compliance.
 The H2, MariaDB, MySQL, PostgreSQL, and SQL Server L1 suites exercise CRUD, errors, and
 session lifecycle through a real OJP server and database. H2, MariaDB, and MySQL run the
 same four L1 scenarios through their public Node API, matching the JDBC
@@ -437,10 +444,8 @@ Important points:
   LOBs (advancing the cursor ahead would invalidate the LOBs): the server signals this
   via `OpResult.flag`, and the driver then fetches each additional row with a unary
   `fetchNextRows` call, transparently to whoever consumes `executeQueryStream`/`executeQuery`.
-  This path faithfully follows the protocol and reference JDBC driver's contract, and has
-  been **validated against a real SQL Server Always On AG cluster** (see the dedicated
-  section below); DB2 support follows the same code path but remains untested (no DB2
-  environment available in this session).
+  This path follows the protocol and reference JDBC driver's contract. SQL Server and
+  DB2 integration suites exercise LOB result hydration, including multiple DB2 rows.
 
 ## Transaction semantics (important)
 
@@ -644,7 +649,7 @@ during development (multi-chunk uploads were silently failing).
 | **PostgreSQL** (`pgjdbc`) | ❌ | ❌ | `PgConnection.createBlob()`/`createClob()` immediately throw `SQLFeatureNotSupportedException` ("not yet implemented") — feature not implemented in `pgjdbc`. Note: this message is localized based on the server JVM's default locale (e.g. Portuguese on a pt-BR JVM), so don't assert on the English wording specifically — the method name (`createBlob`) is the only locale-invariant part. **Warning**: if `createLob` fails like this mid-session, that session's physical connection becomes unusable for subsequent calls — always use a dedicated connection to test/probe for LOB support, never a long-lived shared connection. |
 | **MySQL / MariaDB** | ✅ | ✅ | L5 integration suites validate single- and multi-chunk BLOB/CLOB upload, binding, hydrated query results, and streamed reads. |
 | **Oracle** | Oracle L5 suite | Oracle L5 suite | Exercises BLOB/CLOB upload and binding, including multi-chunk values and streamed reads. |
-| DB2 | untested | untested | LOB behavior is not covered by the DB2 L1 suite. |
+| DB2 | ✅ | ✅ | The DB2 L5 suite exercises multi-chunk upload and hydration, streamed BLOB reads, Unicode CLOBs, and empty versus typed NULL values. |
 
 ## Multinode failover / round-robin between endpoints
 

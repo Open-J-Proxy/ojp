@@ -159,5 +159,27 @@ const endpoint = process.env.OJP_TEST_SERVER_ENDPOINT ?? 'localhost:1059';
         await client.executeUpdate(`DROP TABLE ${keyTable}`);
       }
     }, 60_000);
+
+    it('returns rows from direct and prepared DB2 data-change table statements', async () => {
+      const sql = `SELECT id, label FROM FINAL TABLE (INSERT INTO ${table} (id, label) VALUES (?, ?))`;
+      const statement = client.createStatement();
+      try {
+        await expect(statement.execute(sql, [11, 'direct'])).resolves.toMatchObject({
+          kind: 'query', result: { rows: [{ ID: 11, LABEL: 'direct' }] },
+        });
+      } finally {
+        await statement.close();
+      }
+      const prepared = client.prepareStatement(sql);
+      try {
+        await expect(prepared.executeQuery([12, 'prepared']))
+          .resolves.toMatchObject({ rows: [{ ID: 12, LABEL: 'prepared' }] });
+      } finally {
+        await prepared.close();
+      }
+      await expect(client.executeQuery(`SELECT id, label FROM ${table} ORDER BY id`)).resolves.toMatchObject({
+        rows: [{ ID: 11, LABEL: 'direct' }, { ID: 12, LABEL: 'prepared' }],
+      });
+    }, 60_000);
   },
 );

@@ -69,6 +69,20 @@ const totalRows = 301;
       result.rows.forEach((row, id) => expect(row).toEqual({ ID: id, LABEL: `row-${id}` }));
     }, 90_000);
 
+    it('handles single-row and independently interleaved cursors', async () => {
+      const single = client.executeQueryStream(`SELECT id FROM ${table} WHERE id = ?`, [7]);
+      await expect(single.next()).resolves.toEqual({ done: false, value: { ID: 7 } });
+      await expect(single.next()).resolves.toEqual({ done: true, value: undefined });
+      const first = client.executeQueryStream(`SELECT id FROM ${table} WHERE id BETWEEN 10 AND 12 ORDER BY id`);
+      const second = client.executeQueryStream(`SELECT id FROM ${table} WHERE id BETWEEN 20 AND 22 ORDER BY id`);
+      for (let offset = 0; offset < 3; offset++) {
+        await expect(first.next()).resolves.toEqual({ done: false, value: { ID: 10 + offset } });
+        await expect(second.next()).resolves.toEqual({ done: false, value: { ID: 20 + offset } });
+      }
+      await expect(first.next()).resolves.toEqual({ done: true, value: undefined });
+      await expect(second.next()).resolves.toEqual({ done: true, value: undefined });
+    }, 60_000);
+
     it('closes a partially consumed cursor and leaves the session usable', async () => {
       let count = 0;
       for await (const row of client.executeQueryStream(`SELECT id FROM ${table} ORDER BY id`)) {

@@ -82,12 +82,17 @@ class UnitTests(unittest.TestCase):
 
     def test_scalar_encoding_and_null(self):
         for value in (None, False, True, 0, 2**40, -(2**63), 2**63 - 1, 1.25, "", "λ", b"", b"\x00\xff",
+                      Decimal("12345678901234567890.00100"),
                       datetime.date(2026, 1, 2), datetime.time(3, 4, 5, 123000),
                       datetime.datetime(2026, 1, 2, 3, 4, 5, 123456)):
             setter, values = parameter(value)
-            decoded = decode(values[0])
-            self.assertTrue(setter)
-            self.assertEqual(decoded, 0 if value is None else value)
+            if isinstance(value, Decimal):
+                self.assertEqual(setter, "BigDecimal")
+                self.assertEqual(decode_column(values[0], 3), value)
+            else:
+                decoded = decode(values[0])
+                self.assertTrue(setter)
+                self.assertEqual(decoded, 0 if value is None else value)
         self.assertIsNone(decode(pb.ParameterValue(is_null=True)))
         aware = datetime.datetime(2026, 1, 2, 3, tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
         self.assertEqual(decode(parameter(aware)[1][0]), datetime.datetime(2026, 1, 2, 1))
@@ -99,6 +104,8 @@ class UnitTests(unittest.TestCase):
             parameter(object())
         with self.assertRaises(ojp.NotSupportedError):
             parameter(datetime.time(1, tzinfo=datetime.timezone.utc))
+        with self.assertRaises(ojp.DataError):
+            parameter(Decimal("NaN"))
 
     def test_session_response_is_replaced_not_merged(self):
         connection = Connection.__new__(Connection)

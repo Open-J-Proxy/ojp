@@ -294,7 +294,11 @@ class Cursor:
             if decode(response.values[0]) != len(bindings):
                 raise ProgrammingError("parameter count does not match SQL placeholders")
             typed_parameters = [
-                pb.ParameterProto(index=index, type=getattr(pb, "PT_" + setter.upper()), values=values)
+                pb.ParameterProto(
+                    index=index,
+                    type=pb.PT_BIG_DECIMAL if setter == "BigDecimal" else getattr(pb, "PT_" + setter.upper()),
+                    values=values,
+                )
                 for index, (setter, values) in enumerate(bindings, 1)
             ]
             request = pb.StatementRequest(

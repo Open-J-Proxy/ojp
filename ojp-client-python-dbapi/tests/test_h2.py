@@ -134,7 +134,7 @@ class H2IntegrationTests(unittest.TestCase):
             with self.subTest(case=index), self.table(case, columns) as (table, connection):
                 with connection.cursor() as cursor:
                     values = (1, False, 2**40, 1.25, "λ", b"\x00\xff", date(2026, 1, 2),
-                              time(3, 4, 5), datetime(2026, 1, 2, 3, 4, 5, 123456), "12.34")
+                              time(3, 4, 5), datetime(2026, 1, 2, 3, 4, 5, 123456), Decimal("12.34"))
                     cursor.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
                     self.assertEqual(cursor.rowcount, 1)
                     cursor.execute(f"SELECT * FROM {table}")

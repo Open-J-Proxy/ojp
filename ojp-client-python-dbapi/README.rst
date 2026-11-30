@@ -87,8 +87,8 @@ date, time, and datetime. Values are bound using JDBC setters, never SQL
 interpolation. Naive datetimes are treated as UTC; aware datetimes are
 normalized to UTC. JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME
 may lose fractional precision through ``java.sql.Time``; timezone-aware time
-parameters are unsupported. SQL decimal results use ``decimal.Decimal``;
-Decimal parameters are not supported (bind a string for a DECIMAL column).
+parameters are unsupported. SQL decimal results and parameters use ``decimal.Decimal`` with exact
+precision; non-finite decimal parameters are rejected.
 The DB-API date/time/timestamp constructors, ``*FromTicks`` and ``Binary`` are
 available.
 

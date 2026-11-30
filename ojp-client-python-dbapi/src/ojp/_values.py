@@ -21,6 +21,20 @@ def parameter(value):
         return ("Int" if field == "int_value" else "Long"), [pb.ParameterValue(**{field: value})]
     if isinstance(value, float):
         return "Double", [pb.ParameterValue(double_value=value)]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise DataError("decimal parameters must be finite")
+        parts = value.as_tuple()
+        digits = "".join(str(digit) for digit in parts.digits)
+        unscaled = ("-" if parts.sign and digits.strip("0") else "") + digits
+        scale = -parts.exponent
+        if len(unscaled) > 10_000_000 or not -(2**31) <= scale < 2**31:
+            raise DataError("decimal parameter exceeds supported wire limits")
+        encoded = (
+            b"\x01" + struct.pack(">i", len(unscaled)) + unscaled.encode("ascii")
+            + struct.pack(">i", scale)
+        )
+        return "BigDecimal", [pb.ParameterValue(bytes_value=encoded)]
     if isinstance(value, str):
         return "String", [pb.ParameterValue(string_value=value)]
     if isinstance(value, (bytes, bytearray, memoryview)):

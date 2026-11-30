@@ -123,6 +123,7 @@ public class ResultSetHelper {
         while (true) {
             if (!rs.next()) {
                 resultSetExhausted = true;
+                sessionManager.resultSetExhausted(session, resultSetUUID);
                 break;
             }
             if (DbName.DB2.equals(dbName) && !resultSetMetadataCollected) {

@@ -1,15 +1,20 @@
 package org.openjproxy.grpc.server.extension;
 
 import com.google.protobuf.ByteString;
+import com.openjproxy.grpc.CallResourceRequest;
+import com.openjproxy.grpc.CallType;
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ParameterProto;
 import com.openjproxy.grpc.ParameterTypeProto;
 import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.PropertyEntry;
+import com.openjproxy.grpc.ResourceType;
+import com.openjproxy.grpc.ResultSetFetchRequest;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.StatementRequest;
 import com.openjproxy.grpc.StatementServiceGrpc;
+import com.openjproxy.grpc.TargetCall;
 import com.openjproxy.grpc.XaCommitRequest;
 import com.openjproxy.grpc.XaEndRequest;
 import com.openjproxy.grpc.XaPrepareRequest;
@@ -87,8 +92,9 @@ class ExternalPluginIntegrationTest {
             System.setProperty("ojp.plugin.external-rewrite.datasources", "production");
             Path events = directory.resolve("sessions.txt");
             Path transactionEvents = directory.resolve("transactions.txt");
+            Path resultSetEvents = directory.resolve("resultsets.txt");
             System.setProperty("ojp.plugin.external-rewrite.config",
-                    "events=" + events + ";transactionEvents=" + transactionEvents);
+                    "events=" + events + ";transactionEvents=" + transactionEvents + ";resultSetEvents=" + resultSetEvents);
             ServerConfiguration config = new ServerConfiguration();
             service = new StatementServiceImpl(new SessionManagerImpl(),
                     new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
@@ -108,6 +114,32 @@ class ExternalPluginIntegrationTest {
             OpResult result = results.next();
             assertEquals(2, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
             SessionInfo session = result.getSession();
+            String resultSetId = result.getQueryResult().getResultSetUUID();
+            while (results.hasNext()) {
+                results.next();
+            }
+            client.fetchNextRows(ResultSetFetchRequest.newBuilder().setSession(session)
+                    .setResultSetUUID(resultSetId).setSize(1).build());
+            client.callResource(CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_RESULT_SET).setResourceUUID(resultSetId)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_NEXT)).build());
+            CallResourceRequest close = CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_RESULT_SET).setResourceUUID(resultSetId)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE)).build();
+            client.callResource(close);
+            client.callResource(close);
+            String reflectiveId = client.callResource(CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_STATEMENT)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_EXECUTE).setResourceName("Query")
+                            .addParams(ParameterValue.newBuilder().setStringValue("select 9"))).build())
+                    .getValues(0).getStringValue();
+            CallResourceRequest next = CallResourceRequest.newBuilder().setSession(session)
+                    .setResourceType(ResourceType.RES_RESULT_SET).setResourceUUID(reflectiveId)
+                    .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_NEXT)).build();
+            assertTrue(client.callResource(next).getValues(0).getBoolValue());
+            assertEquals(false, client.callResource(next).getValues(0).getBoolValue());
+            client.callResource(next);
+            client.callResource(close.toBuilder().setResourceUUID(reflectiveId).build());
             session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
                     .setSql("create table T (ID integer primary key)").build()).getSession();
             session = client.startTransaction(session);
@@ -136,6 +168,14 @@ class ExternalPluginIntegrationTest {
                     .setSql("delete from T where ID = 8").build());
             assertEquals(1, update.getIntValue());
             client.terminateSession(update.getSession());
+            String eventSuffix = "|production|" + session.getSessionUUID() + "|" + resultSetId;
+            assertEquals(List.of("REGISTERED" + eventSuffix, "EXHAUSTED" + eventSuffix,
+                            "EXPLICIT_CLOSE_SUCCEEDED" + eventSuffix, "REMOVED" + eventSuffix),
+                    Files.readAllLines(resultSetEvents).stream().filter(line -> line.endsWith(eventSuffix)).toList());
+            String reflectiveSuffix = "|production|" + session.getSessionUUID() + "|" + reflectiveId;
+            assertEquals(List.of("REGISTERED" + reflectiveSuffix, "EXHAUSTED" + reflectiveSuffix,
+                            "EXPLICIT_CLOSE_SUCCEEDED" + reflectiveSuffix, "REMOVED" + reflectiveSuffix),
+                    Files.readAllLines(resultSetEvents).stream().filter(line -> line.endsWith(reflectiveSuffix)).toList());
             assertEquals(java.util.List.of("CREATED|production|" + session.getSessionUUID() + "|false",
                             "REMOVED|production|" + session.getSessionUUID() + "|false"),
                     Files.readAllLines(events));

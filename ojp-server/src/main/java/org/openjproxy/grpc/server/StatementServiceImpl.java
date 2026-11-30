@@ -381,6 +381,11 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                             sessionDatasourceName(session.getConnHash()),
                             session.getConnHash(), session.getSessionUUID(), session.getIsXA(), created));
         }
+        if (pluginManager.hasResultSetListeners()) {
+            actionContext.getSessionManager().setResultSetLifecycleObserver((session, resultSetId, kind) ->
+                    pluginManager.notifyResultSetLifecycle(sessionDatasourceName(session.getConnHash()),
+                            session.getConnHash(), session.getSessionUUID(), resultSetId, kind));
+        }
         pluginsInitialized = true;
     }
 
@@ -391,6 +396,13 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     }
 
     public void shutdown() {
+        if (pluginManager.hasResultSetListeners()) {
+            try {
+                actionContext.getSessionManager().setResultSetLifecycleObserver(null);
+            } catch (RuntimeException exception) {
+                log.error("Failed to remove result-set lifecycle observer", exception);
+            }
+        }
         if (pluginManager.hasSessionListeners()) {
             try {
                 actionContext.getSessionManager().setSessionLifecycleObserver(null);

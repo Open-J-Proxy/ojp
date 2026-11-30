@@ -27,6 +27,10 @@ Local transaction and XA start/end/prepare/commit/rollback/forget terminal respo
 These events describe responses, not definitive database transaction state; a failed commit response
 can follow a committed write. They do not expose XA branch identifiers, cover XA recovery or enforce
 ordering across different requests. Listener failures do not change responses or block cleanup.
+Registered result sets emit observational registration, first observed exhaustion, successful
+explicit result-set close and session-registry removal events. Exhaustion is not response completion;
+registry removal is not guaranteed physical closure, and implicit closure by JDBC statements or
+connections is not observed. Cache hits without registered result sets do not produce these events.
 
 Datasource overrides are merged with global plugin settings and supplied as immutable, complete
 maps at initialization. Plugins opt in to applying these using the request's datasource name;
@@ -35,7 +39,7 @@ remains separate so the enhancer does not share metadata caches across connectio
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
-classloader isolation, hot reload, result-set lifecycle events, configurable
+classloader isolation, hot reload, comprehensive physical resource lifecycle events, configurable
 per-request failure policies or measured performance guarantee is provided. Optional plugins may
 explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
 fingerprint excludes all plugin-specific settings because those may contain secrets, so it

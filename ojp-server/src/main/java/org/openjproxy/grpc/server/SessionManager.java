@@ -1,6 +1,7 @@
 package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.SessionInfo;
+import org.openjproxy.extension.ResultSetLifecycleEvent;
 
 import javax.sql.DataSource;
 import javax.sql.XAConnection;
@@ -19,6 +20,15 @@ import java.util.function.BiConsumer;
 public interface SessionManager {
     /** Installs an internal observer; true means created, false means removed. Null disables it. */
     void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer);
+    void setResultSetLifecycleObserver(ResultSetLifecycleObserver observer);
+    void resultSetExhausted(SessionInfo session, String resultSetId);
+    void resultSetExplicitlyClosed(SessionInfo session, String resultSetId);
+
+    @FunctionalInterface
+    interface ResultSetLifecycleObserver {
+        void onEvent(SessionInfo session, String resultSetId, ResultSetLifecycleEvent.Kind kind);
+    }
+
     void registerClientUUID(String connectionHash, String clientUUID);
     void deregisterClientUUID(String connectionHash, String clientUUID);
     int getClientCount(String connectionHash);

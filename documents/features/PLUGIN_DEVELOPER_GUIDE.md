@@ -133,6 +133,19 @@ and emitted after the terminal response; callbacks must be thread-safe and nonbl
 different requests may arrive out of order. Nonfatal listener failures are logged and cannot change
 the response or prevent rollback. No transaction or JDBC resource is exposed.
 
+Implement `ResultSetLifecycleListener` to observe result sets registered in a logical session.
+`REGISTERED` means OJP assigned a result-set ID; `EXHAUSTED` means OJP first observed `next()`
+returning false during streaming, fetching or a direct reflective call. It does not mean the client
+has received all rows, and a scrollable cursor may subsequently move again.
+`EXPLICIT_CLOSE_SUCCEEDED` means a direct result-set `close()` call returned successfully; implicit
+closure by a statement, connection or driver is not observed. `REMOVED` means OJP removed the
+owning session and its result-set registry, not that a pooled XA backend physically closed.
+Each event is delivered at most once per registered ID, with registration before other events and
+removal last; exhaustion or explicit closure may never occur. Cache-hit responses without a
+registered JDBC result set do not produce these events. Callbacks run synchronously, must be
+thread-safe and nonblocking, and cannot change outcomes. Nonfatal callback failures are logged.
+The events expose identifiers, not JDBC objects or row data; do not use identifiers as metric labels.
+
 ## Configuration and installation
 
 Copy your JAR and required dependencies into the directory configured by `ojp.libs.path`
@@ -219,7 +232,7 @@ against the target database; this feature is not recommended for production.
 | Logical session creation and removal, including XA sessions | Observational session lifecycle events |
 | Local transaction and XA start/end/prepare/commit/rollback/forget | Observational terminal-response events; no interception |
 | XA recovery, fetch, LOB and resource closure | Not intercepted; core owns cleanup |
-| Result-set consumption and closure | No listener events |
+| Registered result sets | Observational registration, first exhaustion, explicit close and session removal events |
 
 Use unit tests for ordering, rejection and continuation errors, and run integration tests using an
 external JAR and the databases you support. The repository's `ExternalPluginIntegrationTest` builds

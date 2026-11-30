@@ -9,6 +9,8 @@ import org.openjproxy.extension.SessionLifecycleEvent;
 import org.openjproxy.extension.SessionLifecycleListener;
 import org.openjproxy.extension.TransactionLifecycleEvent;
 import org.openjproxy.extension.TransactionLifecycleListener;
+import org.openjproxy.extension.ResultSetLifecycleEvent;
+import org.openjproxy.extension.ResultSetLifecycleListener;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -18,9 +20,10 @@ import java.nio.file.StandardOpenOption;
 import java.util.Map;
 
 public final class ExternalRewritePlugin implements OjpPlugin, RequestInterceptor, SessionLifecycleListener,
-        TransactionLifecycleListener {
+        TransactionLifecycleListener, ResultSetLifecycleListener {
     private Path events;
     private Path transactionEvents;
+    private Path resultSetEvents;
     public String id() {
         return "external-rewrite";
     }
@@ -36,6 +39,7 @@ public final class ExternalRewritePlugin implements OjpPlugin, RequestIntercepto
     public void initialize(Map<String, String> configuration) {
         events = Path.of(configuration.get("events"));
         transactionEvents = Path.of(configuration.get("transactionEvents"));
+        resultSetEvents = Path.of(configuration.get("resultSetEvents"));
     }
 
     public void shutdown() {
@@ -56,6 +60,11 @@ public final class ExternalRewritePlugin implements OjpPlugin, RequestIntercepto
     public synchronized void onTransactionLifecycle(TransactionLifecycleEvent event) {
         append(transactionEvents, event.operation() + "|" + event.datasourceName()
                 + "|" + event.sessionId() + "|" + event.successful());
+    }
+
+    public synchronized void onResultSetLifecycle(ResultSetLifecycleEvent event) {
+        append(resultSetEvents, event.kind() + "|" + event.datasourceName() + "|" + event.sessionId()
+                + "|" + event.resultSetId());
     }
 
     private void append(Path file, String line) {

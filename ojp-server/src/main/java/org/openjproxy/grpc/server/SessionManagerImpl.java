@@ -4,6 +4,7 @@ import com.openjproxy.grpc.SessionInfo;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.grpc.server.cache.CacheConfiguration;
+import org.openjproxy.extension.ResultSetLifecycleEvent;
 
 import javax.sql.DataSource;
 import javax.sql.XAConnection;
@@ -14,6 +15,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +32,9 @@ public class SessionManagerImpl implements SessionManager {
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, AtomicInteger>> clientRefCounts = new ConcurrentHashMap<>();
     private final Map<String, CacheConfiguration> cacheConfigurationMap;
     private volatile BiConsumer<SessionInfo, Boolean> sessionLifecycleObserver;
+    private volatile ResultSetLifecycleObserver resultSetLifecycleObserver;
+    private final Map<String, Map<String, EnumSet<ResultSetLifecycleEvent.Kind>>> resultSetEvents =
+            new ConcurrentHashMap<>();
 
     /**
      * Default constructor - no cache configuration support.
@@ -50,6 +56,27 @@ public class SessionManagerImpl implements SessionManager {
     @Override
     public void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer) {
         this.sessionLifecycleObserver = observer;
+    }
+
+    @Override
+    public void setResultSetLifecycleObserver(ResultSetLifecycleObserver observer) {
+        resultSetLifecycleObserver = observer;
+        if (observer == null) {
+            resultSetEvents.clear();
+        }
+    }
+
+    private void notifyResultSetLifecycle(SessionInfo session, String id, ResultSetLifecycleEvent.Kind kind) {
+        ResultSetLifecycleObserver observer = resultSetLifecycleObserver;
+        if (observer != null) {
+            try {
+                observer.onEvent(session, id, kind);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                log.warn("Result-set lifecycle observer failed", exception);
+            }
+        }
     }
 
     private SessionInfo registerSession(Session session) {
@@ -203,8 +230,51 @@ public class SessionManagerImpl implements SessionManager {
     @Override
     public String registerResultSet(SessionInfo sessionInfo, ResultSet rs) {
         String uuid = UUID.randomUUID().toString();
-        this.sessionMap.get(sessionInfo.getSessionUUID()).addResultSet(uuid, rs);
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        if (resultSetLifecycleObserver == null) {
+            session.addResultSet(uuid, rs);
+            return uuid;
+        }
+        synchronized (session) {
+            if (sessionMap.get(sessionInfo.getSessionUUID()) != session) {
+                throw new IllegalStateException("Session is closed");
+            }
+            session.addResultSet(uuid, rs);
+            resultSetEvents.computeIfAbsent(sessionInfo.getSessionUUID(), ignored -> new HashMap<>())
+                    .put(uuid, EnumSet.of(ResultSetLifecycleEvent.Kind.REGISTERED));
+            notifyResultSetLifecycle(session.getSessionInfo(), uuid, ResultSetLifecycleEvent.Kind.REGISTERED);
+            if (resultSetLifecycleObserver == null) {
+                resultSetEvents.remove(sessionInfo.getSessionUUID());
+            }
+        }
         return uuid;
+    }
+
+    @Override
+    public void resultSetExhausted(SessionInfo session, String resultSetId) {
+        markResultSetLifecycle(session, resultSetId, ResultSetLifecycleEvent.Kind.EXHAUSTED);
+    }
+
+    @Override
+    public void resultSetExplicitlyClosed(SessionInfo session, String resultSetId) {
+        markResultSetLifecycle(session, resultSetId, ResultSetLifecycleEvent.Kind.EXPLICIT_CLOSE_SUCCEEDED);
+    }
+
+    private void markResultSetLifecycle(SessionInfo info, String id, ResultSetLifecycleEvent.Kind kind) {
+        if (resultSetLifecycleObserver == null) {
+            return;
+        }
+        Session session = sessionMap.get(info.getSessionUUID());
+        if (session == null) {
+            return;
+        }
+        synchronized (session) {
+            Map<String, EnumSet<ResultSetLifecycleEvent.Kind>> events = resultSetEvents.get(info.getSessionUUID());
+            EnumSet<ResultSetLifecycleEvent.Kind> state = events == null ? null : events.get(id);
+            if (state != null && state.add(kind)) {
+                notifyResultSetLifecycle(session.getSessionInfo(), id, kind);
+            }
+        }
     }
 
     @Override
@@ -294,7 +364,8 @@ public class SessionManagerImpl implements SessionManager {
             if (this.sessionMap.get(sessionInfo.getSessionUUID()) != targetSession) {
                 return;
             }
-            SessionInfo eventSession = sessionLifecycleObserver == null ? null : targetSession.getSessionInfo();
+            SessionInfo eventSession = sessionLifecycleObserver == null && resultSetLifecycleObserver == null
+                    ? null : targetSession.getSessionInfo();
             try {
                 if (!sessionInfo.getClientUUID().isEmpty()) {
                     deregisterClientUUID(sessionInfo.getConnHash(), sessionInfo.getClientUUID());
@@ -311,8 +382,17 @@ public class SessionManagerImpl implements SessionManager {
                     targetSession.terminate();
                 }
             } finally {
-                if (this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession) && eventSession != null) {
-                    notifySessionLifecycle(eventSession, false);
+                if (this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession)) {
+                    Map<String, EnumSet<ResultSetLifecycleEvent.Kind>> events = resultSetLifecycleObserver == null
+                            ? null : resultSetEvents.remove(sessionInfo.getSessionUUID());
+                    if (events != null && eventSession != null) {
+                        for (String id : events.keySet()) {
+                            notifyResultSetLifecycle(eventSession, id, ResultSetLifecycleEvent.Kind.REMOVED);
+                        }
+                    }
+                    if (eventSession != null) {
+                        notifySessionLifecycle(eventSession, false);
+                    }
                 }
             }
         }

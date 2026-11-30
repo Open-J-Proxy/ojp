@@ -213,6 +213,13 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
             } else {
                 resultFirstLevel = method.invoke(resource);
             }
+            if (resource instanceof ResultSet && method.getParameterCount() == 0) {
+                if ("close".equals(method.getName())) {
+                    context.getSessionManager().resultSetExplicitlyClosed(request.getSession(), request.getResourceUUID());
+                } else if ("next".equals(method.getName()) && Boolean.FALSE.equals(resultFirstLevel)) {
+                    context.getSessionManager().resultSetExhausted(request.getSession(), request.getResourceUUID());
+                }
+            }
             resultFirstLevel = registerProxiedResult(context, responseBuilder, resultFirstLevel);
             if (resource instanceof Array && "Array".equalsIgnoreCase(request.getTarget().getResourceName())
                     && resultFirstLevel != null && resultFirstLevel.getClass().isArray()) {

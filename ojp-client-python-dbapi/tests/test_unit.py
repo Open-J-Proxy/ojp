@@ -61,8 +61,14 @@ class UnitTests(unittest.TestCase):
                               ("jdbc:h2:mem:x", "https://host:1059")]:
             with self.subTest(url=url, endpoint=endpoint), self.assertRaises(ojp.InterfaceError):
                 _configuration(url, endpoint)
-        with self.assertRaises(ojp.NotSupportedError):
-            _configuration("jdbc:ojp[a:1,b:2]_h2:mem:x", None)
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", client_certificate=b"client-cert")
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", root_certificates="not-bytes")
+        self.assertEqual(_configuration("jdbc:ojp[a:1,b:2]_h2:mem:x", None),
+                         ("jdbc:h2:mem:x", "a:1,b:2"))
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", endpoint="a:1,a:1")
         for timeout in (0, -1, float("nan"), float("inf"), True, "1"):
             with self.subTest(timeout=timeout), self.assertRaises(ojp.InterfaceError):
                 ojp.connect("jdbc:h2:mem:x", timeout=timeout)
@@ -123,6 +129,15 @@ class UnitTests(unittest.TestCase):
         connection._invoke(lambda request, timeout: session, object())
         self.assertEqual(connection._session, session)
 
+    def test_isolation_validation(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        for level in (0, 3, 5, True, "2"):
+            with self.subTest(level=level), self.assertRaises(ojp.ProgrammingError):
+                Connection.set_transaction_isolation(connection, level)
+        with self.assertRaises(ValueError):
+            ojp.Xid(1, b"x" * 65)
+
     def test_generated_bindings_use_private_module_names(self):
         session = pb.SessionInfo(connHash="pool", clientUUID="client")
         self.assertEqual(pickle.loads(pickle.dumps(session)), session)
@@ -135,6 +150,7 @@ class UnitTests(unittest.TestCase):
         for sql in ("INSERT INTO t VALUES(1)", "/* leading */ UPDATE t SET x=1",
                     "DELETE FROM t", "CREATE TABLE t(x INT)"):
             self.assertEqual(_sql_route(sql), "update")
+        self.assertIsNone(_sql_route("SELECT id FROM FINAL TABLE (INSERT INTO t VALUES (1))"))
         for sql in ("WITH t AS (SELECT 1) UPDATE x SET y=2", "WITH t AS (SELECT 1) SELECT * FROM t",
                     "CALL p()", "(SELECT 1)", "SELECTED", "SELECTé", "/* unfinished", "-- only a comment"):
             self.assertIsNone(_sql_route(sql))

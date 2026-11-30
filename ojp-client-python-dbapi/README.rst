@@ -132,7 +132,7 @@ The JDBC fallback reads rows via multiple RPCs per row/cell. Both are intended
 for small L1 datasets, not large results or high throughput. Unsupported
 row-by-row/LOB stream modes fail explicitly rather than returning partial rows.
 There is no ``fetchNextRows`` pagination, scrollable cursor, LOB hydration, stored
-procedure, savepoint, XA, connection cache, admission controller, health
+procedure, XA, connection cache, admission controller, health
 checker, failover, or multi-node implementation. Basic manual transactions
 and scalar metadata do not constitute an L4 or broader maturity claim.
 Only H2 L1 is targeted and integration-tested; no compatibility claim is made

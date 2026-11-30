@@ -37,6 +37,7 @@ public class SqlEnhancerEngine {
     private final ConcurrentHashMap<String, SqlEnhancementResult> cache;
     private volatile boolean cacheEnabled = true;
     private volatile int cacheLimit = Integer.MAX_VALUE;
+    private volatile boolean logOptimizations = true;
     private final OjpSqlDialect dialect;
     private final org.apache.calcite.sql.SqlDialect calciteDialect;
     private final OjpSqlDialect targetDialect; // Target dialect for translation
@@ -72,6 +73,10 @@ public class SqlEnhancerEngine {
     private final AtomicLong totalOptimizationTimeMs = new AtomicLong(0);
     private final AtomicLong totalQueriesModified = new AtomicLong(0);
     private final AtomicLong totalOptimizationFailures = new AtomicLong(0);
+
+    void configureOptimizationLogging(boolean enabled) {
+        logOptimizations = enabled;
+    }
 
 
     /**
@@ -729,7 +734,7 @@ public class SqlEnhancerEngine {
                     totalQueriesModified.incrementAndGet();
                 }
 
-                if (wasModified) {
+                if (wasModified && logOptimizations) {
                     log.info("SQL optimized with {} rules in {}ms. Original length: {}, Optimized length: {}",
                             rules.size(), optimizationTime, sql.length(), optimizedSql.length());
                     log.debug("Original SQL: {}", sql.substring(0, Math.min(sql.length(), 200)));

@@ -181,6 +181,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
                 settings.mode.isConversionEnabled(), settings.mode.isOptimizationEnabled(), OptimizationMode.SYNC,
                 settings.rules, cache, null, null, null, null, 0);
         engine.configureCache(settings.cacheEnabled, settings.cacheSize);
+        engine.configureOptimizationLogging(settings.logOptimizations);
         return new EngineState(cache, loader, engine, settings);
     }
 
@@ -251,6 +252,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         private final boolean failOnValidationError;
         private final boolean schemaFallback;
         private final boolean cacheEnabled;
+        private final boolean logOptimizations;
         private final int cacheSize;
         private final long refreshMillis;
 
@@ -268,6 +270,7 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
             failOnValidationError = booleanProperty(configuration, "failOnValidationError", false);
             schemaFallback = booleanProperty(configuration, "schemaFallback", true);
             cacheEnabled = booleanProperty(configuration, "cacheEnabled", true);
+            logOptimizations = booleanProperty(configuration, "logOptimizations", true);
             cacheSize = Integer.parseInt(configuration.getOrDefault("cacheSize", "1000"));
             if (cacheSize <= 0) {
                 throw new IllegalArgumentException("SQL enhancer cache size must be positive");

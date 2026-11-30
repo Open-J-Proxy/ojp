@@ -29,6 +29,7 @@ class PluginConfigurationLoaderTest {
         System.clearProperty("ojp.plugin.example.datasource.production.config");
         System.clearProperty("ojp.sql.enhancer.enabled");
         System.clearProperty("ojp.sql.enhancer.failOnValidationError");
+        System.clearProperty("ojp.sql.enhancer.logOptimizations");
         System.clearProperty("ojp.plugins.requireSqlInterception");
     }
 
@@ -118,5 +119,21 @@ class PluginConfigurationLoaderTest {
         System.setProperty("ojp.sql.enhancer.failOnValidationError", "true");
         PluginConfiguration configured = PluginConfigurationLoader.load(new ServerConfiguration()).get(0);
         assertEquals("true", configured.properties().get("failOnValidationError"));
+    }
+
+    @Test
+    void legacyOptimizationLoggingCanBeOverriddenByPluginConfiguration() {
+        System.setProperty("ojp.sql.enhancer.enabled", "true");
+        System.setProperty("ojp.sql.enhancer.logOptimizations", "false");
+        assertEquals("false", PluginConfigurationLoader.load(new ServerConfiguration())
+                .get(0).properties().get("logOptimizations"));
+        System.setProperty("ojp.plugins", "sql-enhancer");
+        System.setProperty("ojp.plugin.sql-enhancer.config", "logOptimizations=true");
+        try {
+            assertEquals("true", PluginConfigurationLoader.load(new ServerConfiguration())
+                    .get(0).properties().get("logOptimizations"));
+        } finally {
+            System.clearProperty("ojp.plugin.sql-enhancer.config");
+        }
     }
 }

@@ -253,9 +253,10 @@ include it; the server can run without the JAR or Calcite when the plugin is dis
 Alternatively use `ojp.plugins=sql-enhancer` and
 `ojp.plugin.sql-enhancer.config=mode=OPTIMIZE;dialect=POSTGRESQL`. The legacy enablement
 property activates the same plugin; explicitly enabling a missing plugin fails startup.
-Legacy mode, dialect, targetDialect, rules, cacheEnabled, cacheSize, schema refresh and
-schema fallback settings are mapped. Legacy optimization timeout, optimization logging and schema
-load timeout are not currently applied. Historical server behavior passed unsupported syntax
+Legacy mode, dialect, targetDialect, rules, logOptimizations, cacheEnabled, cacheSize, schema refresh
+and schema fallback settings are mapped. `logOptimizations` controls per-optimization log messages,
+not other SQL-related diagnostics; debug logging can expose SQL. Legacy optimization timeout and
+schema load timeout are not currently applied. Historical server behavior passed unsupported syntax
 through; this remains the default. Explicit `ojp.sql.enhancer.failOnValidationError=true`
 requests rejection instead. The plugin also accepts `failOnValidationError` in its config.
 The global plugin setting `maxDatasourceEngines` bounds retained datasource engines (default

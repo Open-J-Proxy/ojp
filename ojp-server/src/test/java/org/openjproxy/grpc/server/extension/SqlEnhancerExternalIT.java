@@ -1,5 +1,8 @@
 package org.openjproxy.grpc.server.extension;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.SessionInfo;
@@ -17,6 +20,7 @@ import org.openjproxy.grpc.server.ServerConfiguration;
 import org.openjproxy.grpc.server.SessionManagerImpl;
 import org.openjproxy.grpc.server.StatementServiceImpl;
 import org.openjproxy.grpc.server.utils.DriverLoader;
+import org.slf4j.LoggerFactory;
 
 import javax.tools.ToolProvider;
 import java.net.URLClassLoader;
@@ -55,6 +59,7 @@ class SqlEnhancerExternalIT {
         String databaseUser = System.getProperty("ojp.test.jdbcUser", "");
         String databasePassword = System.getProperty("ojp.test.jdbcPassword", "");
         String dialect = System.getProperty("ojp.test.dialect", "H2");
+        boolean logOptimizations = Boolean.parseBoolean(System.getProperty("ojp.test.logOptimizations", "true"));
         String jdbcDriver = System.getProperty("ojp.test.jdbcDriver");
         if (jdbcDriver != null) {
             Files.copy(Path.of(jdbcDriver), directory.resolve("jdbc-driver.jar"));
@@ -86,6 +91,10 @@ class SqlEnhancerExternalIT {
         StatementServiceImpl service = null;
         Server server = null;
         ManagedChannel channel = null;
+        Logger optimizationLogger = (Logger) LoggerFactory.getLogger("org.openjproxy.plugin.sqlenhancer.SqlEnhancerEngine");
+        ListAppender<ILoggingEvent> optimizationLogs = new ListAppender<>();
+        optimizationLogs.start();
+        optimizationLogger.addAppender(optimizationLogs);
         try {
             assertTrue(DriverLoader.loadDriversFromPath(directory.toString()));
             loader = (URLClassLoader) Thread.currentThread().getContextClassLoader();
@@ -95,7 +104,8 @@ class SqlEnhancerExternalIT {
                 statement.execute("insert into T_A values (7)");
                 Path captured = directory.resolve("effective.sql");
                 System.setProperty(keys[0], "sql-enhancer,sql-capture");
-                System.setProperty(keys[1], "mode=VALIDATE;dialect=" + dialect);
+                System.setProperty(keys[1], "mode=VALIDATE;dialect=" + dialect
+                        + ";logOptimizations=" + logOptimizations);
                 System.setProperty(keys[2], "100");
                 System.setProperty(keys[3], "output=" + captured);
                 System.setProperty(keys[4], "default");
@@ -116,9 +126,13 @@ class SqlEnhancerExternalIT {
                 OpResult result = results.next();
                 assertEquals(7, result.getQueryResult().getRows(0).getColumns(0).getIntValue());
                 assertNotEquals(original, Files.readString(captured));
+                assertEquals(logOptimizations, optimizationLogs.list.stream()
+                        .anyMatch(event -> event.getFormattedMessage().startsWith("SQL optimized with ")));
                 client.terminateSession(result.getSession());
             }
         } finally {
+            optimizationLogger.detachAppender(optimizationLogs);
+            optimizationLogs.stop();
             if (channel != null) {
                 channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
             }

@@ -26,6 +26,7 @@ final class LegacyPluginConfiguration {
         properties.put("dialect", server.getSqlEnhancerDialect());
         properties.put("targetDialect", server.getSqlEnhancerTargetDialect());
         properties.put("rules", server.getSqlEnhancerRules());
+        properties.put("logOptimizations", Boolean.toString(server.isSqlEnhancerLogOptimizations()));
         boolean validationExplicitlyConfigured = System.getProperty("ojp.sql.enhancer.failOnValidationError") != null
                 || System.getenv("OJP_SQL_ENHANCER_FAILONVALIDATIONERROR") != null;
         properties.put("failOnValidationError",

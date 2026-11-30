@@ -164,6 +164,8 @@ jobs:
           VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
           mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT \
             "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT -Dojp.test.logOptimizations=false \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
 
       - name: Download JDBC drivers for all Java integration suites
         run: |

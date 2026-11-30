@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import * as net from 'node:net';
 import { randomBytes } from 'crypto';
+import * as grpc from '@grpc/grpc-js';
 import { OjpClient } from '../src';
 import { resetEndpointHealthForTests } from '../src/client/endpointHealth';
 import { ojpUrl, readConnectionFixtures } from './connectionFixtures';
@@ -187,22 +188,12 @@ async function waitForPortClosed(port: number): Promise<void> {
 }
 
 async function waitForPortOpen(port: number, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const socket = net.connect({ host: 'localhost', port }, () => {
-          socket.end();
-          resolve();
-        });
-        socket.on('error', reject);
-      });
-      return;
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
+  const probe = new grpc.Client(`localhost:${port}`, grpc.credentials.createInsecure());
+  try {
+    await new Promise<void>((resolve, reject) => {
+      probe.waitForReady(Date.now() + timeoutMs, (error) => error ? reject(error) : resolve());
+    });
+  } finally {
+    probe.close();
   }
-  throw new Error(`Port ${port} did not open within ${timeoutMs}ms: ${String(lastError)}`);
 }

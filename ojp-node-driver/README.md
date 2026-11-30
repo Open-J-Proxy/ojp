@@ -11,8 +11,8 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 
 | Assessment | Value |
 |---|---|
-| Target level | **L9** for DB2; **L10** for MariaDB, MySQL, Oracle, PostgreSQL and SQL Server |
-| Cumulative level | **L1** for DB2; **L9** for H2; **L10** for MariaDB, MySQL, PostgreSQL and SQL Server |
+| Target level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server |
+| Cumulative level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server; **L9** for H2 |
 | Higher-level features | L10 combines multinode recovery and XA behavior over mTLS |
 
 Levels are cumulative: partial support for a higher level does not make it achieved.
@@ -26,7 +26,19 @@ including recovery scans on a separate XA connection as in the JDBC reference.
 For multinode outage tests, also set `OJP_ENABLE_DB2_MULTINODE_TESTS=true`,
 `OJP_TEST_NODE_CONTAINERS` to two dedicated OJP Docker container names, and
 `OJP_TEST_NODE_PORTS` to their corresponding ports. These tests stop and restart
-the containers. Higher-level coverage is partial and does not establish L9 compliance.
+the containers. DB2 L10 is covered by `test/integration.db2.l10.test.ts` and
+`npm run test:db2-l10`; it requires `OJP_ENABLE_DB2_L10_TESTS=true`,
+`OJP_TEST_MTLS_CERT_DIR`, `OJP_TEST_DB2_L10_MTLS_ENDPOINTS`, and
+`OJP_TEST_DB2_L10_MTLS_CONTAINERS` for two dedicated certificate-authenticated OJP
+servers sharing the DB2 database. The suite verifies authentication on each endpoint,
+missing/untrusted certificate rejection, SQL error classification, transaction and XA
+commit/rollback/recovery outcomes, stateless failover, recovered-node redistribution,
+sticky-session failure, and XA branch loss without rerouting. The test stops and restarts
+its configured containers. `OjpClient` automatically propagates session and endpoint
+affinity; `withTransaction()` and `withXAConnection()` scope transaction and connection
+cleanup. Since Node.js has no standard XA API, callers still provide Xids and explicitly
+drive XA branch lifecycle operations, but never pass protocol session tokens or routing
+metadata. L10 requires trusted client certificates on every endpoint.
 The H2, MariaDB, MySQL, PostgreSQL, and SQL Server L1 suites exercise CRUD, errors, and
 session lifecycle through a real OJP server and database. H2, MariaDB, and MySQL run the
 same four L1 scenarios through their public Node API, matching the JDBC
@@ -138,7 +150,7 @@ datasource selection using `testdata/h2_connections.csv`.
 | **L7** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | The H2, MariaDB, MySQL, and PostgreSQL suites verify least-connections selection, round-robin distribution, unavailable/recovered-node health, cached `connHash` reuse, stale-pool reconnect for stateless operations, and SQL-error classification. `test/multinodeClient.test.ts` also checks cluster-health propagation and retry limits. |
 | **L8** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover failover, recovery and redistribution, sticky-session and active-transaction loss, SQL-error classification, and pool-exhaustion safety. PostgreSQL and SQL Server cover the corresponding bounded resilience behavior in their L8 suites. |
 | **L9** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover XA lifecycle, SQL outcomes, prepared-branch recovery, resource identity, timeout behavior, errors, and strict multinode affinity. PostgreSQL and SQL Server cover XA lifecycle in `test/integration.xa.postgres.test.ts` and `test/integration.sqlServerXA.test.ts`. |
-| **L10** | MariaDB, MySQL, PostgreSQL, SQL Server | The database-specific L10 suites authenticate against each mTLS endpoint, verify local and XA commit/rollback/recovery outcomes, stateless failover and redistribution, sticky-session and XA affinity failures, and reject missing or untrusted client certificates. MariaDB and MySQL also exercise LOB and streaming operations and unused XA session cleanup over mTLS. |
+| **L10** | DB2, MariaDB, MySQL, Oracle, PostgreSQL, SQL Server | DB2, PostgreSQL, and SQL Server L10 suites authenticate against each mTLS endpoint, verify local and XA commit/rollback/recovery outcomes, stateless failover and redistribution, sticky-session and XA affinity failures, and reject missing or untrusted client certificates. MariaDB and MySQL also exercise LOB and streaming operations and unused XA session cleanup over mTLS. Oracle L1–L10 suites run against mTLS endpoints. |
 
 Oracle's L1–L10 suites use `testdata/oracle_connections.csv` and exercise CRUD,
 typed values and generated keys, cursors, transactions, LOBs, affinity, multinode

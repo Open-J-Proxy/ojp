@@ -12,6 +12,7 @@ import com.openjproxy.grpc.ParameterProto;
 import com.openjproxy.grpc.ParameterTypeProto;
 import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.PropertyEntry;
+import com.openjproxy.grpc.ReadLobRequest;
 import com.openjproxy.grpc.ResourceType;
 import com.openjproxy.grpc.ResultSetFetchRequest;
 import com.openjproxy.grpc.SessionInfo;
@@ -56,6 +57,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -352,7 +354,8 @@ class ExternalPluginIntegrationTest {
                     + ";resultSetEvents=" + directory.resolve("resultsets.txt"));
             System.setProperty(keys[3], "true");
             ServerConfiguration config = new ServerConfiguration();
-            service = new StatementServiceImpl(new SessionManagerImpl(),
+            SessionManagerImpl sessionManager = new SessionManagerImpl();
+            service = new StatementServiceImpl(sessionManager,
                     new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
                     config, null);
             service.initializePlugins();
@@ -384,6 +387,43 @@ class ExternalPluginIntegrationTest {
             assertThrows(StatusRuntimeException.class, () -> client.callResource(close.toBuilder()
                     .setTarget(close.getTarget().toBuilder().setNextCall(reflective.getTarget())).build()));
             client.callResource(close);
+            CompletableFuture<Throwable> binaryFailure = new CompletableFuture<>();
+            StreamObserver<LobDataBlock> binaryStream = StatementServiceGrpc.newStub(channel).createLob(
+                    new StreamObserver<>() {
+                        public void onNext(LobReference value) {
+                            binaryFailure.completeExceptionally(new AssertionError("Unexpected binary stream reference"));
+                        }
+                        public void onError(Throwable error) { binaryFailure.complete(error); }
+                        public void onCompleted() {
+                            binaryFailure.completeExceptionally(new AssertionError("Binary stream was accepted"));
+                        }
+                    });
+            binaryStream.onNext(LobDataBlock.newBuilder().setSession(session).setLobType(LobType.LT_BINARY_STREAM)
+                    .setData(ByteString.copyFromUtf8("test"))
+                    .addMetadata(PropertyEntry.newBuilder()
+                            .setKey(Integer.toString(CommonConstants.PREPARED_STATEMENT_BINARY_STREAM_SQL))
+                            .setStringValue("select 1")).build());
+            binaryStream.onCompleted();
+            Throwable binaryError = binaryFailure.get(10, TimeUnit.SECONDS);
+            assertTrue(binaryError instanceof StatusRuntimeException);
+            assertEquals("0A000", ((StatusRuntimeException) binaryError).getTrailers().get(
+                    ProtoUtils.keyForProto(SqlErrorResponse.getDefaultInstance())).getSqlState());
+            assertTrue(sessionManager.getLobs(session).isEmpty());
+
+            AtomicInteger terminalErrors = new AtomicInteger();
+            AtomicInteger unexpectedResponses = new AtomicInteger();
+            StreamObserver<LobDataBlock> directStream = service.createLob(new StreamObserver<>() {
+                public void onNext(LobReference value) { unexpectedResponses.incrementAndGet(); }
+                public void onError(Throwable error) { terminalErrors.incrementAndGet(); }
+                public void onCompleted() { unexpectedResponses.incrementAndGet(); }
+            });
+            directStream.onNext(LobDataBlock.newBuilder().setSession(session).setLobType(LobType.LT_BINARY_STREAM).build());
+            directStream.onNext(LobDataBlock.newBuilder().setSession(session).setLobType(LobType.LT_BLOB)
+                    .setPosition(1).setData(ByteString.copyFromUtf8("ignored")).build());
+            directStream.onCompleted();
+            assertEquals(1, terminalErrors.get());
+            assertEquals(0, unexpectedResponses.get());
+            assertTrue(sessionManager.getLobs(session).isEmpty());
 
             session = client.executeUpdate(StatementRequest.newBuilder().setSession(session)
                     .setSql("create table T (ID integer)").build()).getSession();
@@ -402,6 +442,20 @@ class ExternalPluginIntegrationTest {
             client.callResource(cleanup.setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CANCEL)).build());
             client.callResource(cleanup.setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE)).build());
             client.rollbackTransaction(batch.getSession());
+            CompletableFuture<LobReference> blobResult = new CompletableFuture<>();
+            AtomicReference<LobReference> blobReference = new AtomicReference<>();
+            StreamObserver<LobDataBlock> blobStream = StatementServiceGrpc.newStub(channel).createLob(
+                    new StreamObserver<>() {
+                        public void onNext(LobReference value) { blobReference.set(value); }
+                        public void onError(Throwable error) { blobResult.completeExceptionally(error); }
+                        public void onCompleted() { blobResult.complete(blobReference.get()); }
+                    });
+            blobStream.onNext(LobDataBlock.newBuilder().setSession(batch.getSession()).setLobType(LobType.LT_BLOB)
+                    .setPosition(1).setData(ByteString.copyFromUtf8("test")).build());
+            blobStream.onCompleted();
+            LobReference blob = blobResult.get(10, TimeUnit.SECONDS);
+            assertEquals(ByteString.copyFromUtf8("test"), client.readLob(ReadLobRequest.newBuilder()
+                    .setLobReference(blob).setPosition(1).setLength(4).build()).next().getData());
             client.terminateSession(batch.getSession());
 
             SessionInfo unscoped = client.connect(ConnectionDetails.newBuilder()

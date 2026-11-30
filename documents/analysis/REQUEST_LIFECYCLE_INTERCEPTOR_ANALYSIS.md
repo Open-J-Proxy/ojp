@@ -45,7 +45,8 @@ session's datasource without rejecting requests.
 
 Optional `ojp.plugins.requireSqlInterception=true` rejects SQL requests without an applicable
 interceptor and blocks reflective resource calls other than narrowly defined cleanup. It fails
-startup without an active interceptor and disallows startup-disable policies. This is a conservative
+startup without an active interceptor and disallows startup-disable policies. Binary-stream
+creation is rejected because it can prepare SQL before interception. This is a conservative
 compatibility-breaking mode, not a general database security sandbox or interception of reflection.
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and

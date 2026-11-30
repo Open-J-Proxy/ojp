@@ -7,6 +7,7 @@ import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.LobDataBlock;
 import com.openjproxy.grpc.LobReference;
+import com.openjproxy.grpc.LobType;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ReadLobRequest;
 import com.openjproxy.grpc.ResultSetFetchRequest;
@@ -234,8 +235,53 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public StreamObserver<LobDataBlock> createLob(StreamObserver<LobReference> responseObserver) {
-        return org.openjproxy.grpc.server.action.streaming.CreateLobAction.getInstance()
+        StreamObserver<LobDataBlock> delegate = org.openjproxy.grpc.server.action.streaming.CreateLobAction.getInstance()
                 .execute(actionContext, responseObserver);
+        if (!requireSqlInterception) {
+            return delegate;
+        }
+        return new StreamObserver<>() {
+            private boolean forwarded;
+            private boolean terminated;
+
+            @Override
+            public void onNext(LobDataBlock block) {
+                if (terminated) {
+                    return;
+                }
+                if (block.getLobType() == LobType.LT_BINARY_STREAM) {
+                    terminated = true;
+                    SQLException failure = new SQLException(
+                            "Binary stream preparation is disabled when SQL interception is required", "0A000");
+                    try {
+                        if (forwarded) {
+                            delegate.onError(failure);
+                        }
+                    } finally {
+                        GrpcExceptionHandler.sendSQLExceptionMetadata(failure, responseObserver);
+                    }
+                    return;
+                }
+                forwarded = true;
+                delegate.onNext(block);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                if (!terminated) {
+                    terminated = true;
+                    delegate.onError(error);
+                }
+            }
+
+            @Override
+            public void onCompleted() {
+                if (!terminated) {
+                    terminated = true;
+                    delegate.onCompleted();
+                }
+            }
+        };
     }
 
     @Override

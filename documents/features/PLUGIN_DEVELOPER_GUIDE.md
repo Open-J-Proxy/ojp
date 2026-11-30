@@ -117,9 +117,9 @@ calls globally. Startup fails if no interceptor is active or an enabled plugin u
 In this mode, reflective calls are rejected except unchained, argument-free `close` calls on
 registered statements, result sets or LOBs, and `cancel` or `clearBatch` calls on registered
 statements. Transaction rollback, XA operations, result fetching and session termination remain
-available. Metadata and other reflective calls, including callable-statement execution, are
-unavailable; clients depending on them may not work. The server rejects rather than intercepts
-those operations.
+available. Binary-stream creation is also rejected because it can prepare SQL before interception.
+Metadata and other reflective calls, including callable-statement execution, are unavailable;
+clients depending on them may not work. The server rejects rather than intercepts those operations.
 
 This guard does not make plugins a database security sandbox. Interceptors must enforce their own
 policy; parameter values and database-side effects are not comprehensively exposed, and database

@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 
 @Slf4j
 public class SessionManagerImpl implements SessionManager {
@@ -27,6 +28,7 @@ public class SessionManagerImpl implements SessionManager {
     private Map<String, Session> sessionMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, AtomicInteger>> clientRefCounts = new ConcurrentHashMap<>();
     private final Map<String, CacheConfiguration> cacheConfigurationMap;
+    private volatile BiConsumer<SessionInfo, Boolean> sessionLifecycleObserver;
 
     /**
      * Default constructor - no cache configuration support.
@@ -43,6 +45,37 @@ public class SessionManagerImpl implements SessionManager {
      */
     public SessionManagerImpl(Map<String, CacheConfiguration> cacheConfigurationMap) {
         this.cacheConfigurationMap = cacheConfigurationMap;
+    }
+
+    @Override
+    public void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer) {
+        this.sessionLifecycleObserver = observer;
+    }
+
+    private SessionInfo registerSession(Session session) {
+        SessionInfo info = session.getSessionInfo();
+        if (sessionLifecycleObserver == null) {
+            sessionMap.put(session.getSessionUUID(), session);
+            return info;
+        }
+        synchronized (session) {
+            sessionMap.put(session.getSessionUUID(), session);
+            notifySessionLifecycle(info, true);
+        }
+        return info;
+    }
+
+    private void notifySessionLifecycle(SessionInfo session, boolean created) {
+        BiConsumer<SessionInfo, Boolean> observer = sessionLifecycleObserver;
+        if (observer != null) {
+            try {
+                observer.accept(session, created);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                log.warn("Session lifecycle observer failed", exception);
+            }
+        }
     }
 
     @Override
@@ -90,8 +123,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(connection, connectionHash, clientUUID, false, null, cacheConfig);
         log.debug("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -100,8 +132,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connHash);
         Session session = new Session(connection, connHash, clientUUID, false, null, cacheConfig);
         log.info("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -111,8 +142,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(primaryDataSource, replicaDataSource, connectionHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -121,8 +151,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connHash);
         Session session = new Session(primaryDataSource, replicaDataSource, connHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -132,8 +161,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(connection, connectionHash, clientUUID, true, xaConnection, cacheConfig);
         log.debug("XA Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -143,8 +171,7 @@ public class SessionManagerImpl implements SessionManager {
         // Create session without XAConnection - will be bound later via bindXAConnection()
         Session session = new Session(null, connectionHash, clientUUID, true, null, cacheConfig);
         log.debug("Deferred XA Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     /**
@@ -267,6 +294,7 @@ public class SessionManagerImpl implements SessionManager {
             if (this.sessionMap.get(sessionInfo.getSessionUUID()) != targetSession) {
                 return;
             }
+            SessionInfo eventSession = sessionLifecycleObserver == null ? null : targetSession.getSessionInfo();
             try {
                 if (!sessionInfo.getClientUUID().isEmpty()) {
                     deregisterClientUUID(sessionInfo.getConnHash(), sessionInfo.getClientUUID());
@@ -283,7 +311,9 @@ public class SessionManagerImpl implements SessionManager {
                     targetSession.terminate();
                 }
             } finally {
-                this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession);
+                if (this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession) && eventSession != null) {
+                    notifySessionLifecycle(eventSession, false);
+                }
             }
         }
     }

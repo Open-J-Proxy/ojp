@@ -32,6 +32,7 @@ import org.openjproxy.grpc.server.action.xa.XaStartAction;
 import org.openjproxy.grpc.server.extension.PluginConfigurationLoader;
 import org.openjproxy.grpc.server.extension.PluginManager;
 import org.openjproxy.grpc.server.extension.SqlRequestProcessor;
+import org.openjproxy.grpc.server.utils.ConnectionHashGenerator;
 import org.openjproxy.xa.pool.XATransactionRegistry;
 import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 
@@ -56,6 +57,9 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     private final org.openjproxy.grpc.server.action.ActionContext actionContext;
     private PluginManager pluginManager = PluginManager.empty();
     private boolean pluginsInitialized;
+    private final ThreadLocal<ConnectingDatasource> connectingDatasource = new ThreadLocal<>();
+
+    private record ConnectingDatasource(String hash, String name) { }
 
     public StatementServiceImpl(SessionManager sessionManager, CircuitBreakerRegistry circuitBreakerRegistry,
             ServerConfiguration serverConfiguration,
@@ -168,8 +172,25 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public void connect(ConnectionDetails connectionDetails, StreamObserver<SessionInfo> responseObserver) {
-        org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
-                .execute(actionContext, connectionDetails, responseObserver);
+        if (!pluginManager.hasSessionListeners() || (connectionDetails.getUrl().isBlank()
+                && connectionDetails.getUser().isBlank() && connectionDetails.getPassword().isBlank())) {
+            org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
+                    .execute(actionContext, connectionDetails, responseObserver);
+            return;
+        }
+        ConnectingDatasource previous = connectingDatasource.get();
+        connectingDatasource.set(new ConnectingDatasource(ConnectionHashGenerator.hashConnectionDetails(connectionDetails),
+                ConnectionHashGenerator.extractDataSourceName(connectionDetails)));
+        try {
+            org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
+                    .execute(actionContext, connectionDetails, responseObserver);
+        } finally {
+            if (previous == null) {
+                connectingDatasource.remove();
+            } else {
+                connectingDatasource.set(previous);
+            }
+        }
     }
 
     @SneakyThrows
@@ -327,10 +348,29 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
         }
         pluginManager = PluginManager.discover(PluginConfigurationLoader.load(actionContext.getServerConfiguration()),
                 Thread.currentThread().getContextClassLoader());
+        if (pluginManager.hasSessionListeners()) {
+            actionContext.getSessionManager().setSessionLifecycleObserver((session, created) ->
+                    pluginManager.notifySessionLifecycle(
+                            sessionDatasourceName(session.getConnHash()),
+                            session.getConnHash(), session.getSessionUUID(), session.getIsXA(), created));
+        }
         pluginsInitialized = true;
     }
 
+    private String sessionDatasourceName(String hash) {
+        ConnectingDatasource current = connectingDatasource.get();
+        return current != null && current.hash().equals(hash)
+                ? current.name() : SqlRequestProcessor.datasourceName(actionContext, hash);
+    }
+
     public void shutdown() {
+        if (pluginManager.hasSessionListeners()) {
+            try {
+                actionContext.getSessionManager().setSessionLifecycleObserver(null);
+            } catch (RuntimeException exception) {
+                log.error("Failed to remove session lifecycle observer", exception);
+            }
+        }
         try {
             pluginManager.close();
         } catch (Exception exception) {

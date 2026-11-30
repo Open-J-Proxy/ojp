@@ -11,11 +11,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.function.BiConsumer;
 
 /**
  * Manages sessions established with clients
  */
 public interface SessionManager {
+    /** Installs an internal observer; true means created, false means removed. Null disables it. */
+    void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer);
     void registerClientUUID(String connectionHash, String clientUUID);
     void deregisterClientUUID(String connectionHash, String clientUUID);
     int getClientCount(String connectionHash);

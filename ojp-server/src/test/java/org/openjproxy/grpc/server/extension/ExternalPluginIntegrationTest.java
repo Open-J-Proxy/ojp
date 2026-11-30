@@ -20,9 +20,12 @@ import org.openjproxy.grpc.server.CircuitBreakerRegistry;
 import org.openjproxy.grpc.server.ServerConfiguration;
 import org.openjproxy.grpc.server.SessionManagerImpl;
 import org.openjproxy.grpc.server.StatementServiceImpl;
+import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.grpc.server.utils.DriverLoader;
 
+import javax.sql.XADataSource;
 import javax.tools.ToolProvider;
+import java.lang.reflect.Field;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -61,6 +64,7 @@ class ExternalPluginIntegrationTest {
         ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
         String previousPlugins = System.getProperty("ojp.plugins");
         String previousDatasources = System.getProperty("ojp.plugin.external-rewrite.datasources");
+        String previousConfig = System.getProperty("ojp.plugin.external-rewrite.config");
         StatementServiceImpl service = null;
         Server server = null;
         ManagedChannel channel = null;
@@ -70,6 +74,8 @@ class ExternalPluginIntegrationTest {
             externalLoader = (URLClassLoader) Thread.currentThread().getContextClassLoader();
             System.setProperty("ojp.plugins", "external-rewrite");
             System.setProperty("ojp.plugin.external-rewrite.datasources", "production");
+            Path events = directory.resolve("sessions.txt");
+            System.setProperty("ojp.plugin.external-rewrite.config", "events=" + events);
             ServerConfiguration config = new ServerConfiguration();
             service = new StatementServiceImpl(new SessionManagerImpl(),
                     new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
@@ -115,6 +121,21 @@ class ExternalPluginIntegrationTest {
                     .setSql("delete from T where ID = 8").build());
             assertEquals(1, update.getIntValue());
             client.terminateSession(update.getSession());
+            assertEquals(java.util.List.of("CREATED|production|" + session.getSessionUUID() + "|false",
+                            "REMOVED|production|" + session.getSessionUUID() + "|false"),
+                    Files.readAllLines(events));
+            SessionInfo xa = client.connect(ConnectionDetails.newBuilder()
+                    .setUrl("jdbc:h2:mem:externalPluginXA")
+                    .setClientUUID("xa-test-client").setIsXA(true)
+                    .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("production"))
+                    .build());
+            assertTrue(xa.getIsXA());
+            client.terminateSession(xa);
+            assertEquals(java.util.List.of("CREATED|production|" + session.getSessionUUID() + "|false",
+                            "REMOVED|production|" + session.getSessionUUID() + "|false",
+                            "CREATED|production|" + xa.getSessionUUID() + "|true",
+                            "REMOVED|production|" + xa.getSessionUUID() + "|true"),
+                    Files.readAllLines(events));
         } finally {
             if (channel != null) {
                 channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -126,19 +147,65 @@ class ExternalPluginIntegrationTest {
                 service.shutdown();
             }
             Thread.currentThread().setContextClassLoader(previousLoader);
-            if (externalLoader != null) {
-                externalLoader.close();
+            try {
+                if (externalLoader != null) {
+                    externalLoader.close();
+                }
+            } finally {
+                if (previousPlugins == null) {
+                    System.clearProperty("ojp.plugins");
+                } else {
+                    System.setProperty("ojp.plugins", previousPlugins);
+                }
+                if (previousDatasources == null) {
+                    System.clearProperty("ojp.plugin.external-rewrite.datasources");
+                } else {
+                    System.setProperty("ojp.plugin.external-rewrite.datasources", previousDatasources);
+                }
+                if (previousConfig == null) {
+                    System.clearProperty("ojp.plugin.external-rewrite.config");
+                } else {
+                    System.setProperty("ojp.plugin.external-rewrite.config", previousConfig);
+                }
+                if (service != null) {
+                    closeTestPools(service);
+                }
             }
-            if (previousPlugins == null) {
-                System.clearProperty("ojp.plugins");
-            } else {
-                System.setProperty("ojp.plugins", previousPlugins);
+        }
+
+    }
+
+    private static void closeTestPools(StatementServiceImpl service) throws Exception {
+        Field field = StatementServiceImpl.class.getDeclaredField("actionContext");
+        field.setAccessible(true);
+        ActionContext context = (ActionContext) field.get(service);
+        Exception failure = null;
+        for (var registry : context.getXaRegistries().values()) {
+            try {
+                context.getXaPoolProvider().closeXADataSource((XADataSource) registry.getPooledXADataSource());
+            } catch (Exception exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
             }
-            if (previousDatasources == null) {
-                System.clearProperty("ojp.plugin.external-rewrite.datasources");
-            } else {
-                System.setProperty("ojp.plugin.external-rewrite.datasources", previousDatasources);
+        }
+        for (var source : context.getDatasourceMap().values()) {
+            if (source instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (Exception exception) {
+                    if (failure == null) {
+                        failure = exception;
+                    } else {
+                        failure.addSuppressed(exception);
+                    }
+                }
             }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 }

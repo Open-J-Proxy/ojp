@@ -3,6 +3,8 @@ package org.openjproxy.grpc.server.extension;
 import org.openjproxy.extension.OjpPlugin;
 import org.openjproxy.extension.RequestInterceptor;
 import org.openjproxy.extension.RequestCompletionListener;
+import org.openjproxy.extension.SessionLifecycleEvent;
+import org.openjproxy.extension.SessionLifecycleListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,6 +37,9 @@ public final class PluginManager implements AutoCloseable {
     private final List<RequestCompletionListener> defaultListeners;
     private final Map<String, List<RequestCompletionListener>> datasourceListeners;
     private final boolean hasListeners;
+    private final List<SessionLifecycleListener> defaultSessionListeners;
+    private final Map<String, List<SessionLifecycleListener>> datasourceSessionListeners;
+    private final boolean hasSessionListeners;
     private final String layoutFingerprint;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -42,6 +47,8 @@ public final class PluginManager implements AutoCloseable {
                           Map<String, InterceptorExecutor> datasourceExecutors,
                           List<RequestCompletionListener> defaultListeners,
                           Map<String, List<RequestCompletionListener>> datasourceListeners,
+                          List<SessionLifecycleListener> defaultSessionListeners,
+                          Map<String, List<SessionLifecycleListener>> datasourceSessionListeners,
                           String layoutFingerprint) {
         this.initialized = List.copyOf(initialized);
         this.defaultExecutor = defaultExecutor;
@@ -52,11 +59,16 @@ public final class PluginManager implements AutoCloseable {
         this.datasourceListeners = Map.copyOf(datasourceListeners);
         this.hasListeners = !defaultListeners.isEmpty()
                 || datasourceListeners.values().stream().anyMatch(listeners -> !listeners.isEmpty());
+        this.defaultSessionListeners = List.copyOf(defaultSessionListeners);
+        this.datasourceSessionListeners = Map.copyOf(datasourceSessionListeners);
+        this.hasSessionListeners = !defaultSessionListeners.isEmpty()
+                || datasourceSessionListeners.values().stream().anyMatch(listeners -> !listeners.isEmpty());
         this.layoutFingerprint = layoutFingerprint;
     }
 
     public static PluginManager empty() {
-        return new PluginManager(List.of(), new InterceptorExecutor(List.of()), Map.of(), List.of(), Map.of(), "");
+        return new PluginManager(List.of(), new InterceptorExecutor(List.of()), Map.of(),
+                List.of(), Map.of(), List.of(), Map.of(), "");
     }
 
     public static PluginManager discover(List<PluginConfiguration> configurations, ClassLoader classLoader)
@@ -111,6 +123,7 @@ public final class PluginManager implements AutoCloseable {
         List<PluginConfiguration> active = new ArrayList<>();
         Map<PluginConfiguration, RequestInterceptor> interceptors = new LinkedHashMap<>();
         Map<PluginConfiguration, RequestCompletionListener> listeners = new LinkedHashMap<>();
+        Map<PluginConfiguration, SessionLifecycleListener> sessionListeners = new LinkedHashMap<>();
         try {
             for (PluginConfiguration configuration : enabled) {
                 OjpPlugin plugin = available.get(configuration.id());
@@ -147,6 +160,9 @@ public final class PluginManager implements AutoCloseable {
                 if (plugin instanceof RequestCompletionListener listener) {
                     listeners.put(configuration, listener);
                 }
+                if (plugin instanceof SessionLifecycleListener listener) {
+                    sessionListeners.put(configuration, listener);
+                }
             }
 
             Set<String> datasourceIds = new HashSet<>();
@@ -155,14 +171,17 @@ public final class PluginManager implements AutoCloseable {
             }
             Map<String, InterceptorExecutor> datasourceExecutors = new HashMap<>();
             Map<String, List<RequestCompletionListener>> datasourceListeners = new HashMap<>();
+            Map<String, List<SessionLifecycleListener>> datasourceSessionListeners = new HashMap<>();
             for (String datasource : datasourceIds) {
                 datasourceExecutors.put(datasource, executorFor(interceptors, datasource));
                 datasourceListeners.put(datasource, listenersFor(listeners, datasource));
+                datasourceSessionListeners.put(datasource, sessionListenersFor(sessionListeners, datasource));
             }
             String fingerprint = layoutFingerprint(active, available);
             logger.info("Plugin layout SHA-256: {} (plugin-specific configuration excluded)", fingerprint);
             return new PluginManager(initialized, executorFor(interceptors, null), datasourceExecutors,
-                    listenersFor(listeners, null), datasourceListeners, fingerprint);
+                    listenersFor(listeners, null), datasourceListeners,
+                    sessionListenersFor(sessionListeners, null), datasourceSessionListeners, fingerprint);
         } catch (Exception | Error failure) {
             shutdown(initialized, failure);
             throw failure;
@@ -191,6 +210,31 @@ public final class PluginManager implements AutoCloseable {
 
     public boolean hasExtensions() {
         return hasInterceptors || hasListeners;
+    }
+
+    public boolean hasSessionListeners() {
+        return hasSessionListeners;
+    }
+
+    public void notifySessionLifecycle(String datasource, String datasourceId, String sessionId,
+                                       boolean xa, boolean created) {
+        List<SessionLifecycleListener> listeners =
+                datasourceSessionListeners.getOrDefault(datasource, defaultSessionListeners);
+        if (listeners.isEmpty()) {
+            return;
+        }
+        SessionLifecycleEvent event = new SessionLifecycleEvent(
+                created ? SessionLifecycleEvent.Kind.CREATED : SessionLifecycleEvent.Kind.REMOVED,
+                datasourceId, datasource, sessionId, xa);
+        for (SessionLifecycleListener listener : listeners) {
+            try {
+                listener.onSessionLifecycle(event);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                logger.warn("Session lifecycle listener failed", exception);
+            }
+        }
     }
 
     public String layoutFingerprint() {
@@ -227,6 +271,18 @@ public final class PluginManager implements AutoCloseable {
     private static List<RequestCompletionListener> listenersFor(
             Map<PluginConfiguration, RequestCompletionListener> listeners, String datasource) {
         List<RequestCompletionListener> selected = new ArrayList<>();
+        listeners.forEach((configuration, listener) -> {
+            if (configuration.datasources().isEmpty()
+                    || (datasource != null && configuration.datasources().contains(datasource))) {
+                selected.add(listener);
+            }
+        });
+        return List.copyOf(selected);
+    }
+
+    private static List<SessionLifecycleListener> sessionListenersFor(
+            Map<PluginConfiguration, SessionLifecycleListener> listeners, String datasource) {
+        List<SessionLifecycleListener> selected = new ArrayList<>();
         listeners.forEach((configuration, listener) -> {
             if (configuration.datasources().isEmpty()
                     || (datasource != null && configuration.datasources().contains(datasource))) {

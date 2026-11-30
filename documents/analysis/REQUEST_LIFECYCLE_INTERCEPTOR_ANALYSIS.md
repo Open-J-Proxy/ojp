@@ -21,6 +21,8 @@ short-circuits fail. Successful synthetic responses are not supported. Exception
 interceptor work are logged rather than turning a successful operation into a reported failure.
 Terminal response notifications are observational, exactly once per terminal SQL response, and do not
 mean a server-side result set has been consumed or closed.
+Logical session creation and manager removal are also observable, once per registered session and
+in that order. Removal is not a guarantee of physical resource closure, especially for pooled XA.
 
 Datasource overrides are merged with global plugin settings and supplied as immutable, complete
 maps at initialization. Plugins opt in to applying these using the request's datasource name;
@@ -29,7 +31,7 @@ remains separate so the enhancer does not share metadata caches across connectio
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
-classloader isolation, hot reload, general transaction/result-set lifecycle events, configurable
+classloader isolation, hot reload, transaction/result-set lifecycle events, configurable
 per-request failure policies or measured performance guarantee is provided. Optional plugins may
 explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
 fingerprint excludes all plugin-specific settings because those may contain secrets, so it

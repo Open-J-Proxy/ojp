@@ -33,13 +33,7 @@ public final class SqlRequestProcessor {
             return;
         }
         String connHash = request.getSession().getConnHash();
-        String datasource = context.getDatasourceNames().get(connHash);
-        if (datasource == null) {
-            datasource = context.getReadWriteDataSourceRegistry().getPrimaryName(connHash);
-        }
-        if (datasource == null) {
-            datasource = connHash;
-        }
+        String datasource = datasourceName(context, connHash);
         InterceptorExecutor executor = manager.executorFor(datasource);
         List<RequestCompletionListener> listeners = manager.listenersFor(datasource);
         if (executor.isEmpty() && listeners.isEmpty()) {
@@ -75,6 +69,17 @@ public final class SqlRequestProcessor {
                 pluginContext.finish();
             }
         }
+    }
+
+    public static String datasourceName(ActionContext context, String connHash) {
+        String datasource = context.getDatasourceNames().get(connHash);
+        if (datasource == null) {
+            datasource = context.getReadWriteDataSourceRegistry().getPrimaryName(connHash);
+        }
+        if (datasource == null) {
+            datasource = connHash;
+        }
+        return datasource;
     }
 
     private static final class TerminalObserver implements StreamObserver<OpResult> {
@@ -137,7 +142,9 @@ public final class SqlRequestProcessor {
             for (RequestCompletionListener listener : listeners) {
                 try {
                     listener.onRequestCompleted(event);
-                } catch (RuntimeException exception) {
+                } catch (VirtualMachineError | ThreadDeath fatal) {
+                    throw fatal;
+                } catch (Throwable exception) {
                     logger.warn("Request completion listener failed", exception);
                 }
             }

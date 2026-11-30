@@ -175,6 +175,7 @@ class SqlRequestProcessorTest {
                 events.add(event);
                 throw new IllegalStateException("listener failure");
             }
+
         }
         try (PluginManager manager = PluginManager.start(List.of(new Listener()),
                 List.of(new PluginConfiguration("listener", true, 0, Set.of(), Map.of())))) {
@@ -195,6 +196,26 @@ class SqlRequestProcessorTest {
             verify(failure).onError(any());
             assertEquals(2, events.size());
             assertEquals(false, events.get(1).successful());
+        }
+    }
+
+    @Test
+    void nonfatalListenerErrorCannotChangeSuccessfulResponse() throws Exception {
+        class Listener implements OjpPlugin, RequestCompletionListener {
+            public String id() { return "error-listener"; }
+            public String version() { return "1"; }
+            public int apiMajorVersion() { return API_MAJOR_VERSION; }
+            public void initialize(Map<String, String> config) { }
+            public void shutdown() { }
+            public void onRequestCompleted(RequestCompletion event) { throw new AssertionError("listener failed"); }
+        }
+        try (PluginManager manager = PluginManager.start(List.of(new Listener()),
+                List.of(new PluginConfiguration("error-listener", true, 0, Set.of(), Map.of())))) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer,
+                    (effective, response) -> response.onCompleted());
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
         }
     }
 

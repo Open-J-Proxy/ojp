@@ -108,9 +108,18 @@ public void onRequestCompleted(RequestCompletion event) {
 }
 ```
 
-The callback is synchronous, must be thread-safe and should not block. Runtime exceptions are
+The callback is synchronous, must be thread-safe and should not block. Nonfatal listener failures are
 logged and do not alter the terminal response. This event describes a SQL request's response,
 not the lifetime of a result set, transaction or session. It does not expose JDBC resources.
+
+Implement `SessionLifecycleListener` to receive `CREATED` and `REMOVED` events for applicable
+logical sessions. They are delivered synchronously in creation/removal order, once per registered
+session, including concurrent termination and idle cleanup. `CREATED` means registered, not that
+the client connection request has completed or a physical connection has been acquired. `REMOVED`
+means the session was removed
+from OJP's manager; it does not assert that a pooled XA backend or all JDBC resources were physically
+closed. Callbacks must be thread-safe and nonblocking. Nonfatal listener failures are logged and do
+not change the session operation. No JDBC resource is exposed.
 
 ## Configuration and installation
 
@@ -195,6 +204,7 @@ against the target database; this feature is not recommended for production.
 | Execute query / update requests | Interception and terminal response notification |
 | Parameters, prepared IDs, batch additions | Inspected, but rewrites rejected |
 | Reflective JDBC resource execution / callable statements / batches | Not comprehensively intercepted |
+| Logical session creation and removal, including XA sessions | Observational session lifecycle events |
 | Transaction and XA operations, fetch, LOB and resource closure | Not intercepted; core owns cleanup |
 | Result-set consumption and closure | No listener events |
 

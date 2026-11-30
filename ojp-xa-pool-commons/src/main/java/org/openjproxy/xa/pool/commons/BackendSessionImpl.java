@@ -8,6 +8,7 @@ import javax.sql.XAConnection;
 import javax.transaction.xa.XAResource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Default implementation of {@link XABackendSession} that wraps an {@link XAConnection}.
@@ -22,9 +23,8 @@ import java.sql.SQLException;
  * The {@link #reset()} method cleans session state to prepare for reuse:
  * </p>
  * <ul>
- *   <li>Rolls back any open local transaction (should not happen in XA mode)</li>
  *   <li>Clears warnings</li>
- *   <li>Restores auto-commit to true</li>
+ *   <li>Resets transaction isolation when configured</li>
  *   <li>Does NOT close the physical connection</li>
  * </ul>
  *
@@ -40,6 +40,7 @@ public class BackendSessionImpl implements XABackendSession {
     private XAResource xaResource;
     private Connection connection;
     private volatile boolean closed = false;
+    private final AtomicBoolean sanitizedAfterTransaction = new AtomicBoolean();
 
     // Housekeeping state tracking
     private volatile long creationTime;
@@ -176,67 +177,46 @@ public class BackendSessionImpl implements XABackendSession {
             throw new IllegalStateException("Session not opened");
         }
 
+        if (sanitizedAfterTransaction.getAndSet(false)) {
+            log.debug("[{}] reset() skipped because the XA connection was sanitized after transaction completion",
+                    sessionId);
+            return;
+        }
+
         log.debug("[{}] reset() called - Connection object hashCode: {}",
                 sessionId, System.identityHashCode(connection));
 
         try {
-            // Roll back any uncommitted local transaction
-            // (should not happen in XA mode, but defensive programming)
-            if (!connection.getAutoCommit()) {
-                try {
-                    connection.rollback();
-                } catch (SQLException e) {
-                    log.warn("Error rolling back during reset", e);
-                }
-            }
-
-            // Clear warnings
-            try {
-                connection.clearWarnings();
-            } catch (SQLException e) {
-                log.warn("Error clearing warnings during reset", e);
-            }
-
-            // Restore auto-commit to true
-            try {
-                if (!connection.getAutoCommit()) {
-                    connection.setAutoCommit(true);
-                }
-            } catch (SQLException e) {
-                log.error("Error restoring auto-commit during reset", e);
-                throw e;
-            }
-
-            // Reset transaction isolation level
-            // This handles cases where the client changed isolation but didn't commit an XA transaction
-            // (so sanitizeAfterTransaction() wasn't called)
-            if (defaultTransactionIsolation != null) {
-                try {
-                    int currentIsolation = connection.getTransactionIsolation();
-                    log.debug("[{}] reset() - Current isolation: {}, Default isolation: {}",
-                            sessionId, currentIsolation, defaultTransactionIsolation);
-                    if (currentIsolation != defaultTransactionIsolation) {
-                        log.debug("[{}] reset() - Resetting transaction isolation from {} to default {}",
-                                sessionId, currentIsolation, defaultTransactionIsolation);
-                        connection.setTransactionIsolation(defaultTransactionIsolation);
-                        int afterSet = connection.getTransactionIsolation();
-                        log.debug("[{}] reset() - After setTransactionIsolation, isolation is now: {}",
-                                sessionId, afterSet);
-                    } else {
-                        log.debug("[{}] reset() - Transaction isolation already at default {}", sessionId, defaultTransactionIsolation);
-                    }
-                } catch (SQLException e) {
-                    log.warn("[{}] reset() - Error resetting transaction isolation: {}", sessionId, e.getMessage());
-                    // Don't throw - continue with reset even if isolation reset fails
-                }
-            }
-
-            log.debug("Backend session reset completed");
-
+            connection.clearWarnings();
         } catch (SQLException e) {
-            log.error("Failed to reset session", e);
-            throw e;
+            log.warn("Error clearing warnings during reset", e);
         }
+
+        // Reset transaction isolation level
+        // This handles cases where the client changed isolation but didn't commit an XA transaction
+        // (so sanitizeAfterTransaction() wasn't called)
+        if (defaultTransactionIsolation != null) {
+            try {
+                int currentIsolation = connection.getTransactionIsolation();
+                log.debug("[{}] reset() - Current isolation: {}, Default isolation: {}",
+                        sessionId, currentIsolation, defaultTransactionIsolation);
+                if (currentIsolation != defaultTransactionIsolation) {
+                    log.debug("[{}] reset() - Resetting transaction isolation from {} to default {}",
+                            sessionId, currentIsolation, defaultTransactionIsolation);
+                    connection.setTransactionIsolation(defaultTransactionIsolation);
+                    int afterSet = connection.getTransactionIsolation();
+                    log.debug("[{}] reset() - After setTransactionIsolation, isolation is now: {}",
+                            sessionId, afterSet);
+                } else {
+                    log.debug("[{}] reset() - Transaction isolation already at default {}", sessionId, defaultTransactionIsolation);
+                }
+            } catch (SQLException e) {
+                log.warn("[{}] reset() - Error resetting transaction isolation: {}", sessionId, e.getMessage());
+                // Don't throw - continue with reset even if isolation reset fails
+            }
+        }
+
+        log.debug("Backend session reset completed");
     }
 
     @Override
@@ -245,6 +225,7 @@ public class BackendSessionImpl implements XABackendSession {
             throw new IllegalStateException("Cannot sanitize closed session");
         }
 
+        boolean sanitizationSuccessful = true;
         log.debug("[{}] sanitizeAfterTransaction() called - Connection object hashCode: {}",
                 sessionId, System.identityHashCode(connection));
 
@@ -274,6 +255,7 @@ public class BackendSessionImpl implements XABackendSession {
                             sessionId, defaultTransactionIsolation);
                 }
             } catch (SQLException e) {
+                sanitizationSuccessful = false;
                 log.warn("[{}] sanitizeAfterTransaction() - Error resetting transaction isolation: {}",
                         sessionId, e.getMessage());
                 // Don't throw - session can still be used
@@ -284,9 +266,11 @@ public class BackendSessionImpl implements XABackendSession {
         try {
             connection.clearWarnings();
         } catch (SQLException e) {
+            sanitizationSuccessful = false;
             log.warn("Error clearing warnings after sanitization: {}", e.getMessage());
         }
 
+        sanitizedAfterTransaction.set(sanitizationSuccessful);
         log.debug("Backend session sanitized successfully");
     }
 
@@ -303,6 +287,7 @@ public class BackendSessionImpl implements XABackendSession {
         if (connection == null) {
             throw new IllegalStateException("Session not opened");
         }
+        sanitizedAfterTransaction.set(false);
         return connection;
     }
 

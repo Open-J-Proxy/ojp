@@ -1,11 +1,28 @@
 OJP Python client
 =================
 
-This is a synchronous Python DB-API 2.0 client targeting **L1 H2 connectivity
-and CRUD**, as defined in ``documents/multi-language-client-spec/``. It is not
-a full JDBC or higher-level OJP implementation. ``apilevel = "2.0"``,
+This is a synchronous Python DB-API 2.0 client implementing the levels in
+``documents/multi-language-client-spec/``. It is not a full JDBC or higher-level
+OJP implementation. ``apilevel = "2.0"``,
 ``threadsafety = 1`` (share the module, not connections or cursors), and
 ``paramstyle = "qmark"``.
+
+Tested implementation levels
+----------------------------
+
+Reported levels are cumulative: every lower level must pass before a higher
+one is claimed.
+
+* **H2: L4.** L1-L4 unit and real-server integration tests pass. Two-node
+  health selection, recovery detection, session affinity, and XA lifecycle
+  scenarios are also exercised, but L5-L8 are incomplete, so L9 is not
+  claimed.
+* **PostgreSQL: L4.** The shared live suite passes typed CRUD, transactions,
+  savepoints, pagination, and ``RETURNING``. XA lifecycle tests also pass, but
+  L5-L8 are incomplete, so L9 is not claimed.
+* **MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB: not yet
+  certified.** Preliminary MySQL/MariaDB CRUD and transaction checks are not
+  cumulative certification; MySQL XA recovery currently fails.
 
 Installation
 ------------
@@ -52,10 +69,12 @@ API
         # The connection context commits on success and always closes.
 
 ``connect(dsn, user="", password="", *, endpoint=None, timeout=30.0,
-autocommit=False)`` accepts a backend JDBC URL or
+autocommit=False, xa=False, root_certificates=None, client_certificate=None,
+client_key=None)`` accepts a backend JDBC URL or
 ``jdbc:ojp[host:port]_h2:mem:example``. The default endpoint is
-``localhost:1059``. An explicit endpoint overrides the embedded endpoint.
-Only one endpoint is allowed; bracketed IPv6 endpoints are accepted.
+``localhost:1059``. An explicit comma-separated endpoint list overrides the
+embedded endpoint; bracketed IPv6 endpoints are accepted. New connections
+probe configured endpoints using gRPC health and prefer healthy servers.
 The positive finite timeout is a deadline **per RPC**, not for an entire
 multi-RPC ``execute``. Transport calls are not retried.
 
@@ -127,21 +146,23 @@ The server-side connection session remains allocated until connection close;
 prefer short-lived connection contexts rather than leaving connections idle.
 
 All query rows are buffered in memory during ``execute``. The normal query
-path consumes the complete ``executeQuery`` stream, including every block.
-The JDBC fallback reads rows via multiple RPCs per row/cell. Both are intended
-for small L1 datasets, not large results or high throughput. Unsupported
-row-by-row/LOB stream modes fail explicitly rather than returning partial rows.
-There is no ``fetchNextRows`` pagination, scrollable cursor, LOB hydration, stored
-procedure, XA, connection cache, admission controller, health
-checker, failover, or multi-node implementation. Basic manual transactions
-and scalar metadata do not constitute an L4 or broader maturity claim.
-Only H2 L1 is targeted and integration-tested; no compatibility claim is made
-for other databases.
+path consumes the complete ``executeQuery`` stream, including every block;
+the JDBC fallback pages results with ``fetchNextRows``. LOBs are materialized
+in memory, including CLOB hydration through the LOB RPCs. Streaming LOB APIs,
+scrollable cursors and stored procedures are unsupported. XA lifecycle methods
+are available with ``xa=True``. Configured endpoints are health-checked for
+new connections and a bound session stays on its selected server; an
+unavailable bound server is surfaced rather than silently rerouted.
+After a CLOB is hydrated, follow-on writes use reflective JDBC setters to
+avoid a server-side LOB registry cast failure; binary parameters on that same
+connection are rejected explicitly. Use a fresh connection for binary writes
+only when the transaction and session semantics allow it.
 
-Transport is **plaintext**. Database credentials, SQL and data travel without
-encryption. Use only a trusted local/private environment or an externally
-secured transport. TLS and authentication configuration are not implemented.
-Do not enable the experimental SQL enhancer.
+Transport is plaintext by default. To use TLS, provide CA bytes with
+``root_certificates``; mutual TLS additionally requires both
+``client_certificate`` and ``client_key`` bytes. Credentials, SQL and data
+travel without encryption on plaintext connections. Do not enable the
+experimental SQL enhancer.
 
 Experimental ODBC alternative: pyodbc
 -------------------------------------
@@ -267,3 +288,16 @@ the required ``connect``, ``executeQuery``, ``executeUpdate`` and
 ``terminateSession`` calls; WITH SELECT and a data-changing WITH query exercise
 JDBC fallback. H2 2.3.232 rejects top-level WITH UPDATE syntax; such server SQL
 errors are surfaced, not reclassified or retried.
+
+The two-node H2 tests require two OJP servers and use a temporary shared
+file-backed database::
+
+    OJP_TEST_H2_MULTINODE=true \
+      OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
+      python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+
+The shared non-H2 backend suite is opt-in through ``OJP_TEST_DATABASE`` and
+``OJP_TEST_DATABASE_URL``. Set ``OJP_TEST_DATABASE_USER`` and
+``OJP_TEST_DATABASE_PASSWORD`` as needed; set ``OJP_TEST_DATABASE_XA=true``
+only when the backend supports XA. The PostgreSQL CI job runs this suite after
+the H2 integration gate succeeds.

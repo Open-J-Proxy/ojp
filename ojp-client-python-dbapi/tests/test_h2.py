@@ -6,6 +6,7 @@ from datetime import date, time, datetime, timezone
 from decimal import Decimal
 import os
 from pathlib import Path
+import tempfile
 import time as clock
 import unittest
 from unittest.mock import patch
@@ -183,6 +184,16 @@ class H2IntegrationTests(unittest.TestCase):
                         f"SELECT binary_payload, text_payload FROM {table} WHERE id=1",
                     )
                     self.assertEqual(cursor.fetchone(), (blob, clob))
+                    cursor.execute(
+                        f"INSERT INTO {table} (id, text_payload) VALUES (?, ?)",
+                        (2, "follow-on write"),
+                    )
+                    self.assertEqual(cursor.rowcount, 1)
+                    with self.assertRaises(ojp.NotSupportedError):
+                        cursor.execute(
+                            f"INSERT INTO {table} (id, binary_payload) VALUES (?, ?)",
+                            (3, b"\x0a\x02\x30\x00"),
+                        )
 
     def test_all_required_l1_rpcs_are_used_against_real_server(self):
         original_channel = grpc.insecure_channel
@@ -386,6 +397,48 @@ class H2IntegrationTests(unittest.TestCase):
                         cursor.execute(f"DROP ALIAS {alias}")
         with self.assertRaises(ojp.OperationalError):
             ojp.connect("jdbc:h2:mem:unreachable", "sa", "", endpoint="127.0.0.1:1", timeout=0.1)
+
+
+@unittest.skipUnless(os.environ.get("OJP_TEST_H2_MULTINODE", "").lower() == "true",
+                     "set OJP_TEST_H2_MULTINODE=true for two-node H2 tests")
+class H2MultinodeIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.endpoints = tuple(os.environ["OJP_TEST_H2_MULTINODE_ADDR"].split(","))
+        if len(cls.endpoints) < 2 or any(not endpoint for endpoint in cls.endpoints):
+            raise ValueError("OJP_TEST_H2_MULTINODE_ADDR must contain at least two endpoints")
+
+    def test_health_selection_and_session_affinity(self):
+        with tempfile.TemporaryDirectory(prefix="ojp-python-h2-multinode-") as directory:
+            dsn = f"jdbc:h2:file:{Path(directory) / 'shared'};AUTO_SERVER=TRUE"
+            endpoints = ("127.0.0.1:1", *self.endpoints)
+            expected_healthy = tuple(os.environ.get(
+                "OJP_TEST_H2_EXPECTED_HEALTHY", ",".join(self.endpoints),
+            ).split(","))
+            if not set(expected_healthy) <= set(self.endpoints):
+                raise ValueError("expected healthy endpoints must be in the configured endpoint list")
+            connections = []
+            try:
+                selected = set()
+                for _ in range(len(self.endpoints) * 2):
+                    connection = ojp.connect(
+                        dsn, "sa", "", endpoint=",".join(endpoints), autocommit=True,
+                    )
+                    connections.append(connection)
+                    self.assertEqual(set(connection._healthy_endpoints), set(expected_healthy))
+                    with connection.cursor() as cursor:
+                        cursor.execute("CREATE LOCAL TEMPORARY TABLE affinity_test (affinity_value INT)")
+                        cursor.execute("INSERT INTO affinity_test VALUES (42)")
+                        target = connection._endpoint
+                        self.assertIn(target, self.endpoints)
+                        selected.add(target)
+                        cursor.execute("SELECT affinity_value FROM affinity_test")
+                        self.assertEqual(cursor.fetchall(), [(42,)])
+                        self.assertEqual(connection._endpoint, target)
+                self.assertEqual(selected, set(expected_healthy))
+            finally:
+                for connection in connections:
+                    connection.close()
 
 
 if __name__ == "__main__":

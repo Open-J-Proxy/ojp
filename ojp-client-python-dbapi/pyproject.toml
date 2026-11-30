@@ -1,12 +1,13 @@
 [project]
 name = "ojp-client-python-dbapi"
 version = "0.1.0"
-description = "Single-endpoint OJP DB-API 2.0 client: H2 L1 connectivity and CRUD"
+description = "OJP DB-API 2.0 client for JDBC-backed databases"
 readme = "README.rst"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
     "grpcio==1.85.1",
+    "grpcio-health-checking==1.78.0",
     "protobuf==6.33.6",
     "googleapis-common-protos==1.76.0",
 ]

@@ -9,6 +9,7 @@ import weakref
 from dataclasses import dataclass
 
 import grpc
+from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from ._proto import StatementService_pb2 as pb
 from ._proto import StatementService_pb2_grpc as rpc
@@ -27,6 +28,8 @@ _ENDPOINT_LOCK = threading.Lock()
 
 
 def _parse_endpoints(endpoint: str) -> tuple[str, ...]:
+    if not isinstance(endpoint, str):
+        raise InterfaceError("endpoint must be a comma-separated host:port list")
     endpoints = tuple(endpoint.split(","))
     if not endpoints or any(not item for item in endpoints):
         raise InterfaceError("endpoint must contain one or more host:port entries")
@@ -105,7 +108,7 @@ def connect(dsn: str, user: str = "", password: str = "", *,
             root_certificates: bytes | None = None,
             client_certificate: bytes | None = None,
             client_key: bytes | None = None) -> "Connection":
-    """Connect to one plaintext OJP endpoint; manual commit is the default."""
+    """Connect to OJP; manual commit is the default."""
     dsn, endpoint = _configuration(dsn, endpoint)
     if not isinstance(user, str) or not isinstance(password, str):
         raise InterfaceError("user and password must be strings")
@@ -139,6 +142,7 @@ class Connection:
         self._closed = False
         self._autocommit = autocommit
         self._is_xa = xa
+        self._has_hydrated_clob = False
         self._transaction = False
         self._timeout = timeout
         self._cursors = weakref.WeakSet()
@@ -146,7 +150,7 @@ class Connection:
         if not self._endpoints:
             raise InterfaceError("at least one OJP endpoint is required")
         with _ENDPOINT_LOCK:
-            self._endpoint = self._endpoints[_ENDPOINT_INDEX % len(self._endpoints)]
+            preferred_index = _ENDPOINT_INDEX % len(self._endpoints)
             _ENDPOINT_INDEX += 1
         self._channels = {}
         self._stubs = {}
@@ -169,6 +173,9 @@ class Connection:
             )
             self._channels[server_endpoint] = channel
             self._stubs[server_endpoint] = rpc.StatementServiceStub(channel)
+        self._healthy_endpoints = self._probe_endpoints()
+        candidates = self._healthy_endpoints or self._endpoints
+        self._endpoint = candidates[preferred_index % len(candidates)]
         self._channel = self._channels[self._endpoint]
         self._stub = self._stubs[self._endpoint]
         self._session = pb.SessionInfo()
@@ -187,6 +194,20 @@ class Connection:
                 channel.close()
             self._closed = True
             raise
+
+    def _probe_endpoints(self) -> tuple[str, ...]:
+        healthy = []
+        request = health_pb2.HealthCheckRequest(service="")
+        for endpoint, channel in self._channels.items():
+            try:
+                response = health_pb2_grpc.HealthStub(channel).Check(
+                    request, timeout=min(self._timeout, 1.0),
+                )
+            except grpc.RpcError:
+                continue
+            if response.status == health_pb2.HealthCheckResponse.SERVING:
+                healthy.append(endpoint)
+        return tuple(healthy)
 
     @property
     def closed(self) -> bool:
@@ -602,6 +623,8 @@ class Cursor:
                 parameters=typed_parameters,
             )
             route = _sql_route(operation)
+            if connection._has_hydrated_clob and route == "update":
+                route = None
             if route == "query":
                 streamed_query = True
                 request.ClearField("statementUUID")
@@ -692,17 +715,28 @@ class Cursor:
                     raise OperationalError("server returned an invalid update result")
                 return self
             if bindings:
-                # Generic callResource setters cannot distinguish raw bytes from serialized
-                # containers. The typed addBatch operation binds without executing SQL;
-                # clearBatch removes the staged batch, retaining JDBC parameter values.
-                response = connection._invoke("executeUpdate", pb.StatementRequest(
-                    session=connection._session, sql=operation, statementUUID=statement_uuid,
-                    parameters=typed_parameters,
-                    properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_ADD_BATCH_FLAG", bool_value=True)],
-                ))
-                if response.type != pb.UUID_STRING or response.uuid_value != statement_uuid:
-                    raise OperationalError("server did not acknowledge parameter staging")
-                connection._call(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_CLEAR, "Batch")
+                if connection._has_hydrated_clob:
+                    for index, (setter, values) in enumerate(bindings, 1):
+                        if setter == "Bytes":
+                            raise NotSupportedError(
+                                "binary parameters cannot be safely rebound after CLOB hydration"
+                            )
+                        connection._call(
+                            pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_SET, setter,
+                            [pb.ParameterValue(int_value=index), *values],
+                        )
+                else:
+                    # Generic callResource setters cannot distinguish raw bytes from serialized
+                    # containers. The typed addBatch operation binds without executing SQL;
+                    # clearBatch removes the staged batch, retaining JDBC parameter values.
+                    response = connection._invoke("executeUpdate", pb.StatementRequest(
+                        session=connection._session, sql=operation, statementUUID=statement_uuid,
+                        parameters=typed_parameters,
+                        properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_ADD_BATCH_FLAG", bool_value=True)],
+                    ))
+                    if response.type != pb.UUID_STRING or response.uuid_value != statement_uuid:
+                        raise OperationalError("server did not acknowledge parameter staging")
+                    connection._call(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_CLEAR, "Batch")
             has_result = connection._scalar(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_EXECUTE)
             if has_result:
                 result_uuid = connection._scalar(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_GET, "ResultSet")
@@ -776,6 +810,7 @@ class Cursor:
                 decoded = decode_column(value, code)
                 if code in (2005, 2011) and isinstance(decoded, str) and decoded.startswith(_CLOB_PREFIX):
                     decoded = self.connection._hydrate_clob(decoded)
+                    self.connection._has_hydrated_clob = True
                 values.append(decoded)
             decoded_rows.append(tuple(values))
         self._rows = decoded_rows

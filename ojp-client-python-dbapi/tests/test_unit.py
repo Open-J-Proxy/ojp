@@ -69,6 +69,9 @@ class UnitTests(unittest.TestCase):
                          ("jdbc:h2:mem:x", "a:1,b:2"))
         with self.assertRaises(ojp.InterfaceError):
             ojp.connect("jdbc:h2:mem:x", endpoint="a:1,a:1")
+        for endpoint in (123, "a:1,,b:2"):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ojp.InterfaceError):
+                ojp.connect("jdbc:h2:mem:x", endpoint=endpoint)
         for timeout in (0, -1, float("nan"), float("inf"), True, "1"):
             with self.subTest(timeout=timeout), self.assertRaises(ojp.InterfaceError):
                 ojp.connect("jdbc:h2:mem:x", timeout=timeout)
@@ -151,6 +154,8 @@ class UnitTests(unittest.TestCase):
                     "DELETE FROM t", "CREATE TABLE t(x INT)"):
             self.assertEqual(_sql_route(sql), "update")
         self.assertIsNone(_sql_route("SELECT id FROM FINAL TABLE (INSERT INTO t VALUES (1))"))
+        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) RETURNING id"))
+        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) OUTPUT INSERTED.id"))
         for sql in ("WITH t AS (SELECT 1) UPDATE x SET y=2", "WITH t AS (SELECT 1) SELECT * FROM t",
                     "CALL p()", "(SELECT 1)", "SELECTED", "SELECTé", "/* unfinished", "-- only a comment"):
             self.assertIsNone(_sql_route(sql))

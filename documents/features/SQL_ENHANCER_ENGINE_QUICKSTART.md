@@ -1,5 +1,11 @@
 # SQL Enhancer Engine - Quick Start Guide
 
+> The enhancer is now an optional external plugin. Install its shaded JAR in `ojp-libs`,
+> then explicitly enable it. Docker builds include the JAR; standalone deployments may omit it.
+> Explicit enablement without the JAR fails startup. See the [plugin guide](PLUGIN_DEVELOPER_GUIDE.md)
+> for configuration, actual interception coverage, and limitations.
+> SQL validation passes unsupported syntax through by default; set
+> `ojp.sql.enhancer.failOnValidationError=true` to reject it explicitly.
 > **⚠️ EXPERIMENTAL FEATURE - NOT RECOMMENDED FOR PRODUCTION**
 >
 > **Status:** ❌ Experimental / Not Production Ready
@@ -25,7 +31,7 @@ An **experimental** feature that validates, optimizes, and caches SQL queries us
 **Intended capabilities** (with known limitations):
 - SQL syntax validation before execution
 - Query optimization and rewriting for better performance (limited by type system issues)
-- Fast query caching (70-90% hit rate, <1ms overhead)
+- Bounded query caching
 - ANSI SQL support (designed for all databases, but has compatibility issues)
 - Graceful error handling
 - Real-time metrics and monitoring
@@ -41,18 +47,20 @@ An **experimental** feature that validates, optimizes, and caches SQL queries us
 
 ### Enable the Feature
 
-Edit `ojp.properties`:
+Set a JVM system property or the corresponding environment variable:
 
 ```properties
 # Enable SQL enhancer
-ojp.sql.enhancer.enabled=true
+-Dojp.sql.enhancer.enabled=true
 ```
 
 Restart OJP server.
 
 ### Current Implementation
 
-**Dialect Support:** Currently uses ANSI SQL (GENERIC dialect) which works with all databases. Database-specific dialect support (PostgreSQL, MySQL, Oracle, etc.) is implemented in the code but not yet wired to configuration - this will be added in a future update.
+The plugin accepts `ojp.sql.enhancer.mode`, `dialect`, `targetDialect`, and the other supported
+settings described in the plugin guide. Transformations require metadata and are skipped for bound
+or existing statements and requests in existing sessions.
 
 ## Features
 
@@ -71,20 +79,15 @@ Restart OJP server.
 
 ### 3. Caching
 - Results cached using original SQL as keys
-- Cache hits are fast (<1ms)
-- 70-90% cache hit rate expected
+- Cache behavior depends on the query workload and configured limit.
 
 ### 4. Metrics & Monitoring
-- Track queries processed, optimized, and modified
-- Monitor optimization effectiveness
-- Real-time performance statistics
+- The plugin logs invocation, transformation and failure totals at shutdown.
 
 ## Performance
 
-- **First query:** 70-120ms overhead (parsing + optimization)
-- **Cached queries:** <1ms overhead (70-90% of queries)
-- **Overall:** ~5-10% impact with warm cache
-- **Optimization:** <50ms average for uncached queries
+Performance of the migrated plugin has not been measured. Benchmark with your own workload before
+making any throughput or latency assumptions.
 
 ## Usage
 
@@ -98,15 +101,9 @@ Once enabled, the feature works automatically:
 
 To enable query optimization (disabled by default):
 
-```java
-// In code - requires custom engine initialization
-SqlEnhancerEngine engine = new SqlEnhancerEngine(
-    true,           // enabled
-    "GENERIC",      // dialect
-    true,           // conversionEnabled
-    true,           // optimizationEnabled
-    null            // rules (null = safe defaults)
-);
+```text
+-Dojp.sql.enhancer.enabled=true
+-Dojp.sql.enhancer.mode=OPTIMIZE
 ```
 
 **Safe optimization rules (default):**
@@ -131,13 +128,7 @@ SqlEnhancerEngine engine = new SqlEnhancerEngine(
 [DEBUG] Cache hit for SQL: SELECT * FROM users
 ```
 
-### Get Optimization Statistics
-
-```java
-String stats = engine.getOptimizationStats();
-// Output: "Optimization Stats: Processed=1000, Optimized=1000 (100.0%), 
-//          Modified=450 (45.0%), AvgTime=42ms"
-```
+The plugin logs aggregate invocation, transformation and failure counts on shutdown.
 
 ## Optimization Examples
 
@@ -172,18 +163,20 @@ SELECT * FROM users WHERE id > 10
 
 ### Slow First Queries
 
-**Normal behavior** - subsequent queries will be fast (cached).
+The first eligible query may load metadata and initialize the optimizer. Cached queries may have
+different costs; measure them rather than assuming a latency bound.
 
 ### Feature Not Working
 
-Check `ojp.properties`:
+Check the JVM property and install the plugin JAR:
 ```properties
 ojp.sql.enhancer.enabled=true  # Must be true
 ```
 
 ### Optimization Not Applying
 
-Optimization must be explicitly enabled in code. By default, only validation and caching are active.
+Set `ojp.sql.enhancer.mode=OPTIMIZE`. Queries with existing sessions, bindings or statement IDs
+are not rewritten, and unavailable metadata can cause fallback to original SQL.
 
 ## Disable Feature
 
@@ -194,15 +187,10 @@ ojp.sql.enhancer.enabled=false
 ## Testing
 
 ```bash
-cd ojp-server
-mvn test -Dtest=SqlEnhancerEngineTest
+./mvnw -pl ojp-plugin-sql-enhancer -am test -Dtest=SqlEnhancerEngineTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-**Result:** 21/21 tests passing ✅
-
 ## Future Enhancements
-
-**Database-Specific Dialects:** Code is implemented for PostgreSQL, MySQL, Oracle, SQL Server, H2 dialects but configuration wiring will be added in a future update. Currently uses GENERIC (ANSI SQL) dialect which works with all databases.
 
 **Per-Datasource Configuration:** Will be added in future update.
 

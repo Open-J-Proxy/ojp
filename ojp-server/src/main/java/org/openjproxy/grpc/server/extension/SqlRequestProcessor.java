@@ -1,0 +1,146 @@
+package org.openjproxy.grpc.server.extension;
+
+import com.openjproxy.grpc.DbName;
+import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.StatementRequest;
+import io.grpc.stub.StreamObserver;
+import org.openjproxy.grpc.server.GrpcExceptionHandler;
+import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.extension.RequestCompletion;
+import org.openjproxy.extension.RequestCompletionListener;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.sql.SQLException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+
+/**
+ * Runs SQL interception before the action makes SQL-dependent execution decisions.
+ */
+public final class SqlRequestProcessor {
+    private static final Logger logger = LoggerFactory.getLogger(SqlRequestProcessor.class);
+
+    private SqlRequestProcessor() {
+    }
+
+    public static void execute(PluginManager manager, ActionContext context, StatementRequest request,
+                               String requestType, StreamObserver<OpResult> observer,
+                               BiConsumer<StatementRequest, StreamObserver<OpResult>> operation) {
+        if (!manager.hasExtensions()) {
+            operation.accept(request, observer);
+            return;
+        }
+        String connHash = request.getSession().getConnHash();
+        String datasource = context.getDatasourceNames().get(connHash);
+        if (datasource == null) {
+            datasource = context.getReadWriteDataSourceRegistry().getPrimaryName(connHash);
+        }
+        if (datasource == null) {
+            datasource = connHash;
+        }
+        InterceptorExecutor executor = manager.executorFor(datasource);
+        List<RequestCompletionListener> listeners = manager.listenersFor(datasource);
+        if (executor.isEmpty() && listeners.isEmpty()) {
+            operation.accept(request, observer);
+            return;
+        }
+        TerminalObserver guardedObserver = new TerminalObserver(observer, listeners);
+        SqlExecutionContext pluginContext = null;
+        try {
+            DbName dbName = context.getDbNameMap().get(connHash);
+            pluginContext = new SqlExecutionContext(context, request, requestType, connHash, datasource,
+                    dbName == null ? "" : dbName.name());
+            SqlExecutionContext currentContext = pluginContext;
+            guardedObserver.context = currentContext;
+            if (currentContext.isCancelled()) {
+                throw new SQLException("Request cancelled before interception", "57014");
+            }
+            executor.execute(currentContext, () -> {
+                if (currentContext.isCancelled()) {
+                    throw new SQLException("Request cancelled before execution", "57014");
+                }
+                operation.accept(currentContext.effectiveRequest(request), guardedObserver);
+            });
+        } catch (Exception exception) {
+            logger.warn("SQL request rejected or failed in plugin before execution", exception);
+            if (!guardedObserver.isTerminated()) {
+                SQLException failure = exception instanceof SQLException sqlException ? sqlException
+                        : new SQLException("SQL request rejected by extension", "42000", exception);
+                GrpcExceptionHandler.sendSQLExceptionMetadata(failure, guardedObserver);
+            }
+        } finally {
+            if (pluginContext != null) {
+                pluginContext.finish();
+            }
+        }
+    }
+
+    private static final class TerminalObserver implements StreamObserver<OpResult> {
+        private final StreamObserver<OpResult> delegate;
+        private final List<RequestCompletionListener> listeners;
+        private final long startedNanos = System.nanoTime();
+        private final AtomicBoolean terminated = new AtomicBoolean();
+        private SqlExecutionContext context;
+
+        private TerminalObserver(StreamObserver<OpResult> delegate, List<RequestCompletionListener> listeners) {
+            this.delegate = delegate;
+            this.listeners = listeners;
+        }
+
+        private boolean isTerminated() {
+            return terminated.get();
+        }
+
+        @Override
+        public void onNext(OpResult value) {
+            if (!terminated.get()) {
+                delegate.onNext(value);
+            } else {
+                logger.warn("Ignored response value after terminal response");
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            if (terminated.compareAndSet(false, true)) {
+                try {
+                    delegate.onError(error);
+                } finally {
+                    notifyListeners(false);
+                }
+            } else {
+                logger.warn("Ignored duplicate terminal response", error);
+            }
+        }
+
+        @Override
+        public void onCompleted() {
+            if (terminated.compareAndSet(false, true)) {
+                try {
+                    delegate.onCompleted();
+                } finally {
+                    notifyListeners(true);
+                }
+            } else {
+                logger.warn("Ignored duplicate terminal completion");
+            }
+        }
+
+        private void notifyListeners(boolean successful) {
+            if (context == null || listeners.isEmpty()) {
+                return;
+            }
+            RequestCompletion event = new RequestCompletion(context.requestId(), context.requestType(),
+                    context.datasourceId(), successful, context.isCancelled(), System.nanoTime() - startedNanos);
+            for (RequestCompletionListener listener : listeners) {
+                try {
+                    listener.onRequestCompleted(event);
+                } catch (RuntimeException exception) {
+                    logger.warn("Request completion listener failed", exception);
+                }
+            }
+        }
+    }
+}

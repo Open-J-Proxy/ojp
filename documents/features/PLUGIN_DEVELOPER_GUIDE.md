@@ -1,0 +1,213 @@
+# OJP plugin developer guide
+
+The extension API is independent of the server, gRPC, connection pools and Calcite. Plugins are
+trusted code running in the server process, not sandboxed code. Only install artifacts you trust.
+The API is currently an initial, limited interface; it is **not** a comprehensive SQL security
+boundary. In particular, reflective JDBC resource calls can bypass its SQL hooks.
+
+## Dependency and registration
+
+Build against the version matching the server. The API targets Java 11; use a runtime compatible
+with the server and your dependencies.
+
+```xml
+<dependency>
+  <groupId>org.openjproxy</groupId>
+  <artifactId>ojp-extension-api</artifactId>
+  <version>1.2.0-SNAPSHOT</version>
+  <scope>provided</scope>
+</dependency>
+```
+
+List each public implementation with a public no-argument constructor in
+`META-INF/services/org.openjproxy.extension.OjpPlugin`, for example:
+
+```text
+example.ExamplePlugin
+```
+
+Discovery does not enable a plugin. IDs must be unique; enabled IDs must be installed and report
+the API major version `OjpPlugin.API_MAJOR_VERSION`, or startup fails. Configuration order is
+ascending numeric order, then identifier for ties. Instances initialize in that order before
+requests are accepted and shut down in reverse order after draining. Initialization failures
+abort startup by default, with already-started instances shut down. An explicitly optional plugin
+can set `ojp.plugin.<id>.startupFailure=disable` to shut it down and continue without it; if
+cleanup fails, startup still aborts. Never use this policy for a mandatory plugin. Shutdown
+failures are logged and do not prevent other instances from shutting down. There is one instance per configured plugin;
+it must be thread-safe and close only resources it owns.
+
+## Example: timing, validation and transformation
+
+The following complete plugin selects one example behavior with its `action` configuration key.
+It is a demonstration, not SQL injection protection.
+
+```java
+package example;
+
+import java.util.Map;
+import java.util.HashMap;
+import java.util.concurrent.atomic.LongAdder;
+import org.openjproxy.extension.*;
+
+public final class ExamplePlugin implements OjpPlugin, RequestInterceptor {
+    private String action;
+    private Map<String, String> datasourceActions = Map.of();
+    private final LongAdder elapsedNanos = new LongAdder();
+
+    public String id() { return "example"; }
+    public String version() { return "1"; }
+    public int apiMajorVersion() { return API_MAJOR_VERSION; }
+    public void initialize(Map<String, String> config) {
+        action = config.getOrDefault("action", "timing");
+    }
+    public void initialize(Map<String, String> config, Map<String, Map<String, String>> overrides) {
+        initialize(config);
+        Map<String, String> actions = new HashMap<>();
+        overrides.forEach((name, values) -> actions.put(name, values.getOrDefault("action", "timing")));
+        datasourceActions = Map.copyOf(actions);
+    }
+    public void shutdown() {
+        System.out.println("Interceptor time in nanoseconds: " + elapsedNanos.sum());
+    }
+    public void intercept(RequestContext request, InterceptorChain chain) throws Exception {
+        long start = System.nanoTime();
+        String selectedAction = datasourceActions.getOrDefault(request.datasourceName(), action);
+        try {
+            if (request instanceof SqlRequestContext) {
+                SqlRequestContext sql = (SqlRequestContext) request;
+                if ("validate".equals(selectedAction) && sql.effectiveSql().isBlank()) {
+                    throw new RequestRejectedException("SQL must not be blank");
+                }
+                if ("rewrite".equals(selectedAction) && sql.canReplaceSql()
+                        && "select 1".equalsIgnoreCase(sql.effectiveSql().trim())) {
+                    sql.replaceSql("select 2");
+                }
+            }
+            chain.proceed();
+        } finally {
+            elapsedNanos.add(System.nanoTime() - start);
+        }
+    }
+}
+```
+
+Before calling `proceed`, an interceptor may inspect metadata, place request-local values in
+`attributes()`, request a permitted SQL replacement, or throw `RequestRejectedException`. It must
+call `proceed()` at most once, on the same thread, before returning. It must not retain the context
+or continuation. After `proceed`, control returns in reverse order; SQL mutation is no longer
+permitted. Returning without proceeding or rejecting is an error. Rewrites of requests with
+bindings, batch additions, an existing statement ID or a `?` character in either SQL are
+rejected, not remapped. This conservative character check also prevents rewriting SQL with a
+literal `?`. There is no synthetic successful response contract.
+
+Implement `RequestCompletionListener` in a plugin to observe terminal responses:
+
+```java
+public void onRequestCompleted(RequestCompletion event) {
+    // Record bounded-cardinality metrics using event.requestType() and event.successful().
+}
+```
+
+The callback is synchronous, must be thread-safe and should not block. Runtime exceptions are
+logged and do not alter the terminal response. This event describes a SQL request's response,
+not the lifetime of a result set, transaction or session. It does not expose JDBC resources.
+
+## Configuration and installation
+
+Copy your JAR and required dependencies into the directory configured by `ojp.libs.path`
+(default `./ojp-libs`), then restart. The server loads this directory using a shared parent-first
+classloader. Shade and relocate conflicting private dependencies where appropriate, but do not
+bundle or relocate the extension API. There is no per-plugin classloader isolation or hot reload.
+
+Use JVM properties or uppercase environment variables (replace dots and hyphens with underscores):
+
+```properties
+ojp.plugins=example
+ojp.plugin.example.enabled=true
+ojp.plugin.example.order=100
+ojp.plugin.example.datasources=production
+ojp.plugin.example.config=action=timing
+ojp.plugin.example.datasourceOverrides=production
+ojp.plugin.example.datasource.production.config=action=validate
+```
+
+Omit `datasources` to apply to all. The selector uses the datasource name supplied at connection
+time, or `default` when no name is supplied. `datasourceId()` currently returns the opaque
+connection hash to distinguish metadata caches; `datasourceName()` returns the selector name.
+`datasourceOverrides` lists names with overrides (letters, digits, `_` and `-`); each override
+is merged over the global config. Plugins supporting overrides implement the two-argument
+`initialize` method and select a prevalidated configuration using `datasourceName()`. A plugin
+that does not implement that method fails startup rather than silently ignoring overrides. The
+SQL enhancer supports overrides. Per-request fail-open policies are not yet implemented. JVM
+properties override environment variables. `config` is a semicolon-separated list of `key=value`
+pairs. Configuration and plugin state must not contain credentials in log output.
+
+For example, to enable validation on all datasources but select optimization for `production`:
+
+```properties
+ojp.plugins=sql-enhancer
+ojp.plugin.sql-enhancer.config=mode=VALIDATE
+ojp.plugin.sql-enhancer.datasourceOverrides=production
+ojp.plugin.sql-enhancer.datasource.production.config=mode=OPTIMIZE;dialect=POSTGRESQL
+```
+
+For Docker, mount the JAR directory at `/opt/ojp/ojp-libs` and provide settings through
+`JAVA_TOOL_OPTIONS` or environment variables. In Kubernetes, mount a volume at that path and set
+the same environment variables in the container; mounting a directory replaces bundled files, so
+include any JDBC drivers and plugins needed by the deployment. Compare plugin IDs, versions, order
+and effective non-secret settings across every cluster node. Startup logs include a deterministic
+layout fingerprint over enabled IDs, versions, order and datasource selectors. Plugin-specific
+settings are excluded because they may contain secrets; equal fingerprints therefore do not prove
+identical configurations or artifact contents. No distributed coordination is provided.
+
+## SQL enhancer plugin
+
+`ojp-plugin-sql-enhancer` is a Calcite-based, experimental plugin and is disabled by default.
+Build it with the reactor and install its shaded JAR in `ojp-libs`. Docker image build workflows
+include it; the server can run without the JAR or Calcite when the plugin is disabled.
+
+```text
+-Dojp.sql.enhancer.enabled=true
+-Dojp.sql.enhancer.mode=OPTIMIZE
+-Dojp.sql.enhancer.dialect=POSTGRESQL
+```
+
+Alternatively use `ojp.plugins=sql-enhancer` and
+`ojp.plugin.sql-enhancer.config=mode=OPTIMIZE;dialect=POSTGRESQL`. The legacy enablement
+property activates the same plugin; explicitly enabling a missing plugin fails startup.
+Legacy mode, dialect, targetDialect, rules, cacheEnabled, cacheSize, schema refresh and
+schema fallback settings are mapped. Legacy optimization timeout, optimization logging and schema
+load timeout are not currently applied. Historical server behavior passed unsupported syntax
+through; this remains the default. Explicit `ojp.sql.enhancer.failOnValidationError=true`
+requests rejection instead. The plugin also accepts `failOnValidationError` in its config.
+
+Enhancement is attempted on query requests without existing bindings, prepared statement identity
+or session, when a metadata snapshot can be acquired. Metadata uses a separate core-owned pooled
+connection and admission permit; it is unavailable in existing sessions and XA. Results are
+cached per connection identity and periodically refreshed. Unsupported transformations and, when
+fallback is enabled, unavailable metadata retain original SQL. Validate generated SQL and types
+against the target database; this feature is not recommended for production.
+
+## Coverage and testing
+
+| Operation | Initial coverage |
+| --- | --- |
+| Execute query / update requests | Interception and terminal response notification |
+| Parameters, prepared IDs, batch additions | Inspected, but rewrites rejected |
+| Reflective JDBC resource execution / callable statements / batches | Not comprehensively intercepted |
+| Transaction and XA operations, fetch, LOB and resource closure | Not intercepted; core owns cleanup |
+| Result-set consumption and closure | No listener events |
+
+Use unit tests for ordering, rejection and continuation errors, and run integration tests using an
+external JAR and the databases you support. The repository's `ExternalPluginIntegrationTest` builds
+an independent plugin against the API and exercises it through a running server. Check startup logs
+for discovery, enablement, order and compatibility errors; confirm the JAR includes the ServiceLoader
+file and that the configured ID matches `id()`. Neither SQL, credentials nor session IDs should be
+used as metric labels. The [benchmark protocol](../analysis/EXTENSION_BENCHMARK.md) provides
+baseline, no-op chain, enhancer and rejection profiles; no results or performance guarantees
+have been established.
+
+When OJP telemetry is enabled, interceptor invocations, plugin failures, rejections, SQL
+transformations and duration are exposed as `ojp.plugin.*` OpenTelemetry metrics. The only
+attribute is the configured plugin ID. Duration includes downstream processing; a transformation
+is counted when a changed SQL value is passed to the continuation.

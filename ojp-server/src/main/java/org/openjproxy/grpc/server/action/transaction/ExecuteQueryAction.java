@@ -133,57 +133,7 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
             }
         }
 
-        // Phase 2: SQL Enhancement with timing
-        long enhancementStartTime = System.nanoTime();
-
-        var sqlEnhancerEngine = actionContext.getSqlEnhancerEngine();
-        var datasourceMap = actionContext.getDatasourceMap();
         var sessionManager = actionContext.getSessionManager();
-
-        if (sqlEnhancerEngine.isEnabled()) {
-            // Ensure schema is loaded before enhancement (on-demand, only once)
-            try {
-                // Get the DataSource for this connection
-                String dsKey = dto.getSession().getConnHash();
-                DataSource dataSource = datasourceMap.get(dsKey);
-
-                if (dataSource != null) {
-                    // Get catalog and schema from the execution connection
-                    Connection connection = execConn;
-                    String catalogName = connection.getCatalog();
-                    String schemaName = connection.getSchema();
-
-                    // PostgreSQL: Use "public" schema if schema name is null or empty
-                    // This ensures tables created in the default schema are visible to Calcite
-                    if ((schemaName == null || schemaName.isEmpty()) &&
-                            connection.getMetaData().getDatabaseProductName().equalsIgnoreCase("PostgreSQL")) {
-                        schemaName = "public";
-                        log.debug("Using default PostgreSQL 'public' schema for schema loading");
-                    }
-
-                    // Ensure schema is loaded (thread-safe, idempotent)
-                    sqlEnhancerEngine.ensureSchemaLoaded(dataSource, catalogName, schemaName);
-                } else {
-                    log.debug("No DataSource found for connection hash: {}", dsKey);
-                }
-            } catch (Exception e) {
-                // Log but don't fail - enhancement can proceed without schema
-                log.warn("Failed to ensure schema loaded: {}", e.getMessage());
-            }
-
-            org.openjproxy.grpc.server.sql.SqlEnhancementResult result = sqlEnhancerEngine.enhance(sql);
-            sql = result.getEnhancedSql();
-
-            long enhancementDuration = (System.nanoTime() - enhancementStartTime) / 1_000_000L;
-
-            if (result.isModified()) {
-                log.debug("SQL was enhanced in {}ms: {} -> {}", enhancementDuration,
-                        request.getSql().substring(0, Math.min(request.getSql().length(), 50)),
-                        sql.substring(0, Math.min(sql.length(), 50)));
-            } else if (enhancementDuration > 10) {
-                log.debug("SQL enhancement took {}ms (no modifications)", enhancementDuration);
-            }
-        }
 
         List<Parameter> params = ProtoConverter.fromProtoList(request.getParametersList());
 

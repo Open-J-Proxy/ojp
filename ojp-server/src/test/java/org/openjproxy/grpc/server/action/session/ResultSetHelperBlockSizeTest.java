@@ -92,7 +92,6 @@ class ResultSetHelperBlockSizeTest {
                 sessionManager,
                 null,
                 serverConfiguration,
-                null,
                 null);
     }
 

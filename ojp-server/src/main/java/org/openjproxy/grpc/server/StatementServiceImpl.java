@@ -29,6 +29,9 @@ import org.openjproxy.grpc.server.action.xa.XaPrepareAction;
 import org.openjproxy.grpc.server.action.xa.XaRecoverAction;
 import org.openjproxy.grpc.server.action.xa.XaRollbackAction;
 import org.openjproxy.grpc.server.action.xa.XaStartAction;
+import org.openjproxy.grpc.server.extension.PluginConfigurationLoader;
+import org.openjproxy.grpc.server.extension.PluginManager;
+import org.openjproxy.grpc.server.extension.SqlRequestProcessor;
 import org.openjproxy.xa.pool.XATransactionRegistry;
 import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 
@@ -46,21 +49,17 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     // XA Pool Provider for pooling XAConnections (loaded via SPI)
     private XAConnectionPoolProvider xaPoolProvider;
 
-    // SQL Enhancer Engine for query optimization
-    private final org.openjproxy.grpc.server.sql.SqlEnhancerEngine sqlEnhancerEngine;
-
     // Multinode XA coordinator for distributing transaction limits
     private static final MultinodeXaCoordinator XA_COORDINATOR = new MultinodeXaCoordinator();
 
     // ActionContext for refactored actions
     private final org.openjproxy.grpc.server.action.ActionContext actionContext;
+    private PluginManager pluginManager = PluginManager.empty();
+    private boolean pluginsInitialized;
 
     public StatementServiceImpl(SessionManager sessionManager, CircuitBreakerRegistry circuitBreakerRegistry,
             ServerConfiguration serverConfiguration,
             Map<String, org.openjproxy.grpc.server.cache.CacheConfiguration> cacheConfigurationMap) {
-        // Server configuration for creating segregation managers
-        this.sqlEnhancerEngine = new org.openjproxy.grpc.server.sql.SqlEnhancerEngine(
-                serverConfiguration.isSqlEnhancerEnabled());
         initializeXAPoolProvider();
 
         // Create SQL statement metrics from the registered OpenTelemetry instance (if available)
@@ -106,8 +105,7 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                 sessionManager,
                 circuitBreakerRegistry,
                 serverConfiguration,
-                sqlStatementMetrics,
-                sqlEnhancerEngine);
+                sqlStatementMetrics);
     }
 
     /**
@@ -177,14 +175,26 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @SneakyThrows
     @Override
     public void executeUpdate(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+        if (!pluginManager.hasExtensions()) {
+            org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
+                    .execute(actionContext, request, responseObserver);
+            return;
+        }
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "UPDATE", responseObserver,
+                (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
+                        .execute(actionContext, effective, observer));
     }
 
     @Override
     public void executeQuery(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+        if (!pluginManager.hasExtensions()) {
+            org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
+                    .execute(actionContext, request, responseObserver);
+            return;
+        }
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "QUERY", responseObserver,
+                (effective, observer) -> org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
+                        .execute(actionContext, effective, observer));
     }
 
     @Override
@@ -311,14 +321,20 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                 .execute(actionContext, request, responseObserver);
     }
 
-    /**
-     * Shuts down the SQL enhancer engine and releases associated resources.
-     * This method should be called during server shutdown to ensure proper cleanup.
-     */
+    public synchronized void initializePlugins() throws Exception {
+        if (pluginsInitialized) {
+            throw new IllegalStateException("Plugins are already initialized");
+        }
+        pluginManager = PluginManager.discover(PluginConfigurationLoader.load(actionContext.getServerConfiguration()),
+                Thread.currentThread().getContextClassLoader());
+        pluginsInitialized = true;
+    }
+
     public void shutdown() {
-        if (sqlEnhancerEngine != null) {
-            log.info("Shutting down SQL enhancer engine");
-            sqlEnhancerEngine.shutdown();
+        try {
+            pluginManager.close();
+        } catch (Exception exception) {
+            log.error("Failed to shut down plugins", exception);
         }
     }
 }

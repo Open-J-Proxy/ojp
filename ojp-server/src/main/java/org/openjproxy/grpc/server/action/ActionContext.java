@@ -9,13 +9,13 @@ import org.openjproxy.grpc.server.ServerConfiguration;
 import org.openjproxy.grpc.server.AdmissionControlManager;
 import org.openjproxy.grpc.server.UnpooledConnectionDetails;
 import org.openjproxy.grpc.server.metrics.SqlStatementMetrics;
-import org.openjproxy.grpc.server.sql.SqlEnhancerEngine;
 import org.openjproxy.xa.pool.XATransactionRegistry;
 import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 
 import javax.sql.DataSource;
 import javax.sql.XADataSource;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * ActionContext holds all shared state and dependencies needed by Action classes.
@@ -33,6 +33,7 @@ public class ActionContext {
      * Value: pooled DataSource for regular (non-XA) connections
      */
     private final Map<String, DataSource> datasourceMap;
+    private final Map<String, String> datasourceNames = new ConcurrentHashMap<>();
 
     /**
      * Map of connection hash to unpooled XADataSource.
@@ -142,11 +143,6 @@ public class ActionContext {
      */
     private final SqlStatementMetrics sqlStatementMetrics;
 
-    /**
-     *  SQL enhancer engine for parsing and enhancing SQL statements.
-     */
-    private final SqlEnhancerEngine sqlEnhancerEngine;
-
     // ========== Constructors ==========
 
     public ActionContext(
@@ -164,7 +160,7 @@ public class ActionContext {
             SessionManager sessionManager,
             CircuitBreakerRegistry circuitBreakerRegistry,
             ServerConfiguration serverConfiguration,
-            SqlStatementMetrics sqlStatementMetrics, SqlEnhancerEngine sqlEnhancerEngine) {
+            SqlStatementMetrics sqlStatementMetrics) {
 
         this.datasourceMap = datasourceMap;
         this.xaDataSourceMap = xaDataSourceMap;
@@ -181,13 +177,16 @@ public class ActionContext {
         this.circuitBreakerRegistry = circuitBreakerRegistry;
         this.serverConfiguration = serverConfiguration;
         this.sqlStatementMetrics = sqlStatementMetrics;
-        this.sqlEnhancerEngine = sqlEnhancerEngine;
     }
 
     // ========== Getters ==========
 
     public Map<String, DataSource> getDatasourceMap() {
         return datasourceMap;
+    }
+
+    public Map<String, String> getDatasourceNames() {
+        return datasourceNames;
     }
 
     public Map<String, XADataSource> getXaDataSourceMap() {
@@ -251,7 +250,4 @@ public class ActionContext {
         return sqlStatementMetrics;
     }
 
-    public SqlEnhancerEngine getSqlEnhancerEngine() {
-        return sqlEnhancerEngine;
-    }
 }

@@ -13,6 +13,9 @@
     <description>Parent pom for OJP (Open J Proxy)</description>
 
     <modules>
+        <module>ojp-extension-api</module>
+        <module>ojp-plugin-example</module>
+        <module>ojp-plugin-sql-enhancer</module>
         <module>ojp-grpc-commons</module>
         <module>ojp-jdbc-driver</module>
         <module>ojp-server</module>

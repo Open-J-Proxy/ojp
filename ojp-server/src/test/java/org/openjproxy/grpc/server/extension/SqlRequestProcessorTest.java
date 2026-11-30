@@ -1,0 +1,219 @@
+package org.openjproxy.grpc.server.extension;
+
+import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.ParameterProto;
+import com.openjproxy.grpc.SessionInfo;
+import com.openjproxy.grpc.StatementRequest;
+import io.grpc.stub.StreamObserver;
+import io.grpc.Context;
+import org.junit.jupiter.api.Test;
+import org.openjproxy.extension.InterceptorChain;
+import org.openjproxy.extension.OjpPlugin;
+import org.openjproxy.extension.RequestContext;
+import org.openjproxy.extension.RequestInterceptor;
+import org.openjproxy.extension.RequestCompletion;
+import org.openjproxy.extension.RequestCompletionListener;
+import org.openjproxy.extension.SqlRequestContext;
+import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.readwrite.ReadWriteDataSourceRegistry;
+
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class SqlRequestProcessorTest {
+    private static final class RewritingPlugin implements OjpPlugin, RequestInterceptor {
+        @Override
+        public String id() {
+            return "rewrite";
+        }
+
+        @Override
+        public String version() {
+            return "1";
+        }
+
+        @Override
+        public int apiMajorVersion() {
+            return API_MAJOR_VERSION;
+        }
+
+        @Override
+        public void initialize(Map<String, String> configuration) {
+        }
+
+        @Override
+        public void shutdown() {
+        }
+
+        @Override
+        public void intercept(RequestContext context, InterceptorChain chain) throws Exception {
+            SqlRequestContext sql = (SqlRequestContext) context;
+            assertEquals("select 1", sql.originalSql());
+            assertEquals("configured-datasource", sql.datasourceName());
+            sql.replaceSql("select 2");
+            chain.proceed();
+            assertThrows(IllegalStateException.class, () -> sql.replaceSql("select 3"));
+        }
+    }
+
+    private PluginManager manager() throws Exception {
+        return PluginManager.start(List.of(new RewritingPlugin()),
+                List.of(new PluginConfiguration("rewrite", true, 0, Set.of(), Map.of())));
+    }
+
+    private ActionContext context() {
+        ActionContext context = mock(ActionContext.class);
+        when(context.getReadWriteDataSourceRegistry()).thenReturn(mock(ReadWriteDataSourceRegistry.class));
+        when(context.getDbNameMap()).thenReturn(Map.of());
+        when(context.getDatasourceNames()).thenReturn(Map.of("datasource", "configured-datasource"));
+        return context;
+    }
+
+    private StatementRequest.Builder request() {
+        return StatementRequest.newBuilder()
+                .setSession(SessionInfo.newBuilder().setConnHash("datasource"))
+                .setSql("select 1");
+    }
+
+    @Test
+    void shouldPassEffectiveSqlToActionBeforeExecution() throws Exception {
+        try (PluginManager manager = manager()) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer, (effective, response) -> {
+                assertEquals("select 2", effective.getSql());
+                response.onCompleted();
+            });
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+        }
+    }
+
+    @Test
+    void shouldRejectRewritesWithParametersOrPreviouslyPreparedStatement() throws Exception {
+        try (PluginManager manager = manager()) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            AtomicInteger executions = new AtomicInteger();
+            SqlRequestProcessor.execute(manager, context(), request().addParameters(ParameterProto.getDefaultInstance()).build(),
+                    "QUERY", observer, (effective, response) -> executions.incrementAndGet());
+            verify(observer).onError(any());
+            StreamObserver<OpResult> secondObserver = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().setStatementUUID("statement").build(),
+                    "UPDATE", secondObserver, (effective, response) -> executions.incrementAndGet());
+            verify(secondObserver).onError(any());
+            assertEquals(0, executions.get());
+        }
+    }
+
+    @Test
+    void shouldNotAllowRewritesToIntroduceOrRemoveParameterMarkers() throws Exception {
+        class MarkerPlugin implements OjpPlugin, RequestInterceptor {
+            public String id() { return "markers"; }
+            public String version() { return "1"; }
+            public int apiMajorVersion() { return API_MAJOR_VERSION; }
+            public void initialize(Map<String, String> config) { }
+            public void shutdown() { }
+            public void intercept(RequestContext request, InterceptorChain chain) throws Exception {
+                SqlRequestContext sql = (SqlRequestContext) request;
+                if (sql.originalSql().contains("?")) {
+                    assertFalse(sql.canReplaceSql());
+                    assertThrows(IllegalArgumentException.class, () -> sql.replaceSql("select 1"));
+                } else {
+                    assertThrows(IllegalArgumentException.class, () -> sql.replaceSql("select ?"));
+                }
+                chain.proceed();
+            }
+        }
+        try (PluginManager manager = PluginManager.start(List.of(new MarkerPlugin()),
+                List.of(new PluginConfiguration("markers", true, 0, Set.of(), Map.of())))) {
+            for (String original : List.of("select ?", "select 1")) {
+                StreamObserver<OpResult> observer = mock(StreamObserver.class);
+                SqlRequestProcessor.execute(manager, context(), request().setSql(original).build(), "QUERY",
+                        observer, (effective, response) -> {
+                            assertEquals(original, effective.getSql());
+                            response.onCompleted();
+                        });
+                verify(observer).onCompleted();
+            }
+        }
+    }
+
+    @Test
+    void shouldNotSendSecondTerminalResponseIfActionThrowsAfterCompletion() throws Exception {
+        try (PluginManager manager = manager()) {
+            StreamObserver<OpResult> observer = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", observer, (effective, response) -> {
+                response.onCompleted();
+                throw new IllegalStateException("late failure");
+            });
+            verify(observer).onCompleted();
+            verify(observer, never()).onError(any());
+        }
+    }
+
+    @Test
+    void listenerOnlyPluginObservesEachTerminalResponseOnceWithoutChangingIt() throws Exception {
+        List<RequestCompletion> events = new ArrayList<>();
+        class Listener implements OjpPlugin, RequestCompletionListener {
+            public String id() { return "listener"; }
+            public String version() { return "1"; }
+            public int apiMajorVersion() { return API_MAJOR_VERSION; }
+            public void initialize(Map<String, String> config) { }
+            public void shutdown() { }
+            public void onRequestCompleted(RequestCompletion event) {
+                events.add(event);
+                throw new IllegalStateException("listener failure");
+            }
+        }
+        try (PluginManager manager = PluginManager.start(List.of(new Listener()),
+                List.of(new PluginConfiguration("listener", true, 0, Set.of(), Map.of())))) {
+            StreamObserver<OpResult> success = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "QUERY", success, (effective, response) -> {
+                response.onCompleted();
+                response.onError(new IllegalStateException("duplicate"));
+            });
+            verify(success).onCompleted();
+            verify(success, never()).onError(any());
+            assertEquals(1, events.size());
+            assertEquals(true, events.get(0).successful());
+            assertEquals("QUERY", events.get(0).requestType());
+
+            StreamObserver<OpResult> failure = mock(StreamObserver.class);
+            SqlRequestProcessor.execute(manager, context(), request().build(), "UPDATE", failure,
+                    (effective, response) -> response.onError(new IllegalStateException("database failure")));
+            verify(failure).onError(any());
+            assertEquals(2, events.size());
+            assertEquals(false, events.get(1).successful());
+        }
+    }
+
+    @Test
+    void shouldNotExecuteAfterClientCancellation() throws Exception {
+        try (PluginManager manager = manager()) {
+            Context.CancellableContext cancelled = Context.current().withCancellation();
+            cancelled.cancel(null);
+            Context previous = cancelled.attach();
+            try {
+                StreamObserver<OpResult> observer = mock(StreamObserver.class);
+                AtomicInteger executions = new AtomicInteger();
+                SqlRequestProcessor.execute(manager, context(), request().build(), "UPDATE", observer,
+                        (effective, response) -> executions.incrementAndGet());
+                assertEquals(0, executions.get());
+                verify(observer).onError(any());
+            } finally {
+                cancelled.detach(previous);
+            }
+        }
+    }
+}

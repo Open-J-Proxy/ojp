@@ -100,6 +100,6 @@ class ProcessClusterHealthActionTest {
         return new ActionContext(
                 new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
-                new ConcurrentHashMap<>(), null, null, null, tracker, null, null, configuration, null, null);
+                new ConcurrentHashMap<>(), null, null, null, tracker, null, null, configuration, null);
     }
 }

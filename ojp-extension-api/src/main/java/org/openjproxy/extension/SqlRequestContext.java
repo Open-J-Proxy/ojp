@@ -1,0 +1,39 @@
+package org.openjproxy.extension;
+
+import java.sql.SQLException;
+import java.util.Optional;
+
+/**
+ * SQL and its existing bindings form one logical execution unit.
+ */
+public interface SqlRequestContext extends RequestContext {
+    String databaseType();
+
+    String originalSql();
+
+    String effectiveSql();
+
+    boolean hasParameters();
+
+    /**
+     * Whether this request can accept a rewrite without changing existing bindings,
+     * batch contents or a previously prepared statement. Implementations may
+     * conservatively reject SQL containing parameter-marker characters.
+     */
+    boolean canReplaceSql();
+
+    /**
+     * Loads a metadata snapshot through core-owned resources. Null catalog or
+     * schema selects the connection default. Empty means metadata is unavailable
+     * for this request; database failures are reported as SQL exceptions.
+     * This method is valid only before proceeding, on the request thread.
+     */
+    Optional<SchemaDescriptor> schemaMetadata(String catalog, String schema) throws SQLException;
+
+    /**
+     * Requests a transformation. Core may reject transformations that cannot
+     * preserve existing parameter bindings or prepared statement identity,
+     * including replacements containing parameter-marker characters.
+     */
+    void replaceSql(String sql);
+}

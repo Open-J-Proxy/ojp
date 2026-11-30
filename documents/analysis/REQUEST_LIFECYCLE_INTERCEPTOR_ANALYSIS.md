@@ -2,13 +2,48 @@
 
 PR [#744](https://github.com/Open-J-Proxy/ojp/pull/744) added this analysis, not an implementation. The earlier, closed and unmerged [PR #331](https://github.com/Open-J-Proxy/ojp/pull/331) contains an interceptor implementation against an older architecture. It is historical reference material, not a compatible implementation to copy.
 
+## Implementation status
+
+The initial implementation provides an independent extension API, explicit ServiceLoader activation,
+ordered SQL request interception, terminal-response listeners, and an experimental SQL enhancer plugin.
+The [plugin guide](../features/PLUGIN_DEVELOPER_GUIDE.md) describes the implemented configuration and
+limitations. The analysis below preserves the historical investigation and proposed design; proposed
+features are not automatically implemented. In particular, interception does **not** cover every
+database operation and must not be used as a mandatory SQL security boundary.
+
+The implemented order for query and update requests is: interceptor chain, then the existing action's
+SQL classification, circuit breaker, admission, routing, cache, connection acquisition, statement
+creation, binding and execution. SQL and existing bindings cannot be independently rewritten:
+rewrites are rejected for bound requests, existing statement IDs, batch additions and SQL
+containing a `?` character (including literals, conservatively). Interceptors
+must call their synchronous, thread-confined continuation at most once or explicitly reject; implicit
+short-circuits fail. Successful synthetic responses are not supported. Exceptions from post-execution
+interceptor work are logged rather than turning a successful operation into a reported failure.
+Terminal response notifications are observational, exactly once per terminal SQL response, and do not
+mean a server-side result set has been consumed or closed.
+
+Datasource overrides are merged with global plugin settings and supplied as immutable, complete
+maps at initialization. Plugins opt in to applying these using the request's datasource name;
+plugins that do not support overrides reject them at startup. The connection-hash datasource ID
+remains separate so the enhancer does not share metadata caches across connection identities.
+
+Metadata snapshots use separate core-owned connections and admission permits before routing, and
+are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
+classloader isolation, hot reload, general transaction/result-set lifecycle events, configurable
+per-request failure policies or measured performance guarantee is provided. Optional plugins may
+explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
+fingerprint excludes all plugin-specific settings because those may contain secrets, so it
+cannot establish configuration or binary equality.
+Metadata caching across catalog/schema changes requires further work. The enhancer is experimental
+and its fallback cannot make arbitrary SQL rewrites safe.
+
 ## Purpose
 
-Evaluate a plugin API, inspired by Servlet Filters, for modules to participate in server-side request processing. This is an architectural analysis, not a description of a currently implemented API.
+Evaluate a plugin API, inspired by Servlet Filters, for modules to participate in server-side request processing. Historical findings and proposals are retained below.
 
 ## Current State
 
-OJP already uses `ServiceLoader` for extension points such as XA connection-pool providers. Request processing, however, is not exposed through a general-purpose interceptor SPI. The gRPC `StatementServiceImpl` delegates operations to server actions, and request-related behavior is coordinated through those actions and shared server context.
+Before this implementation, OJP used `ServiceLoader` for extension points such as XA connection-pool providers but did not expose a request interceptor SPI. The gRPC `StatementServiceImpl` delegates operations to server actions, and request-related behavior is coordinated through those actions and shared server context.
 
 This creates a useful foundation: the existing SPI and external-library loading approach can inform plugin discovery, while interception should be placed at the OJP request/action layer rather than treating database requests as generic gRPC transport events.
 
@@ -79,9 +114,9 @@ Proceed with a design prototype before committing to a broad lifecycle API. Firs
 
 Keep the first API narrowly scoped to request processing, preserve existing behavior when disabled or unused, and measure its overhead. Add phases or capabilities only when a concrete use case demonstrates the need. Treat compatibility, plugin trust, and failure handling as core API requirements rather than later implementation details.
 
-## Current implementation findings
+## Pre-migration implementation findings
 
-The following describes the current code, **not** an implemented plugin API:
+The following describes the code examined before the migration, **not** the current implementation:
 
 1. `StatementServiceImpl` constructs one `SqlEnhancerEngine` directly, passes it through `ActionContext`, and shuts it down itself. It passes only the enabled flag: the selected constructor uses the generic dialect and disables relational conversion and optimization, without a schema cache or loader. Other enhancer configuration properties therefore cannot simply be assumed to reach this instance. The enhancer is experimental and disabled by default.
 2. `CommandExecutionHelper.executeWithResilience` hashes the original request SQL, performs the circuit-breaker pre-check and selects statement-scoped admission or monitoring for a session that already holds a permit. It also records metrics against the original SQL.

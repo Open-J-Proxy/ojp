@@ -1,5 +1,6 @@
 package org.openjproxy.grpc.server.extension;
 
+import com.google.protobuf.ByteString;
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ParameterProto;
@@ -9,6 +10,12 @@ import com.openjproxy.grpc.PropertyEntry;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.StatementRequest;
 import com.openjproxy.grpc.StatementServiceGrpc;
+import com.openjproxy.grpc.XaCommitRequest;
+import com.openjproxy.grpc.XaEndRequest;
+import com.openjproxy.grpc.XaPrepareRequest;
+import com.openjproxy.grpc.XaRollbackRequest;
+import com.openjproxy.grpc.XaStartRequest;
+import com.openjproxy.grpc.XidProto;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
@@ -24,6 +31,7 @@ import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.grpc.server.utils.DriverLoader;
 
 import javax.sql.XADataSource;
+import javax.transaction.xa.XAResource;
 import javax.tools.ToolProvider;
 import java.lang.reflect.Field;
 import java.net.URLClassLoader;
@@ -31,11 +39,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExternalPluginIntegrationTest {
@@ -75,7 +86,9 @@ class ExternalPluginIntegrationTest {
             System.setProperty("ojp.plugins", "external-rewrite");
             System.setProperty("ojp.plugin.external-rewrite.datasources", "production");
             Path events = directory.resolve("sessions.txt");
-            System.setProperty("ojp.plugin.external-rewrite.config", "events=" + events);
+            Path transactionEvents = directory.resolve("transactions.txt");
+            System.setProperty("ojp.plugin.external-rewrite.config",
+                    "events=" + events + ";transactionEvents=" + transactionEvents);
             ServerConfiguration config = new ServerConfiguration();
             service = new StatementServiceImpl(new SessionManagerImpl(),
                     new CircuitBreakerRegistry(config.getCircuitBreakerTimeout(), config.getCircuitBreakerThreshold()),
@@ -107,6 +120,8 @@ class ExternalPluginIntegrationTest {
                     .setSql("select count(*) from T where ID = ?").addParameters(parameter).build()).next();
             assertEquals(1L, result.getQueryResult().getRows(0).getColumns(0).getLongValue());
             session = client.rollbackTransaction(result.getSession());
+            awaitEvents(transactionEvents, Set.of("BEGIN|production|" + session.getSessionUUID() + "|true",
+                    "ROLLBACK|production|" + session.getSessionUUID() + "|true"));
             result = client.executeQuery(StatementRequest.newBuilder().setSession(session)
                     .setSql("select count(*) from T").build()).next();
             assertEquals(0L, result.getQueryResult().getRows(0).getColumns(0).getLongValue());
@@ -130,6 +145,31 @@ class ExternalPluginIntegrationTest {
                     .addProperties(PropertyEntry.newBuilder().setKey("ojp.datasource.name").setStringValue("production"))
                     .build());
             assertTrue(xa.getIsXA());
+            XidProto xid = XidProto.newBuilder().setFormatId(1)
+                    .setGlobalTransactionId(ByteString.copyFromUtf8("external-test"))
+                    .setBranchQualifier(ByteString.copyFromUtf8("branch")).build();
+            assertTrue(client.xaStart(XaStartRequest.newBuilder().setSession(xa).setXid(xid)
+                    .setFlags(XAResource.TMNOFLAGS).build()).getSuccess());
+            assertTrue(client.xaEnd(XaEndRequest.newBuilder().setSession(xa).setXid(xid)
+                    .setFlags(XAResource.TMSUCCESS).build()).getSuccess());
+            int prepared = client.xaPrepare(XaPrepareRequest.newBuilder().setSession(xa).setXid(xid).build()).getResult();
+            assertTrue(prepared == XAResource.XA_OK || prepared == XAResource.XA_RDONLY);
+            if (prepared == XAResource.XA_OK) {
+                assertTrue(client.xaCommit(XaCommitRequest.newBuilder().setSession(xa).setXid(xid).build()).getSuccess());
+            }
+            assertThrows(io.grpc.StatusRuntimeException.class, () -> client.xaRollback(
+                    XaRollbackRequest.newBuilder().setSession(xa).setXid(xid).build()));
+            Set<String> expected = new java.util.HashSet<>(Set.of(
+                    "BEGIN|production|" + session.getSessionUUID() + "|true",
+                    "ROLLBACK|production|" + session.getSessionUUID() + "|true",
+                    "XA_START|production|" + xa.getSessionUUID() + "|true",
+                    "XA_END|production|" + xa.getSessionUUID() + "|true",
+                    "XA_PREPARE|production|" + xa.getSessionUUID() + "|true",
+                    "XA_ROLLBACK|production|" + xa.getSessionUUID() + "|false"));
+            if (prepared == XAResource.XA_OK) {
+                expected.add("XA_COMMIT|production|" + xa.getSessionUUID() + "|true");
+            }
+            awaitEvents(transactionEvents, expected);
             client.terminateSession(xa);
             assertEquals(java.util.List.of("CREATED|production|" + session.getSessionUUID() + "|false",
                             "REMOVED|production|" + session.getSessionUUID() + "|false",
@@ -173,6 +213,22 @@ class ExternalPluginIntegrationTest {
             }
         }
 
+    }
+
+    private static void awaitEvents(Path file, Set<String> expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        List<String> events = List.of();
+        while (System.nanoTime() < deadline) {
+            if (Files.exists(file)) {
+                events = Files.readAllLines(file);
+                if (events.size() == expected.size() && Set.copyOf(events).equals(expected)) {
+                    return;
+                }
+            }
+            Thread.sleep(10);
+        }
+        assertEquals(expected, Set.copyOf(events));
+        assertEquals(expected.size(), events.size());
     }
 
     private static void closeTestPools(StatementServiceImpl service) throws Exception {

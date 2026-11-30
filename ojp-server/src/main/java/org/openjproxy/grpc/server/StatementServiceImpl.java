@@ -32,7 +32,9 @@ import org.openjproxy.grpc.server.action.xa.XaStartAction;
 import org.openjproxy.grpc.server.extension.PluginConfigurationLoader;
 import org.openjproxy.grpc.server.extension.PluginManager;
 import org.openjproxy.grpc.server.extension.SqlRequestProcessor;
+import org.openjproxy.grpc.server.extension.TransactionEventObserver;
 import org.openjproxy.grpc.server.utils.ConnectionHashGenerator;
+import org.openjproxy.extension.TransactionLifecycleEvent.Operation;
 import org.openjproxy.xa.pool.XATransactionRegistry;
 import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 
@@ -255,18 +257,24 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @Override
     public void startTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
         StartTransactionAction.getInstance()
-                .execute(actionContext, sessionInfo, responseObserver);
+                .execute(actionContext, sessionInfo, TransactionEventObserver.observe(pluginManager, actionContext,
+                        sessionInfo, Operation.BEGIN, responseObserver,
+                        response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
     public void commitTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
-        CommitTransactionAction.getInstance().execute(actionContext, sessionInfo, responseObserver);
+        CommitTransactionAction.getInstance().execute(actionContext, sessionInfo,
+                TransactionEventObserver.observe(pluginManager, actionContext, sessionInfo, Operation.COMMIT,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
     public void rollbackTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
         RollbackTransactionAction.getInstance()
-                .execute(actionContext, sessionInfo, responseObserver);
+                .execute(actionContext, sessionInfo, TransactionEventObserver.observe(pluginManager, actionContext,
+                        sessionInfo, Operation.ROLLBACK, responseObserver,
+                        response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
@@ -279,32 +287,48 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @Override
     public void xaStart(com.openjproxy.grpc.XaStartRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaStartAction.getInstance().execute(actionContext, request, responseObserver);
+        XaStartAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_START,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaEnd(com.openjproxy.grpc.XaEndRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaEndAction.getInstance().execute(actionContext, request, responseObserver);
+        XaEndAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_END,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaPrepare(com.openjproxy.grpc.XaPrepareRequest request,
             StreamObserver<com.openjproxy.grpc.XaPrepareResponse> responseObserver) {
-        XaPrepareAction.getInstance().execute(actionContext, request, responseObserver);
+        XaPrepareAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                        Operation.XA_PREPARE, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getResult() == javax.transaction.xa.XAResource.XA_OK
+                                || response.getResult() == javax.transaction.xa.XAResource.XA_RDONLY, response.getResult())));
     }
 
     @Override
     public void xaCommit(com.openjproxy.grpc.XaCommitRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaCommitAction.getInstance().execute(actionContext, request, responseObserver);
+        XaCommitAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_COMMIT,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaRollback(com.openjproxy.grpc.XaRollbackRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
         XaRollbackAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+                .execute(actionContext, request,
+                        TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                                Operation.XA_ROLLBACK, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                        response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
@@ -317,7 +341,10 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     public void xaForget(com.openjproxy.grpc.XaForgetRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
         org.openjproxy.grpc.server.action.transaction.XaForgetAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+                .execute(actionContext, request,
+                        TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                                Operation.XA_FORGET, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                        response.getSession(), response.getSuccess(), null)));
     }
 
     @Override

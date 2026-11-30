@@ -23,6 +23,10 @@ Terminal response notifications are observational, exactly once per terminal SQL
 mean a server-side result set has been consumed or closed.
 Logical session creation and manager removal are also observable, once per registered session and
 in that order. Removal is not a guarantee of physical resource closure, especially for pooled XA.
+Local transaction and XA start/end/prepare/commit/rollback/forget terminal responses are observable.
+These events describe responses, not definitive database transaction state; a failed commit response
+can follow a committed write. They do not expose XA branch identifiers, cover XA recovery or enforce
+ordering across different requests. Listener failures do not change responses or block cleanup.
 
 Datasource overrides are merged with global plugin settings and supplied as immutable, complete
 maps at initialization. Plugins opt in to applying these using the request's datasource name;
@@ -31,7 +35,7 @@ remains separate so the enhancer does not share metadata caches across connectio
 
 Metadata snapshots use separate core-owned connections and admission permits before routing, and
 are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
-classloader isolation, hot reload, transaction/result-set lifecycle events, configurable
+classloader isolation, hot reload, result-set lifecycle events, configurable
 per-request failure policies or measured performance guarantee is provided. Optional plugins may
 explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
 fingerprint excludes all plugin-specific settings because those may contain secrets, so it

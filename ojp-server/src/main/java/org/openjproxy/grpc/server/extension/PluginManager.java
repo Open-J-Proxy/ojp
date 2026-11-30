@@ -5,6 +5,8 @@ import org.openjproxy.extension.RequestInterceptor;
 import org.openjproxy.extension.RequestCompletionListener;
 import org.openjproxy.extension.SessionLifecycleEvent;
 import org.openjproxy.extension.SessionLifecycleListener;
+import org.openjproxy.extension.TransactionLifecycleEvent;
+import org.openjproxy.extension.TransactionLifecycleListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +42,9 @@ public final class PluginManager implements AutoCloseable {
     private final List<SessionLifecycleListener> defaultSessionListeners;
     private final Map<String, List<SessionLifecycleListener>> datasourceSessionListeners;
     private final boolean hasSessionListeners;
+    private final List<TransactionLifecycleListener> defaultTransactionListeners;
+    private final Map<String, List<TransactionLifecycleListener>> datasourceTransactionListeners;
+    private final boolean hasTransactionListeners;
     private final String layoutFingerprint;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -49,6 +54,8 @@ public final class PluginManager implements AutoCloseable {
                           Map<String, List<RequestCompletionListener>> datasourceListeners,
                           List<SessionLifecycleListener> defaultSessionListeners,
                           Map<String, List<SessionLifecycleListener>> datasourceSessionListeners,
+                          List<TransactionLifecycleListener> defaultTransactionListeners,
+                          Map<String, List<TransactionLifecycleListener>> datasourceTransactionListeners,
                           String layoutFingerprint) {
         this.initialized = List.copyOf(initialized);
         this.defaultExecutor = defaultExecutor;
@@ -63,12 +70,16 @@ public final class PluginManager implements AutoCloseable {
         this.datasourceSessionListeners = Map.copyOf(datasourceSessionListeners);
         this.hasSessionListeners = !defaultSessionListeners.isEmpty()
                 || datasourceSessionListeners.values().stream().anyMatch(listeners -> !listeners.isEmpty());
+        this.defaultTransactionListeners = List.copyOf(defaultTransactionListeners);
+        this.datasourceTransactionListeners = Map.copyOf(datasourceTransactionListeners);
+        this.hasTransactionListeners = !defaultTransactionListeners.isEmpty()
+                || datasourceTransactionListeners.values().stream().anyMatch(listeners -> !listeners.isEmpty());
         this.layoutFingerprint = layoutFingerprint;
     }
 
     public static PluginManager empty() {
         return new PluginManager(List.of(), new InterceptorExecutor(List.of()), Map.of(),
-                List.of(), Map.of(), List.of(), Map.of(), "");
+                List.of(), Map.of(), List.of(), Map.of(), List.of(), Map.of(), "");
     }
 
     public static PluginManager discover(List<PluginConfiguration> configurations, ClassLoader classLoader)
@@ -124,6 +135,7 @@ public final class PluginManager implements AutoCloseable {
         Map<PluginConfiguration, RequestInterceptor> interceptors = new LinkedHashMap<>();
         Map<PluginConfiguration, RequestCompletionListener> listeners = new LinkedHashMap<>();
         Map<PluginConfiguration, SessionLifecycleListener> sessionListeners = new LinkedHashMap<>();
+        Map<PluginConfiguration, TransactionLifecycleListener> transactionListeners = new LinkedHashMap<>();
         try {
             for (PluginConfiguration configuration : enabled) {
                 OjpPlugin plugin = available.get(configuration.id());
@@ -163,6 +175,9 @@ public final class PluginManager implements AutoCloseable {
                 if (plugin instanceof SessionLifecycleListener listener) {
                     sessionListeners.put(configuration, listener);
                 }
+                if (plugin instanceof TransactionLifecycleListener listener) {
+                    transactionListeners.put(configuration, listener);
+                }
             }
 
             Set<String> datasourceIds = new HashSet<>();
@@ -172,16 +187,19 @@ public final class PluginManager implements AutoCloseable {
             Map<String, InterceptorExecutor> datasourceExecutors = new HashMap<>();
             Map<String, List<RequestCompletionListener>> datasourceListeners = new HashMap<>();
             Map<String, List<SessionLifecycleListener>> datasourceSessionListeners = new HashMap<>();
+            Map<String, List<TransactionLifecycleListener>> datasourceTransactionListeners = new HashMap<>();
             for (String datasource : datasourceIds) {
                 datasourceExecutors.put(datasource, executorFor(interceptors, datasource));
-                datasourceListeners.put(datasource, listenersFor(listeners, datasource));
-                datasourceSessionListeners.put(datasource, sessionListenersFor(sessionListeners, datasource));
+                datasourceListeners.put(datasource, selectListeners(listeners, datasource));
+                datasourceSessionListeners.put(datasource, selectListeners(sessionListeners, datasource));
+                datasourceTransactionListeners.put(datasource, selectListeners(transactionListeners, datasource));
             }
             String fingerprint = layoutFingerprint(active, available);
             logger.info("Plugin layout SHA-256: {} (plugin-specific configuration excluded)", fingerprint);
             return new PluginManager(initialized, executorFor(interceptors, null), datasourceExecutors,
-                    listenersFor(listeners, null), datasourceListeners,
-                    sessionListenersFor(sessionListeners, null), datasourceSessionListeners, fingerprint);
+                    selectListeners(listeners, null), datasourceListeners,
+                    selectListeners(sessionListeners, null), datasourceSessionListeners,
+                    selectListeners(transactionListeners, null), datasourceTransactionListeners, fingerprint);
         } catch (Exception | Error failure) {
             shutdown(initialized, failure);
             throw failure;
@@ -214,6 +232,27 @@ public final class PluginManager implements AutoCloseable {
 
     public boolean hasSessionListeners() {
         return hasSessionListeners;
+    }
+
+    public boolean hasTransactionListeners() {
+        return hasTransactionListeners;
+    }
+
+    public List<TransactionLifecycleListener> transactionListenersFor(String datasource) {
+        return datasourceTransactionListeners.getOrDefault(datasource, defaultTransactionListeners);
+    }
+
+    public static void notifyTransactionLifecycle(List<TransactionLifecycleListener> listeners,
+                                                  TransactionLifecycleEvent event) {
+        for (TransactionLifecycleListener listener : listeners) {
+            try {
+                listener.onTransactionLifecycle(event);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                logger.warn("Transaction lifecycle listener failed", exception);
+            }
+        }
     }
 
     public void notifySessionLifecycle(String datasource, String datasourceId, String sessionId,
@@ -268,21 +307,8 @@ public final class PluginManager implements AutoCloseable {
         return datasourceListeners.getOrDefault(datasource, defaultListeners);
     }
 
-    private static List<RequestCompletionListener> listenersFor(
-            Map<PluginConfiguration, RequestCompletionListener> listeners, String datasource) {
-        List<RequestCompletionListener> selected = new ArrayList<>();
-        listeners.forEach((configuration, listener) -> {
-            if (configuration.datasources().isEmpty()
-                    || (datasource != null && configuration.datasources().contains(datasource))) {
-                selected.add(listener);
-            }
-        });
-        return List.copyOf(selected);
-    }
-
-    private static List<SessionLifecycleListener> sessionListenersFor(
-            Map<PluginConfiguration, SessionLifecycleListener> listeners, String datasource) {
-        List<SessionLifecycleListener> selected = new ArrayList<>();
+    private static <T> List<T> selectListeners(Map<PluginConfiguration, T> listeners, String datasource) {
+        List<T> selected = new ArrayList<>();
         listeners.forEach((configuration, listener) -> {
             if (configuration.datasources().isEmpty()
                     || (datasource != null && configuration.datasources().contains(datasource))) {

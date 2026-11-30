@@ -7,6 +7,8 @@ import org.openjproxy.extension.RequestInterceptor;
 import org.openjproxy.extension.SqlRequestContext;
 import org.openjproxy.extension.SessionLifecycleEvent;
 import org.openjproxy.extension.SessionLifecycleListener;
+import org.openjproxy.extension.TransactionLifecycleEvent;
+import org.openjproxy.extension.TransactionLifecycleListener;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,8 +17,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
 
-public final class ExternalRewritePlugin implements OjpPlugin, RequestInterceptor, SessionLifecycleListener {
+public final class ExternalRewritePlugin implements OjpPlugin, RequestInterceptor, SessionLifecycleListener,
+        TransactionLifecycleListener {
     private Path events;
+    private Path transactionEvents;
     public String id() {
         return "external-rewrite";
     }
@@ -31,6 +35,7 @@ public final class ExternalRewritePlugin implements OjpPlugin, RequestIntercepto
 
     public void initialize(Map<String, String> configuration) {
         events = Path.of(configuration.get("events"));
+        transactionEvents = Path.of(configuration.get("transactionEvents"));
     }
 
     public void shutdown() {
@@ -45,9 +50,17 @@ public final class ExternalRewritePlugin implements OjpPlugin, RequestIntercepto
     }
 
     public synchronized void onSessionLifecycle(SessionLifecycleEvent event) {
+        append(events, event.kind() + "|" + event.datasourceName() + "|" + event.sessionId() + "|" + event.xa());
+    }
+
+    public synchronized void onTransactionLifecycle(TransactionLifecycleEvent event) {
+        append(transactionEvents, event.operation() + "|" + event.datasourceName()
+                + "|" + event.sessionId() + "|" + event.successful());
+    }
+
+    private void append(Path file, String line) {
         try {
-            Files.writeString(events, event.kind() + "|" + event.datasourceName() + "|"
-                    + event.sessionId() + "|" + event.xa() + "\n",
+            Files.writeString(file, line + "\n",
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);

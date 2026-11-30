@@ -121,6 +121,16 @@ from OJP's manager; it does not assert that a pooled XA backend or all JDBC reso
 closed. Callbacks must be thread-safe and nonblocking. Nonfatal listener failures are logged and do
 not change the session operation. No JDBC resource is exposed.
 
+Implement `TransactionLifecycleListener` to observe terminal responses for local begin, commit and
+rollback and XA start, end, prepare, commit, rollback and forget. A successful event means OJP
+produced a successful response, not that the client received it. A failed response does not prove a
+commit or rollback did not happen. XA prepare exposes its result when a response was produced;
+branch identifiers are not exposed, so concurrent XA branches cannot be correlated with these
+events. XA recovery is not covered. Events are synchronous, scoped to configured datasources,
+and emitted after the terminal response; callbacks must be thread-safe and nonblocking. Events from
+different requests may arrive out of order. Nonfatal listener failures are logged and cannot change
+the response or prevent rollback. No transaction or JDBC resource is exposed.
+
 ## Configuration and installation
 
 Copy your JAR and required dependencies into the directory configured by `ojp.libs.path`
@@ -205,7 +215,8 @@ against the target database; this feature is not recommended for production.
 | Parameters, prepared IDs, batch additions | Inspected, but rewrites rejected |
 | Reflective JDBC resource execution / callable statements / batches | Not comprehensively intercepted |
 | Logical session creation and removal, including XA sessions | Observational session lifecycle events |
-| Transaction and XA operations, fetch, LOB and resource closure | Not intercepted; core owns cleanup |
+| Local transaction and XA start/end/prepare/commit/rollback/forget | Observational terminal-response events; no interception |
+| XA recovery, fetch, LOB and resource closure | Not intercepted; core owns cleanup |
 | Result-set consumption and closure | No listener events |
 
 Use unit tests for ordering, rejection and continuation errors, and run integration tests using an

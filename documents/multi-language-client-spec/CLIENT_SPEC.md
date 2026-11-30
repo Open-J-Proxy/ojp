@@ -1656,9 +1656,9 @@ To standardize implementation maturity across languages, OJP now defines a 10-le
 
 ### Current reference-client status
 
-The Java reference client (`ojp-jdbc-driver`) currently demonstrates different achieved levels per database in tests. The current matrix is maintained in [`CLIENT_IMPLEMENTATION_LEVELS.md`](CLIENT_IMPLEMENTATION_LEVELS.md), including:
+The Java reference client (`ojp-jdbc-driver`) has different coverage targets per database. The current matrix is maintained in [`CLIENT_IMPLEMENTATION_LEVELS.md`](CLIENT_IMPLEMENTATION_LEVELS.md), including:
 
-- highest achieved level per supported database,
+- target level per supported database,
 - evidence references to existing test suites,
 - explicit note that operational levels are mostly validated by protocol-level multinode tests (database-neutral).
 

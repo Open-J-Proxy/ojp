@@ -62,7 +62,10 @@ class MtlsIntegrationTest {
                 try (Statement statement = connection.createStatement()) {
                     SQLException sqlException = assertThrows(SQLException.class,
                             () -> statement.executeQuery("SELECT * FROM ojp_mtls_missing_table"));
-                    assertTrue(sqlException.getSQLState().startsWith("42"));
+                    String sqlState = sqlException.getSQLState();
+                    assertTrue(sqlState != null && (sqlState.startsWith("42")
+                                    || ("sqlserver".equals(database) && "S0002".equals(sqlState))),
+                            () -> "Unexpected SQLSTATE for missing table: " + sqlState);
                 }
                 connection.setAutoCommit(false);
                 try (PreparedStatement insert = connection.prepareStatement(

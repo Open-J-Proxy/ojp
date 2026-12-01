@@ -15,23 +15,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class OjpDockerImageIT {
 
+    private static final String JVM_DIAGNOSTICS = "-XX:+PrintCommandLineFlags";
+
     @Test
     void localImageStartsWithDefaultsAndAdditionalOptions() throws Exception {
         try (OjpContainer container = new OjpContainer(localImage())
-                .withEnv("JAVA_TOOL_OPTIONS", "-Xmx256m")) {
+                .withEnv("JAVA_TOOL_OPTIONS", "-Xmx256m " + JVM_DIAGNOSTICS)) {
             container.start();
             assertTrue(container.isRunning(), "OJP container should be running");
-            assertJvmOptions(container, "-XX:+UseG1GC", "user.timezone = UTC", "MaxHeapSize=268435456");
+            assertJvmOptions(container, "UTC", "-XX:+UseG1GC", "MaxHeapSize=268435456");
         }
     }
 
     @Test
     void localImageStartsWithOverriddenDefaults() throws Exception {
         try (OjpContainer container = new OjpContainer(localImage())
+                .withEnv("JAVA_TOOL_OPTIONS", JVM_DIAGNOSTICS)
                 .withEnv("JDK_JAVA_OPTIONS", "-XX:+UseSerialGC -Duser.timezone=America/New_York")) {
             container.start();
             assertTrue(container.isRunning(), "OJP container should be running");
-            assertJvmOptions(container, "-XX:+UseSerialGC", "user.timezone = America/New_York");
+            assertJvmOptions(container, "America/New_York", "-XX:+UseSerialGC");
         }
     }
 
@@ -42,13 +45,17 @@ class OjpDockerImageIT {
                 .asCompatibleSubstituteFor("rrobetti/ojp:0.4.2-beta");
     }
 
-    private static void assertJvmOptions(OjpContainer container, String... expected) throws Exception {
-        Container.ExecResult result = container.execInContainer(
-                "java", "-XX:+PrintCommandLineFlags", "-XshowSettings:properties", "-version");
-        String output = result.getStdout() + result.getStderr();
-        assertEquals(0, result.getExitCode(), output);
+    private static void assertJvmOptions(OjpContainer container, String timezone, String... expected) throws Exception {
+        String output = container.getLogs();
         for (String option : expected) {
             assertTrue(output.contains(option), "Expected " + option + " in JVM output:\n" + output);
         }
+
+        Container.ExecResult commandLine = container.execInContainer("cat", "/proc/1/cmdline");
+        assertEquals(0, commandLine.getExitCode(), commandLine.getStderr());
+        String arguments = commandLine.getStdout();
+        assertTrue(arguments.contains("-Duser.timezone=" + timezone + "\0"), arguments);
+        assertEquals(arguments.indexOf("-Duser.timezone="), arguments.lastIndexOf("-Duser.timezone="),
+                "The entrypoint must not override the configured timezone");
     }
 }

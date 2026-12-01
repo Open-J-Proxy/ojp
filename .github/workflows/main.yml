@@ -3902,7 +3902,7 @@ jobs:
               GRANT EXECUTE ON sys.dbms_lock TO testuser;
               GRANT FORCE ANY TRANSACTION TO testuser;
               EXIT;
-              SQL
+          SQL
               ;;
             sqlserver)
               database_password='TestPassword123!'

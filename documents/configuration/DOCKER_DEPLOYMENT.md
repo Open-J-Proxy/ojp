@@ -43,18 +43,41 @@ This starts the OJP Server with:
 - **Port 1059**: gRPC server for database connections
 - **Port 9159**: Prometheus metrics endpoint
 - **Drivers**: loaded from the mounted `ojp-libs` directory (H2, PostgreSQL, MySQL, MariaDB if downloaded via script)
-- **UTC timezone**: The image is built with `-Duser.timezone=UTC` for consistent date/time handling
+- **JVM defaults**: G1 GC and UTC are set through `JDK_JAVA_OPTIONS` for consistent date/time handling
 - **Non-root user**: the server process runs as a dedicated `ojp` system user — ensure the mounted `ojp-libs` directory is readable by other users (default `755`/`644` permissions are sufficient)
 
 ---
 
 ## Passing JVM Parameters
 
-### Using JAVA_TOOL_OPTIONS
+### JVM defaults and overrides
 
-The recommended way to pass JVM parameters (including system properties, heap settings, and GC options) to the OJP Server Docker container is using the **JAVA_TOOL_OPTIONS** environment variable.
+The image defaults to `JDK_JAVA_OPTIONS="-XX:+UseG1GC -Duser.timezone=UTC"`.
+To change either default, replace `JDK_JAVA_OPTIONS` with the complete set of
+options you want:
 
-The JVM automatically recognizes and applies any parameters set in `JAVA_TOOL_OPTIONS` at startup.
+```bash
+docker run -d \
+  --name ojp-server \
+  -p 1059:1059 \
+  -e JDK_JAVA_OPTIONS="-XX:+UseSerialGC -Duser.timezone=UTC -Xmx2g" \
+  rrobetti/ojp:1.1.0
+```
+
+This replaces the entire variable, not just the changed option. Include G1
+and/or UTC explicitly if you want to retain them. For example, replacing it
+with `-XX:+UseG1GC -Duser.timezone=America/New_York` changes the JVM timezone,
+but OJP requires UTC for consistent timestamp handling across databases and
+clients. Changing away from UTC can cause incorrect date/time conversions.
+
+The Java launcher reads `JDK_JAVA_OPTIONS` before the command line. The image
+continues to set `ojp.libs.path` on that command line. Arguments after the
+image name are passed to the application, not to the JVM.
+
+### Adding options with JAVA_TOOL_OPTIONS
+
+Use `JAVA_TOOL_OPTIONS` for additional, non-conflicting settings, such as heap
+size, without replacing the image defaults:
 
 #### Basic Example
 
@@ -62,7 +85,7 @@ The JVM automatically recognizes and applies any parameters set in `JAVA_TOOL_OP
 docker run -d \
   --name ojp-server \
   -p 1059:1059 \
-  -e JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
+  -e JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8" \
   rrobetti/ojp:1.1.0
 ```
 
@@ -74,7 +97,7 @@ Configure heap size and other memory settings:
 docker run -d \
   --name ojp-server \
   -p 1059:1059 \
-  -e JAVA_TOOL_OPTIONS="-Xmx2g -Xms1g -Duser.timezone=UTC" \
+  -e JAVA_TOOL_OPTIONS="-Xmx2g -Xms1g" \
   rrobetti/ojp:1.1.0
 ```
 
@@ -86,9 +109,15 @@ Combine multiple JVM parameters:
 docker run -d \
   --name ojp-server \
   -p 1059:1059 \
-  -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC -XX:+UseG1GC" \
+  -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8" \
   rrobetti/ojp:1.1.0
 ```
+
+`JAVA_TOOL_OPTIONS` is processed before `JDK_JAVA_OPTIONS`: a timezone set in
+the image default wins over a conflicting value in `JAVA_TOOL_OPTIONS`, and
+enabling a different GC in both variables can cause a "Multiple garbage
+collectors selected" startup error. Replace `JDK_JAVA_OPTIONS` to change those
+defaults; avoid conflicting settings across the two variables.
 
 ### Common JVM Parameters
 
@@ -119,8 +148,8 @@ docker run -d \
 | `-Duser.language` | Default language | `-Duser.language=en` |
 | `-Duser.country` | Default country | `-Duser.country=US` |
 
-> **⚠️ Keep `-Duser.timezone=UTC`:**  
-> The OJP Docker image is built with `-Duser.timezone=UTC` baked in. Always include this property when setting `JAVA_TOOL_OPTIONS` to ensure consistent date/time handling across all database types and client timezones.
+> **Keep `-Duser.timezone=UTC`:** Include it when replacing `JDK_JAVA_OPTIONS`
+> to ensure consistent date/time handling across databases and client timezones.
 
 #### Debugging and Diagnostics
 
@@ -308,7 +337,7 @@ docker run -d \
   --restart unless-stopped \
   -p 1059:1059 \
   -p 9159:9159 \
-  -e JAVA_TOOL_OPTIONS="-Xmx16g -Xms8g -XX:+UseG1GC -Dfile.encoding=UTF-8 -Duser.timezone=America/New_York" \
+  -e JAVA_TOOL_OPTIONS="-Xmx16g -Xms8g -Dfile.encoding=UTF-8" \
   -e OJP_SERVER_VIRTUALTHREADS_ENABLED=true \
   -e OJP_SERVER_THREADPOOLSIZE=500 \
   -e OJP_SERVER_LOGLEVEL=INFO \
@@ -338,7 +367,7 @@ For applications requiring low latency:
 docker run -d \
   --name ojp-lowlatency \
   -p 1059:1059 \
-  -e JAVA_TOOL_OPTIONS="-Xmx8g -Xms8g -XX:+UseZGC -XX:+UnlockExperimentalVMOptions -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
+  -e JDK_JAVA_OPTIONS="-Xmx8g -Xms8g -XX:+UseZGC -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
   -e OJP_SERVER_VIRTUALTHREADS_ENABLED=true \
   -e OJP_SERVER_THREADPOOLSIZE=400 \
   rrobetti/ojp:1.1.0

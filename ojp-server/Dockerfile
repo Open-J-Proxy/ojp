@@ -25,6 +25,7 @@ FROM ${BASE_IMAGE_REGISTRY}/alpine:3.21
 
 ENV JAVA_HOME=/opt/java
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
+ENV JDK_JAVA_OPTIONS="-XX:+UseG1GC -Duser.timezone=UTC"
 
 COPY --from=jre-build /custom-jre $JAVA_HOME
 
@@ -39,7 +40,5 @@ COPY --from=jre-build --chown=ojp:ojp /tmp/ojp-server.jar /opt/ojp/ojp-server.ja
 USER ojp
 
 ENTRYPOINT ["java", \
-    "-XX:+UseG1GC", \
     "-Dojp.libs.path=/opt/ojp/ojp-libs", \
-    "-Duser.timezone=UTC", \
     "-jar", "/opt/ojp/ojp-server.jar"]

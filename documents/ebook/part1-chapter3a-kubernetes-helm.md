@@ -295,7 +295,7 @@ helm list -n ojp
 
 # Expected output:
 # NAME        NAMESPACE  REVISION  STATUS    CHART              APP VERSION
-# ojp-server  ojp        1         deployed  ojp-server-1.1.0   0.1.0-beta
+# ojp-server  ojp        1         deployed  ojp-server-1.2.0-M1   0.1.0-beta
 ```
 
 **Check Kubernetes resources**:

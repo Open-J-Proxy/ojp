@@ -20,13 +20,14 @@ RUN SERVER_JAR=$(find /tmp -maxdepth 1 -type f -name 'ojp-server-*.jar' \
         --compress=zip-6 \
         --output /custom-jre
 
-# Stage 2: Runtime image
-FROM ${BASE_IMAGE_REGISTRY}/alpine:3.21
+# This distribution has no jmods; linking every module (notably jdk.jlink)
+# is not supported. Retain the JDK to make its entire module set available.
+FROM ${BASE_IMAGE_REGISTRY}/eclipse-temurin:25-jdk-alpine AS full-jre-build
+
+FROM ${BASE_IMAGE_REGISTRY}/alpine:3.21 AS runtime
 
 ENV JAVA_HOME=/opt/java
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
-
-COPY --from=jre-build /custom-jre $JAVA_HOME
 
 RUN addgroup -S ojp && adduser -S ojp -G ojp && \
     mkdir -p /opt/ojp && chown ojp:ojp /opt/ojp
@@ -43,3 +44,10 @@ ENTRYPOINT ["java", \
     "-Dojp.libs.path=/opt/ojp/ojp-libs", \
     "-Duser.timezone=UTC", \
     "-jar", "/opt/ojp/ojp-server.jar"]
+
+FROM runtime AS full
+COPY --from=full-jre-build /opt/java/openjdk $JAVA_HOME
+
+# Keep the default target compatible with existing Docker builds.
+FROM runtime AS slim
+COPY --from=jre-build /custom-jre $JAVA_HOME

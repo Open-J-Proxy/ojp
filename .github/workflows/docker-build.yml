@@ -40,8 +40,18 @@ jobs:
       - name: Log in to Docker Hub
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin
 
-      - name: Build and push Docker image
+      - name: Build and validate Docker images
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.repository }}
+          IMAGE_TAG: ${{ inputs.tag }}
         run: |
-          IMAGE="${{ github.event.inputs.repository }}/ojp:${{ github.event.inputs.tag }}"
-          docker build -t "$IMAGE" ojp-server/
+          IMAGE="${IMAGE_REPOSITORY}/ojp:${IMAGE_TAG}"
+          docker build --target slim -t "$IMAGE" ojp-server/
+          docker build --target full -t "$IMAGE-full" ojp-server/
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          python3 scripts/test-image-variants.py "$IMAGE" "$IMAGE-full" \
+            eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${VERSION}.jar"
+          docker tag "$IMAGE" "$IMAGE-slim"
           docker push "$IMAGE"
+          docker push "$IMAGE-slim"
+          docker push "$IMAGE-full"

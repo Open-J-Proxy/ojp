@@ -72,7 +72,7 @@ This Docker example runs from a cloned repository on a Linux host with an existi
 
 ### 1. Start OJP Server (Docker)
 
-> **JDBC drivers are not bundled.** Download and mount them; proprietary drivers require separate installation. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
+> **JDBC drivers are external libraries.** Download and mount them; proprietary drivers require separate installation. A mount replaces the image's `ojp-libs` contents. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
 
 ```bash
 # Download drivers first
@@ -87,6 +87,11 @@ docker run --rm -d \
   -v $(pwd)/ojp-libs:/opt/ojp/ojp-libs \
   rrobetti/ojp:1.1.0
 ```
+
+The unsuffixed tag is the **Slim optimized distribution**. Use
+`rrobetti/ojp:1.1.0-full` for the **Full extensible distribution**, recommended
+for third-party providers and plugins. Only the image tag changes; mounts and
+configuration stay the same. See [image variants and tags](documents/configuration/DOCKER_DEPLOYMENT.md#image-variants).
 
 **Alternative: Runnable JAR (No Docker)**
 

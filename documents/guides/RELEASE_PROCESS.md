@@ -62,6 +62,10 @@ refer to Slim; `-full` refers to Full. Only non-LTS GA releases move `latest`,
 module inventories, runtime and image sizes, startup and external SPI
 compatibility. A failed variant blocks publication. See
 [image variants](../configuration/DOCKER_DEPLOYMENT.md#image-variants).
+The separately dispatched Docker build reserves `slim` and `full`; its
+`latest` input is allowed only for a stable POM version on `main` and updates
+all three stable aliases. Use a versioned tag for snapshot or pre-release
+builds.
 
 The main `ojp-server-<version>.jar` is an executable JAR with its runtime
 dependencies and merged service-provider registrations. JDBC drivers remain

@@ -31,6 +31,21 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Protect stable aliases
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          if [[ "$IMAGE_TAG" == "slim" || "$IMAGE_TAG" == "full" ]]; then
+            echo "::error::Use a version tag, or latest for a stable main-branch build; slim and full are reserved aliases."
+            exit 1
+          fi
+          if [[ "$IMAGE_TAG" == "latest" ]] && \
+             { [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$GITHUB_REF" != "refs/heads/main" ]]; }; then
+            echo "::error::The latest alias requires a stable version on main."
+            exit 1
+          fi
+
       - name: Build fat JAR
         run: mvn package -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
@@ -55,3 +70,9 @@ jobs:
           docker push "$IMAGE"
           docker push "$IMAGE-slim"
           docker push "$IMAGE-full"
+          if [[ "$IMAGE_TAG" == "latest" ]]; then
+            docker tag "$IMAGE" "${IMAGE_REPOSITORY}/ojp:slim"
+            docker tag "$IMAGE-full" "${IMAGE_REPOSITORY}/ojp:full"
+            docker push "${IMAGE_REPOSITORY}/ojp:slim"
+            docker push "${IMAGE_REPOSITORY}/ojp:full"
+          fi

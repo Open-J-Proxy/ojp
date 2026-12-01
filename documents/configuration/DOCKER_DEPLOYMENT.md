@@ -82,6 +82,8 @@ JDK classes, check the owning module with `jdeps` on a matching JDK and try
 Full; for third-party classes, install the missing dependency JAR in the same
 external library directory. The diagnostic is a hint, not a complete dependency
 analysis. Full does not supply third-party libraries or native dependencies.
+Modules not resolved by the JVM by default (for example incubator modules)
+may still require `--add-modules` through `JAVA_TOOL_OPTIONS`.
 
 To build locally, package the server once, populate `ojp-server/ojp-libs`,
 then run `docker build --target slim -t ojp:slim ojp-server` and

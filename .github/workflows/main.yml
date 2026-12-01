@@ -218,7 +218,9 @@ jobs:
           tags: ${{ needs.resolve-version.outputs.ojp_image }}-full
           build-args: |
             BASE_IMAGE_REGISTRY=${{ steps.base.outputs.registry }}
-          cache-from: type=gha,scope=ojp-server-ci
+          cache-from: |
+            type=gha,scope=ojp-server-ci
+            type=gha,scope=ojp-server-full-ci
           cache-to: type=gha,mode=max,scope=ojp-server-full-ci
 
       - name: Validate image variants

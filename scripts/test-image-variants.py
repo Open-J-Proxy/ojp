@@ -22,7 +22,10 @@ def run(*args, check=True):
 
 
 def image_run(image, *args):
-    return run("docker", "run", "--rm", "--entrypoint", args[0], image, *args[1:]).stdout
+    return subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", args[0], image, *args[1:]],
+        text=True, stdout=subprocess.PIPE, check=True,
+    ).stdout
 
 
 def modules(image):

@@ -39,7 +39,7 @@ docker run -d \
   -p 1059:1059 \
   -p 9159:9159 \
   -v "$(pwd)/ojp-libs":/opt/ojp/ojp-libs \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 This starts the OJP Server with:
@@ -113,7 +113,7 @@ docker run -d \
   --name ojp-server \
   -p 1059:1059 \
   -e JDK_JAVA_OPTIONS="-XX:+UseSerialGC -Duser.timezone=UTC -Xmx2g" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 This replaces the entire variable, not just the changed option. Include G1
@@ -138,7 +138,7 @@ docker run -d \
   --name ojp-server \
   -p 1059:1059 \
   -e JAVA_TOOL_OPTIONS="-Dfile.encoding=UTF-8" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 #### Memory Configuration
@@ -150,7 +150,7 @@ docker run -d \
   --name ojp-server \
   -p 1059:1059 \
   -e JAVA_TOOL_OPTIONS="-Xmx2g -Xms1g" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 #### Combined JVM Parameters
@@ -162,7 +162,7 @@ docker run -d \
   --name ojp-server \
   -p 1059:1059 \
   -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 `JAVA_TOOL_OPTIONS` is processed before `JDK_JAVA_OPTIONS`: a timezone set in
@@ -230,7 +230,7 @@ docker run -d \
   -e OJP_SERVER_LOGLEVEL=DEBUG \
   -e OJP_SERVER_VIRTUALTHREADS_ENABLED=true \
   -e OJP_SERVER_THREADPOOLSIZE=300 \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 See [ojp-server-configuration.md](ojp-server-configuration.md) for a complete list of available configuration options.
@@ -246,7 +246,7 @@ docker run -d \
   -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
   -e OJP_SERVER_PORT=1059 \
   -e OJP_SERVER_LOGLEVEL=INFO \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 Ports can also be overridden via JVM system properties inside `JAVA_TOOL_OPTIONS`. The `-p` mapping must match whichever value the server actually binds to:
@@ -256,7 +256,7 @@ docker run -d \
   --name ojp-server \
   -p 3020:3020 \
   -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Duser.timezone=UTC -Dojp.server.port=3020" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 > **⚠️ Precedence:** JVM system properties (`-Dojp.server.port`) take precedence over environment variables (`OJP_SERVER_PORT`). If both are set, the JVM property wins and the server binds to that port — make sure the `-p` mapping reflects the effective value.
@@ -293,7 +293,7 @@ docker run -d \
   -e OJP_SERVER_LOG_FILE=/var/log/ojp/server.log \
   -e OJP_SERVER_LOG_MAXHISTORY=90 \
   -e OJP_SERVER_ALLOWEDIPS="10.0.0.0/8" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ### Docker Compose
@@ -305,7 +305,7 @@ version: '3.8'
 
 services:
   ojp-server:
-    image: rrobetti/ojp:1.2.0-M1
+    image: rrobetti/ojp:1.2.0-M2-M1
     container_name: ojp-server
     restart: unless-stopped
     ports:
@@ -378,7 +378,7 @@ docker run -d \
   -p 1059:1059 \
   -e JAVA_TOOL_OPTIONS="-Xmx1g -Xms512m -Duser.timezone=UTC" \
   -e OJP_SERVER_LOGLEVEL=DEBUG \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ### Example 2: High-Memory Production Server
@@ -394,7 +394,7 @@ docker run -d \
   -e OJP_SERVER_THREADPOOLSIZE=500 \
   -e OJP_SERVER_LOGLEVEL=INFO \
   -e OJP_SERVER_ALLOWEDIPS="10.0.0.0/8,172.16.0.0/12" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ### Example 3: Remote Debugging
@@ -406,7 +406,7 @@ docker run -d \
   -p 5005:5005 \
   -e JAVA_TOOL_OPTIONS="-Duser.timezone=UTC -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005" \
   -e OJP_SERVER_LOGLEVEL=DEBUG \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 Connect your IDE debugger to `localhost:5005`.
@@ -422,7 +422,7 @@ docker run -d \
   -e JDK_JAVA_OPTIONS="-Xmx8g -Xms8g -XX:+UseZGC -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
   -e OJP_SERVER_VIRTUALTHREADS_ENABLED=true \
   -e OJP_SERVER_THREADPOOLSIZE=400 \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ### Example 5: Adding Proprietary Drivers
@@ -446,7 +446,7 @@ docker run -d \
   -p 1059:1059 \
   -v $(pwd)/ojp-libs:/opt/ojp/ojp-libs \
   -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
-  rrobetti/ojp:1.2.0-M1
+  rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ---
@@ -490,7 +490,7 @@ netstat -tuln | grep -E '1059|9159'
 
 3. Test with minimal configuration:
 ```bash
-docker run --rm rrobetti/ojp:1.2.0-M1
+docker run --rm rrobetti/ojp:1.2.0-M2-M1
 ```
 
 ### Out of Memory Errors

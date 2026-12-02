@@ -38,7 +38,7 @@ All SQL Server test classes have been updated:
 #### Local Execution
 ```bash
 # Start OJP server first (requires Java 25+)
-java -Duser.timezone=UTC -jar ojp-server/target/ojp-server-1.2.0-M1.jar &
+java -Duser.timezone=UTC -jar ojp-server/target/ojp-server-1.2.0-M2-M1.jar &
 
 # Run SQL Server tests
 mvn test -pl ojp-jdbc-driver -DenableSqlServerTests=true -Dtest="SQLServer*"

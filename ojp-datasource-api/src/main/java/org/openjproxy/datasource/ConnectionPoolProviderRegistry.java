@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -67,28 +68,38 @@ public final class ConnectionPoolProviderRegistry {
     private static void loadProviders() {
         ServiceLoader<ConnectionPoolProvider> loader = ServiceLoader.load(ConnectionPoolProvider.class);
 
-        for (ConnectionPoolProvider provider : loader) {
-            try {
-                if (provider.isAvailable()) {
-                    String id = provider.id();
-                    if (id == null || id.trim().isEmpty()) {
-                        log.warn("Skipping provider with null or empty id: {}", provider.getClass().getName());
-                        continue;
-                    }
+        try {
+            for (ConnectionPoolProvider provider : loader) {
+                try {
+                    if (provider.isAvailable()) {
+                        String id = provider.id();
+                        if (id == null || id.trim().isEmpty()) {
+                            log.warn("Skipping provider with null or empty id: {}", provider.getClass().getName());
+                            continue;
+                        }
 
-                    ConnectionPoolProvider existing = PROVIDERS.put(id, provider);
-                    if (existing != null) {
-                        log.warn("Provider '{}' from {} replaced by {}",
-                                id, existing.getClass().getName(), provider.getClass().getName());
+                        ConnectionPoolProvider existing = PROVIDERS.put(id, provider);
+                        if (existing != null) {
+                            log.warn("Provider '{}' from {} replaced by {}",
+                                    id, existing.getClass().getName(), provider.getClass().getName());
+                        } else {
+                            log.info("Registered ConnectionPoolProvider: {} (priority: {})", id, provider.getPriority());
+                        }
                     } else {
-                        log.info("Registered ConnectionPoolProvider: {} (priority: {})", id, provider.getPriority());
+                        log.debug("Provider {} is not available, skipping", provider.getClass().getName());
                     }
-                } else {
-                    log.debug("Provider {} is not available, skipping", provider.getClass().getName());
+                } catch (Exception e) {
+                    log.error("Failed to register provider: {}. {}", provider.getClass().getName(),
+                            DependencyDiagnostics.describe(e), e);
+                } catch (LinkageError e) {
+                    log.error("Failed to register provider: {}. {}", provider.getClass().getName(),
+                            DependencyDiagnostics.describe(e), e);
+                    throw e;
                 }
-            } catch (Exception e) {
-                log.error("Failed to register provider: {}", provider.getClass().getName(), e);
             }
+        } catch (ServiceConfigurationError e) {
+            log.error("Failed to discover connection pool provider. {}", DependencyDiagnostics.describe(e), e);
+            throw e;
         }
 
         log.info("Loaded {} connection pool PROVIDERS: {}", PROVIDERS.size(), PROVIDERS.keySet());

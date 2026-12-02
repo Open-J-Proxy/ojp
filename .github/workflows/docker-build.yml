@@ -31,6 +31,21 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Protect stable aliases
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          if [[ "$IMAGE_TAG" == "slim" || "$IMAGE_TAG" == "full" ]]; then
+            echo "::error::Use a version tag, or latest for a stable main-branch build; slim and full are reserved aliases."
+            exit 1
+          fi
+          if [[ "$IMAGE_TAG" == "latest" ]] && \
+             { [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$GITHUB_REF" != "refs/heads/main" ]]; }; then
+            echo "::error::The latest alias requires a stable version on main."
+            exit 1
+          fi
+
       - name: Build fat JAR
         run: mvn package -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
@@ -40,8 +55,24 @@ jobs:
       - name: Log in to Docker Hub
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin
 
-      - name: Build and push Docker image
+      - name: Build and validate Docker images
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.repository }}
+          IMAGE_TAG: ${{ inputs.tag }}
         run: |
-          IMAGE="${{ github.event.inputs.repository }}/ojp:${{ github.event.inputs.tag }}"
-          docker build -t "$IMAGE" ojp-server/
+          IMAGE="${IMAGE_REPOSITORY}/ojp:${IMAGE_TAG}"
+          docker build --target slim -t "$IMAGE" ojp-server/
+          docker build --target full -t "$IMAGE-full" ojp-server/
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          python3 scripts/test-image-variants.py "$IMAGE" "$IMAGE-full" \
+            eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${VERSION}.jar"
+          docker tag "$IMAGE" "$IMAGE-slim"
           docker push "$IMAGE"
+          docker push "$IMAGE-slim"
+          docker push "$IMAGE-full"
+          if [[ "$IMAGE_TAG" == "latest" ]]; then
+            docker tag "$IMAGE" "${IMAGE_REPOSITORY}/ojp:slim"
+            docker tag "$IMAGE-full" "${IMAGE_REPOSITORY}/ojp:full"
+            docker push "${IMAGE_REPOSITORY}/ojp:slim"
+            docker push "${IMAGE_REPOSITORY}/ojp:full"
+          fi

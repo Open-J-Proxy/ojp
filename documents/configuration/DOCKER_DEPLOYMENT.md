@@ -15,7 +15,10 @@ This guide covers deploying OJP Server using Docker, including configuration opt
 
 ## Quick Start
 
-> **🚨 Important for Version 0.4.0-beta and Later:** JDBC drivers are **NO LONGER included** in the OJP Server Docker image. You **MUST** download drivers and mount them into the `ojp-libs` directory before running.
+> JDBC drivers are external to the server JAR. Release image builds populate
+> `ojp-libs` with the open-source drivers downloaded by the build workflow.
+> A mount at that path replaces those files, so include every required driver
+> in the mounted directory. Proprietary drivers must be supplied separately.
 
 > **Note**: Run the following commands from the root of the OJP repository (or any working directory of your choice). The `ojp-server/download-drivers.sh` script is included in the OJP repository.
 
@@ -45,6 +48,55 @@ This starts the OJP Server with:
 - **Drivers**: loaded from the mounted `ojp-libs` directory (H2, PostgreSQL, MySQL, MariaDB if downloaded via script)
 - **JVM defaults**: G1 GC and UTC are set through `JDK_JAVA_OPTIONS` for consistent date/time handling
 - **Non-root user**: the server process runs as a dedicated `ojp` system user — ensure the mounted `ojp-libs` directory is readable by other users (default `755`/`644` permissions are sufficient)
+
+---
+
+## Image variants
+
+**Slim** is the optimized distribution: its Java runtime is linked from the
+modules detected in the server JAR. **Full** is the extensible distribution:
+it contains the complete Temurin Java 25 JDK module set. Full is recommended
+for arbitrary third-party JDBC drivers, pool providers and plugins. Both use
+the same server JAR, Alpine base, entrypoint, non-root user and configuration;
+switch by changing only the image tag and restarting the container.
+
+For an illustrative `1.1.0` release:
+
+| Docker Hub tag | Distribution |
+|---|---|
+| `1.1.0`, `1.1.0-slim` | Slim |
+| `1.1.0-full` | Full |
+| `latest`, `slim` | Latest stable Slim |
+| `full` | Latest stable Full |
+
+Stable aliases move only for non-LTS GA releases. Qualifier versions such as
+`1.1.0-RC1` have corresponding `-slim` and `-full` tags but do not move stable
+aliases. Existing unsuffixed tags retain Slim behavior. The variants are
+available for releases that include this change; older releases may not have
+the suffixed tags.
+
+Slim cannot anticipate modules used only by external JARs, reflection or service
+loading. If a provider fails with `ClassNotFoundException` or
+`NoClassDefFoundError`, inspect the original stack trace and class name. For
+JDK classes, check the owning module with `jdeps` on a matching JDK and try
+Full; for third-party classes, install the missing dependency JAR in the same
+external library directory. The diagnostic is a hint, not a complete dependency
+analysis. Full does not supply third-party libraries or native dependencies.
+Modules not resolved by the JVM by default (for example incubator modules)
+may still require `--add-modules` through `JAVA_TOOL_OPTIONS`.
+
+To build locally, package the server once, populate `ojp-server/ojp-libs`,
+then run `docker build --target slim -t ojp:slim ojp-server` and
+`docker build --target full -t ojp:full ojp-server`. For a custom optimized
+image, use a matching Java 25 JDK's `jdeps --multi-release 25
+--ignore-missing-deps --print-module-deps --class-path 'ojp-libs/*'
+ojp-libs/provider.jar` for each provider and its dependencies, add the resulting
+module names to the existing `jlink --add-modules` list in a local Dockerfile,
+and test the actual provider. Include modules required dynamically as well;
+`jdeps` cannot discover every reflective or service-loaded dependency.
+
+See the [architecture analysis](../analysis/DOCKER_IMAGE_VARIANTS_ANALYSIS.md)
+for build, release, measurement and Helm chart details.
 
 ---
 

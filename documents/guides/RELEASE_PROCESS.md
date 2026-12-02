@@ -55,6 +55,18 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
+The workflow builds Slim and Full from the same server artifact and validates
+both before publishing to Docker Hub. The unsuffixed version and `-slim` tags
+refer to Slim; `-full` refers to Full. Only non-LTS GA releases move `latest`,
+`slim`, and `full`; pre-releases never move them. Image validation reports
+module inventories, runtime and image sizes, startup and external SPI
+compatibility. A failed variant blocks publication. See
+[image variants](../configuration/DOCKER_DEPLOYMENT.md#image-variants).
+The separately dispatched Docker build reserves `slim` and `full`; its
+`latest` input is allowed only for a stable POM version on `main` and updates
+all three stable aliases. Use a versioned tag for snapshot or pre-release
+builds.
+
 The main `ojp-server-<version>.jar` is an executable JAR with its runtime
 dependencies and merged service-provider registrations. JDBC drivers remain
 external in `ojp-libs/`. Before deployment, it must pass

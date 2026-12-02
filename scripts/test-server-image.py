@@ -23,6 +23,7 @@ def check_image(image):
     name = f"ojp-release-smoke-{uuid.uuid4().hex}"
     created = False
     try:
+        started = time.monotonic()
         docker("run", "--detach", "--pull=never", "--name", name,
                "--publish", "127.0.0.1::1059", image)
         created = True
@@ -36,8 +37,9 @@ def check_image(image):
                 port = int(container["NetworkSettings"]["Ports"]["1059/tcp"][0]["HostPort"])
                 with socket.create_connection(("127.0.0.1", port), timeout=2):
                     pass
-                print(f"PASS: {image} starts with its default Docker entrypoint", flush=True)
-                return
+                print(f"PASS: {image} starts with its default Docker entrypoint "
+                      f"in {time.monotonic() - started:.2f}s", flush=True)
+                return output
             time.sleep(0.5)
         raise RuntimeError(f"{image}: startup timed out after 60 seconds\n{docker('logs', name)}")
     finally:

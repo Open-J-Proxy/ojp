@@ -201,6 +201,7 @@ jobs:
         uses: docker/build-push-action@v6.18.0
         with:
           context: ./ojp-server
+          target: slim
           load: true
           tags: ${{ needs.resolve-version.outputs.ojp_image }}
           build-args: |
@@ -208,16 +209,51 @@ jobs:
           cache-from: type=gha,scope=ojp-server-ci
           cache-to: type=gha,mode=max,scope=ojp-server-ci
 
+      - name: Build full OJP Server Docker image
+        uses: docker/build-push-action@v6.18.0
+        with:
+          context: ./ojp-server
+          target: full
+          load: true
+          tags: ${{ needs.resolve-version.outputs.ojp_image }}-full
+          build-args: |
+            BASE_IMAGE_REGISTRY=${{ steps.base.outputs.registry }}
+          cache-from: |
+            type=gha,scope=ojp-server-ci
+            type=gha,scope=ojp-server-full-ci
+          cache-to: type=gha,mode=max,scope=ojp-server-full-ci
+
+      - name: Validate image variants
+        env:
+          OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          BASE_REGISTRY: ${{ steps.base.outputs.registry }}
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          python3 scripts/test-image-variants.py "$OJP_IMAGE" "$OJP_IMAGE-full" \
+            "$BASE_REGISTRY/eclipse-temurin:25-jdk-alpine" "ojp-server/target/ojp-server-${VERSION}.jar"
+
       - name: Save OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
-        run: docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+        run: |
+          docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+          docker save --output "${{ runner.temp }}/ojp-server-full-image.tar" "$OJP_IMAGE-full"
 
       - name: Upload OJP Server Docker image
         uses: actions/upload-artifact@v4.6.2
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}/ojp-server-image.tar
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload full OJP Server Docker image
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}/ojp-server-full-image.tar
           overwrite: true
           retention-days: 1
           compression-level: 0
@@ -245,6 +281,7 @@ jobs:
       fail-fast: false
       matrix:
         java-version: [ 11, 17, 21, 25 ]
+        image-variant: [ slim, full ]
 
     steps:
 
@@ -264,16 +301,30 @@ jobs:
         run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
+        if: matrix.image-variant == 'slim'
         uses: actions/download-artifact@v4.3.0
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}
 
+      - name: Download full OJP Server Docker image
+        if: matrix.image-variant == 'full'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}
+
       - name: Load OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          IMAGE_VARIANT: ${{ matrix.image-variant }}
         run: |
-          docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          if [ "$IMAGE_VARIANT" = full ]; then
+            docker load --input "${{ runner.temp }}/ojp-server-full-image.tar"
+            OJP_IMAGE="$OJP_IMAGE-full"
+          else
+            docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          fi
           echo "OJP_IMAGE=$OJP_IMAGE" >> "$GITHUB_ENV"
 
       - name: Start OJP Server container

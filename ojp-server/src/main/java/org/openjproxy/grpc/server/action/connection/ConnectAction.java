@@ -85,6 +85,26 @@ public class ConnectAction implements Action<ConnectionDetails, SessionInfo> {
         }
 
         String connHash = ConnectionHashGenerator.hashConnectionDetails(connectionDetails);
+        String datasourceName = ConnectionHashGenerator.extractDataSourceName(connectionDetails);
+        StreamObserver<SessionInfo> registeringObserver = new StreamObserver<>() {
+            @Override
+            public void onNext(SessionInfo value) {
+                if (connHash.equals(value.getConnHash())) {
+                    context.getDatasourceNames().putIfAbsent(connHash, datasourceName);
+                }
+                responseObserver.onNext(value);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                responseObserver.onError(error);
+            }
+
+            @Override
+            public void onCompleted() {
+                responseObserver.onCompleted();
+            }
+        };
 
         // Use default XA configuration values (deprecated pass-through properties no longer supported)
         int maxXaTransactions = org.openjproxy.constants.CommonConstants.DEFAULT_MAX_XA_TRANSACTIONS;
@@ -95,12 +115,12 @@ public class ConnectAction implements Action<ConnectionDetails, SessionInfo> {
 
         // Check if this is an XA connection request
         if (connectionDetails.getIsXA()) {
-            handleXAConnection(context, connectionDetails, connHash, maxXaTransactions, xaStartTimeoutMillis, responseObserver);
+            handleXAConnection(context, connectionDetails, connHash, maxXaTransactions, xaStartTimeoutMillis, registeringObserver);
             return;
         }
 
         // Handle non-XA connection
-        handleRegularConnection(context, connectionDetails, connHash, responseObserver);
+        handleRegularConnection(context, connectionDetails, connHash, registeringObserver);
     }
 
     /**

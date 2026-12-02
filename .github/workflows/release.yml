@@ -369,7 +369,10 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Download open source JDBC drivers
         timeout-minutes: 5
-        run: timeout 240s bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
+        run: |
+          timeout 240s bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
+          cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${{ steps.versions.outputs.release }}.jar" \
+             ojp-server/ojp-libs/ojp-plugin-sql-enhancer.jar
 
       - name: Build release Docker images
         timeout-minutes: 15

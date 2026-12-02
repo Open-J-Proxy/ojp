@@ -150,7 +150,7 @@ jobs:
           cache: maven
 
       - name: Build OJP Server and dependencies
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server,ojp-plugin-sql-enhancer -am -DskipTests -Dgpg.skip=true
 
       - name: Verify executable server artifacts
         timeout-minutes: 3
@@ -159,9 +159,19 @@ jobs:
           timeout 150s python3 scripts/test-server-artifact.py \
               "ojp-server/target/ojp-server-${VERSION}.jar"
 
+      - name: Verify external SQL enhancer
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT -Dojp.test.logOptimizations=false \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+
       - name: Download JDBC drivers for all Java integration suites
         run: |
           bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-plugin-sql-enhancer)
+          cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" ojp-server/ojp-libs/ojp-plugin-sql-enhancer.jar
           for artifact in \
             com.ibm.db2:jcc:11.5.9.0 \
             com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
@@ -692,6 +702,24 @@ jobs:
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
+      - name: Verify packaged SQL enhancer rewrite on PostgreSQL
+        if: matrix.java-version == 25
+        run: |
+          docker exec ojp-postgres createdb -U testuser ojp_enhancer_external_test
+          mvn -q -pl ojp-server,ojp-plugin-sql-enhancer -am package -DskipTests -Dgpg.skip=true
+          mvn -q -pl ojp-jdbc-driver dependency:copy-dependencies \
+            -DincludeGroupIds=org.postgresql -DincludeArtifactIds=postgresql \
+            -DoutputDirectory="$RUNNER_TEMP/ojp-postgres-driver"
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          DRIVER=$(find "$RUNNER_TEMP/ojp-postgres-driver" -maxdepth 1 -name 'postgresql-*.jar' -print -quit)
+          test -n "$DRIVER"
+          mvn -q -pl ojp-server -am test -Dtest=SqlEnhancerExternalIT \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" \
+            "-Dojp.test.jdbcDriver=$DRIVER" \
+            -Dojp.test.jdbcUrl=jdbc:postgresql://127.0.0.1:5432/ojp_enhancer_external_test \
+            -Dojp.test.jdbcUser=testuser -Dojp.test.jdbcPassword=testpassword -Dojp.test.dialect=POSTGRESQL
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -877,6 +905,27 @@ jobs:
 
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
+
+      - name: Verify packaged SQL enhancer rewrite on MySQL
+        if: matrix.java-version == 25
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword -e \
+            "CREATE DATABASE ojp_enhancer_catalog_test; CREATE DATABASE ojp_enhancer_schema_test; GRANT ALL ON ojp_enhancer_catalog_test.* TO 'testuser'@'%'; GRANT ALL ON ojp_enhancer_schema_test.* TO 'testuser'@'%';"
+          mvn -q -pl ojp-server,ojp-plugin-sql-enhancer -am package -DskipTests -Dgpg.skip=true
+          mvn -q -pl ojp-server dependency:copy -Dartifact=com.mysql:mysql-connector-j:8.4.0 \
+            -DoutputDirectory="$RUNNER_TEMP/ojp-mysql-driver"
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          DRIVER="$RUNNER_TEMP/ojp-mysql-driver/mysql-connector-j-8.4.0.jar"
+          test -f "$DRIVER"
+          for term in CATALOG SCHEMA; do
+            database="ojp_enhancer_$(echo "$term" | tr '[:upper:]' '[:lower:]')_test"
+            mvn -q -pl ojp-server -am test -Dtest=SqlEnhancerExternalIT \
+              -Dsurefire.failIfNoSpecifiedTests=false \
+              "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" \
+              "-Dojp.test.jdbcDriver=$DRIVER" \
+              "-Dojp.test.jdbcUrl=jdbc:mysql://127.0.0.1:3306/$database?databaseTerm=$term" \
+              -Dojp.test.jdbcUser=testuser -Dojp.test.jdbcPassword=testpassword -Dojp.test.dialect=MYSQL
+          done
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0

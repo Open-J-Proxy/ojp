@@ -6,12 +6,17 @@ ARG BASE_IMAGE_REGISTRY=docker.io/library
 FROM ${BASE_IMAGE_REGISTRY}/eclipse-temurin:25-jdk-alpine AS jre-build
 
 COPY target/ojp-server-*.jar /tmp/
+COPY ojp-libs/ /tmp/ojp-libs/
 
 RUN SERVER_JAR=$(find /tmp -maxdepth 1 -type f -name 'ojp-server-*.jar' \
         ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit) && \
     test -n "$SERVER_JAR" && \
     mv "$SERVER_JAR" /tmp/ojp-server.jar && \
-    MODULES=$(jdeps --ignore-missing-deps --print-module-deps /tmp/ojp-server.jar) && \
+    if [ -f /tmp/ojp-libs/ojp-plugin-sql-enhancer.jar ]; then \
+        MODULES=$(jdeps --ignore-missing-deps --print-module-deps /tmp/ojp-server.jar /tmp/ojp-libs/ojp-plugin-sql-enhancer.jar); \
+    else \
+        MODULES=$(jdeps --ignore-missing-deps --print-module-deps /tmp/ojp-server.jar); \
+    fi && \
     jlink \
         --add-modules ${MODULES} \
         --strip-debug \

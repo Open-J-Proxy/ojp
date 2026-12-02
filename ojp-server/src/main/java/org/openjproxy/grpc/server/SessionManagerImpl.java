@@ -4,6 +4,7 @@ import com.openjproxy.grpc.SessionInfo;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.grpc.server.cache.CacheConfiguration;
+import org.openjproxy.extension.ResultSetLifecycleEvent;
 
 import javax.sql.DataSource;
 import javax.sql.XAConnection;
@@ -14,19 +15,28 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 
 @Slf4j
 public class SessionManagerImpl implements SessionManager {
 
+    private static final String PREPARED_SQL_PREFIX = "org.openjproxy.prepared-sql:";
     private Map<String, String> connectionHashMap = new ConcurrentHashMap<>();
     private Map<String, Session> sessionMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, AtomicInteger>> clientRefCounts = new ConcurrentHashMap<>();
     private final Map<String, CacheConfiguration> cacheConfigurationMap;
+    private volatile BiConsumer<SessionInfo, Boolean> sessionLifecycleObserver;
+    private volatile ResultSetLifecycleObserver resultSetLifecycleObserver;
+    private volatile boolean trackPreparedStatementSql;
+    private final Map<String, Map<String, EnumSet<ResultSetLifecycleEvent.Kind>>> resultSetEvents =
+            new ConcurrentHashMap<>();
 
     /**
      * Default constructor - no cache configuration support.
@@ -43,6 +53,60 @@ public class SessionManagerImpl implements SessionManager {
      */
     public SessionManagerImpl(Map<String, CacheConfiguration> cacheConfigurationMap) {
         this.cacheConfigurationMap = cacheConfigurationMap;
+    }
+
+    @Override
+    public void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer) {
+        this.sessionLifecycleObserver = observer;
+    }
+
+    @Override
+    public void setResultSetLifecycleObserver(ResultSetLifecycleObserver observer) {
+        resultSetLifecycleObserver = observer;
+        if (observer == null) {
+            resultSetEvents.clear();
+        }
+    }
+
+    private void notifyResultSetLifecycle(SessionInfo session, String id, ResultSetLifecycleEvent.Kind kind) {
+        ResultSetLifecycleObserver observer = resultSetLifecycleObserver;
+        if (observer != null) {
+            try {
+                observer.onEvent(session, id, kind);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                log.warn("Result-set lifecycle observer failed", exception);
+            }
+        }
+    }
+
+    // Registration must share the session monitor used by termination and XA operations.
+    @SuppressWarnings("java:S2445")
+    private SessionInfo registerSession(Session session) {
+        SessionInfo info = session.getSessionInfo();
+        if (sessionLifecycleObserver == null) {
+            sessionMap.put(session.getSessionUUID(), session);
+            return info;
+        }
+        synchronized (session) {
+            sessionMap.put(session.getSessionUUID(), session);
+            notifySessionLifecycle(info, true);
+        }
+        return info;
+    }
+
+    private void notifySessionLifecycle(SessionInfo session, boolean created) {
+        BiConsumer<SessionInfo, Boolean> observer = sessionLifecycleObserver;
+        if (observer != null) {
+            try {
+                observer.accept(session, created);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable exception) {
+                log.warn("Session lifecycle observer failed", exception);
+            }
+        }
     }
 
     @Override
@@ -90,8 +154,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(connection, connectionHash, clientUUID, false, null, cacheConfig);
         log.debug("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -100,8 +163,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connHash);
         Session session = new Session(connection, connHash, clientUUID, false, null, cacheConfig);
         log.info("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -111,8 +173,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(primaryDataSource, replicaDataSource, connectionHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -121,8 +182,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connHash);
         Session session = new Session(primaryDataSource, replicaDataSource, connHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -132,8 +192,7 @@ public class SessionManagerImpl implements SessionManager {
         CacheConfiguration cacheConfig = getCacheConfiguration(connectionHash);
         Session session = new Session(connection, connectionHash, clientUUID, true, xaConnection, cacheConfig);
         log.debug("XA Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     @Override
@@ -143,8 +202,7 @@ public class SessionManagerImpl implements SessionManager {
         // Create session without XAConnection - will be bound later via bindXAConnection()
         Session session = new Session(null, connectionHash, clientUUID, true, null, cacheConfig);
         log.debug("Deferred XA Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
-        this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return registerSession(session);
     }
 
     /**
@@ -176,8 +234,51 @@ public class SessionManagerImpl implements SessionManager {
     @Override
     public String registerResultSet(SessionInfo sessionInfo, ResultSet rs) {
         String uuid = UUID.randomUUID().toString();
-        this.sessionMap.get(sessionInfo.getSessionUUID()).addResultSet(uuid, rs);
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        if (resultSetLifecycleObserver == null) {
+            session.addResultSet(uuid, rs);
+            return uuid;
+        }
+        synchronized (session) {
+            if (sessionMap.get(sessionInfo.getSessionUUID()) != session) {
+                throw new IllegalStateException("Session is closed");
+            }
+            session.addResultSet(uuid, rs);
+            resultSetEvents.computeIfAbsent(sessionInfo.getSessionUUID(), ignored -> new HashMap<>())
+                    .put(uuid, EnumSet.of(ResultSetLifecycleEvent.Kind.REGISTERED));
+            notifyResultSetLifecycle(session.getSessionInfo(), uuid, ResultSetLifecycleEvent.Kind.REGISTERED);
+            if (resultSetLifecycleObserver == null) {
+                resultSetEvents.remove(sessionInfo.getSessionUUID());
+            }
+        }
         return uuid;
+    }
+
+    @Override
+    public void resultSetExhausted(SessionInfo session, String resultSetId) {
+        markResultSetLifecycle(session, resultSetId, ResultSetLifecycleEvent.Kind.EXHAUSTED);
+    }
+
+    @Override
+    public void resultSetExplicitlyClosed(SessionInfo session, String resultSetId) {
+        markResultSetLifecycle(session, resultSetId, ResultSetLifecycleEvent.Kind.EXPLICIT_CLOSE_SUCCEEDED);
+    }
+
+    private void markResultSetLifecycle(SessionInfo info, String id, ResultSetLifecycleEvent.Kind kind) {
+        if (resultSetLifecycleObserver == null) {
+            return;
+        }
+        Session session = sessionMap.get(info.getSessionUUID());
+        if (session == null) {
+            return;
+        }
+        synchronized (session) {
+            Map<String, EnumSet<ResultSetLifecycleEvent.Kind>> events = resultSetEvents.get(info.getSessionUUID());
+            EnumSet<ResultSetLifecycleEvent.Kind> state = events == null ? null : events.get(id);
+            if (state != null && state.add(kind)) {
+                notifyResultSetLifecycle(session.getSessionInfo(), id, kind);
+            }
+        }
     }
 
     @Override
@@ -199,9 +300,29 @@ public class SessionManagerImpl implements SessionManager {
 
     @Override
     public String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps) {
+        return registerPreparedStatement(sessionInfo, ps, null);
+    }
+
+    @Override
+    public String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps, String sql) {
         String uuid = UUID.randomUUID().toString();
-        this.sessionMap.get(sessionInfo.getSessionUUID()).addPreparedStatement(uuid, ps);
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        session.addPreparedStatement(uuid, ps);
+        if (trackPreparedStatementSql && sql != null) {
+            session.addAttr(PREPARED_SQL_PREFIX + uuid, sql);
+        }
         return uuid;
+    }
+
+    @Override
+    public void setPreparedStatementSqlTracking(boolean enabled) {
+        trackPreparedStatementSql = enabled;
+    }
+
+    @Override
+    public String getPreparedStatementSql(SessionInfo sessionInfo, String uuid) {
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        return session == null ? null : (String) session.getAttr(PREPARED_SQL_PREFIX + uuid);
     }
 
     @Override
@@ -267,6 +388,8 @@ public class SessionManagerImpl implements SessionManager {
             if (this.sessionMap.get(sessionInfo.getSessionUUID()) != targetSession) {
                 return;
             }
+            SessionInfo eventSession = sessionLifecycleObserver == null && resultSetLifecycleObserver == null
+                    ? null : targetSession.getSessionInfo();
             try {
                 if (!sessionInfo.getClientUUID().isEmpty()) {
                     deregisterClientUUID(sessionInfo.getConnHash(), sessionInfo.getClientUUID());
@@ -283,7 +406,18 @@ public class SessionManagerImpl implements SessionManager {
                     targetSession.terminate();
                 }
             } finally {
-                this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession);
+                if (this.sessionMap.remove(sessionInfo.getSessionUUID(), targetSession)) {
+                    Map<String, EnumSet<ResultSetLifecycleEvent.Kind>> events = resultSetLifecycleObserver == null
+                            ? null : resultSetEvents.remove(sessionInfo.getSessionUUID());
+                    if (events != null && eventSession != null) {
+                        for (String id : events.keySet()) {
+                            notifyResultSetLifecycle(eventSession, id, ResultSetLifecycleEvent.Kind.REMOVED);
+                        }
+                    }
+                    if (eventSession != null) {
+                        notifySessionLifecycle(eventSession, false);
+                    }
+                }
             }
         }
     }

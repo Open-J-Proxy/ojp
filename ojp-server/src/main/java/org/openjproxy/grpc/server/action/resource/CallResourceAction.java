@@ -152,8 +152,9 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
                         if (!request.getPropertiesList().isEmpty()) {
                             mapProperties = ProtoConverter.propertiesFromProto(request.getPropertiesList());
                         }
-                        ps = csDto.getConnection().prepareStatement((String) mapProperties.get(CommonConstants.PREPARED_STATEMENT_SQL_KEY));
-                        String uuid = context.getSessionManager().registerPreparedStatement(csDto.getSession(), ps);
+                        String sql = (String) mapProperties.get(CommonConstants.PREPARED_STATEMENT_SQL_KEY);
+                        ps = csDto.getConnection().prepareStatement(sql);
+                        String uuid = context.getSessionManager().registerPreparedStatement(csDto.getSession(), ps, sql);
                         responseBuilder.setResourceUUID(uuid);
                     }
                     resource = ps;
@@ -212,6 +213,13 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
                 resultFirstLevel = method.invoke(resource, paramsReceived.toArray());
             } else {
                 resultFirstLevel = method.invoke(resource);
+            }
+            if (resource instanceof ResultSet && method.getParameterCount() == 0) {
+                if ("close".equals(method.getName())) {
+                    context.getSessionManager().resultSetExplicitlyClosed(request.getSession(), request.getResourceUUID());
+                } else if ("next".equals(method.getName()) && Boolean.FALSE.equals(resultFirstLevel)) {
+                    context.getSessionManager().resultSetExhausted(request.getSession(), request.getResourceUUID());
+                }
             }
             resultFirstLevel = registerProxiedResult(context, responseBuilder, resultFirstLevel);
             if (resource instanceof Array && "Array".equalsIgnoreCase(request.getTarget().getResourceName())

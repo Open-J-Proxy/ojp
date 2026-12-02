@@ -36,21 +36,35 @@ To create the baseline, build the main/merge-base commit in a separate worktree 
 with the same H2 driver, Java flags and client. Do not add the new plugins to the baseline. Use a
 disposable database and separate ports.
 
-## Profiles
+## Choose a server profile
 
-Start a new server for each profile. Set `ojp.libs.path` to the prepared `libs` directory. Add the
-profile's JVM `-D` options before `-jar`. A plugin JAR is not activated unless it is selected.
+There are two separate parts to each run:
 
-| Profile | Additional JVM options |
+- The **client workload** is the SQL and connection activity sent to OJP. Keep it the same when
+  comparing profiles.
+- The **server profile** is which plugins OJP runs while handling that workload. Start a fresh
+  server for each profile.
+
+`bench-1` through `bench-10` are IDs for ten tiny, benchmark-only plugins in
+`scripts/extension-benchmark/BenchmarkPlugins.java`. Each one is a no-op interceptor: it passes
+the request to the next plugin without changing the SQL. They are plugins, not workloads. Selecting
+five IDs runs five no-op plugins in a chain, so you can measure the overhead of adding extensions.
+`bench-reject` is a separate test plugin that rejects every request; it is not a successful-query
+workload.
+
+Set `ojp.libs.path` to the prepared `libs` directory. Add the selected profile's JVM `-D` options
+before `-jar`. A plugin JAR is not activated unless its ID is selected.
+
+| Server profile | Plugins selected for this run |
 | --- | --- |
 | Baseline | Pre-extension server; no plugins |
-| No plugins | None |
-| One no-op | `-Dojp.plugins=bench-1` |
-| Five no-op | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5` |
-| Ten no-op | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5,bench-6,bench-7,bench-8,bench-9,bench-10` |
+| No plugins | No plugin IDs selected |
+| One no-op plugin | `-Dojp.plugins=bench-1` |
+| Five no-op plugins | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5` |
+| Ten no-op plugins | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5,bench-6,bench-7,bench-8,bench-9,bench-10` |
 | Enhancer disabled | `-Dojp.plugins=sql-enhancer -Dojp.plugin.sql-enhancer.enabled=false` |
 | Enhancer enabled | `-Dojp.sql.enhancer.enabled=true -Dojp.sql.enhancer.mode=OPTIMIZE -Dojp.sql.enhancer.dialect=H2` |
-| Rejection | `-Dojp.plugins=bench-reject` |
+| Rejection test | `-Dojp.plugins=bench-reject` |
 
 For example:
 
@@ -59,16 +73,25 @@ java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
   -Dojp.plugins=bench-1 -jar "ojp-server/target/ojp-server-${VERSION}.jar"
 ```
 
-Run the client in a separate process:
+This starts the server with one no-op plugin. Run the same client workload, in a separate process,
+for each server profile:
 
 ```bash
 java -cp "target/extension-benchmark/classes:ojp-jdbc-driver/target/ojp-jdbc-driver-${VERSION}.jar:target/extension-benchmark/slf4j-api-2.0.20.jar" \
   JdbcBenchmark 'jdbc:ojp[localhost:1059]_h2:mem:bench;DB_CLOSE_DELAY=-1' 8 30 120 true
 ```
 
-The arguments are the JDBC URL, client thread count, warmup seconds, measurement seconds, and
-whether to open and close a connection for every operation. Set `OJP_BENCH_USER`,
-`OJP_BENCH_PASSWORD` and `OJP_BENCH_SQL` if needed. The default query is `SELECT 1`.
+The five client arguments are:
+
+1. JDBC URL
+2. Number of client threads (`8` in this example)
+3. Warmup duration in seconds (`30`)
+4. Measurement duration in seconds (`120`)
+5. Whether to open and close a connection for each operation (`true`)
+
+Keep these arguments and the SQL the same when comparing server profiles. Set
+`OJP_BENCH_USER`, `OJP_BENCH_PASSWORD` and `OJP_BENCH_SQL` if needed; the default query is
+`SELECT 1`.
 
 For the enhancer profile, use `reconnect=true` so each operation opens a fresh OJP session and
 exercises the enhancer's metadata check. Also run with `reconnect=false` to measure long-lived

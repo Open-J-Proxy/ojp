@@ -1,9 +1,8 @@
 # Measuring extension performance
 
-This guide measures how OJP extensions affect throughput, latency and resource use. It compares OJP
-before extensions, OJP with no plugins, chains of no-op plugins, the SQL enhancer and a rejecting
-plugin. Use it to assess extension overhead and the cost of selected plugins—not to test whether a
-plugin works correctly. Test plugin behavior separately.
+This guide helps plugin developers compare the same OJP workload with their plugin disabled and
+enabled. The difference shows the plugin's performance impact. It does not test whether the plugin
+works correctly; test that separately.
 
 The measurements below are exploratory, not acceptance results. For a useful comparison, run on
 dedicated machines and keep the Java version, CPU limits, heap, garbage collector, OJP settings,
@@ -36,45 +35,34 @@ To create the baseline, build the main/merge-base commit in a separate worktree 
 with the same H2 driver, Java flags and client. Do not add the new plugins to the baseline. Use a
 disposable database and separate ports.
 
-## Choose a server profile
+## Compare without and with your plugin
 
-There are two separate parts to each run:
+Use the same client workload for both runs. The workload is the SQL, client thread count,
+connection behavior and run duration. Start a fresh server for each run, using the same OJP
+settings and database.
 
-- The **client workload** is the SQL and connection activity sent to OJP. Keep it the same when
-  comparing profiles.
-- The **server profile** is which plugins OJP runs while handling that workload. Start a fresh
-  server for each profile.
-
-`bench-1` through `bench-10` are IDs for ten tiny, benchmark-only plugins in
-`scripts/extension-benchmark/BenchmarkPlugins.java`. Each one is a no-op interceptor: it passes
-the request to the next plugin without changing the SQL. They are plugins, not workloads. Selecting
-five IDs runs five no-op plugins in a chain, so you can measure the overhead of adding extensions.
-`bench-reject` is a separate test plugin that rejects every request; it is not a successful-query
-workload.
-
-Set `ojp.libs.path` to the prepared `libs` directory. Add the selected profile's JVM `-D` options
-before `-jar`. A plugin JAR is not activated unless its ID is selected.
-
-| Server profile | Plugins selected for this run |
-| --- | --- |
-| Baseline | Pre-extension server; no plugins |
-| No plugins | No plugin IDs selected |
-| One no-op plugin | `-Dojp.plugins=bench-1` |
-| Five no-op plugins | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5` |
-| Ten no-op plugins | `-Dojp.plugins=bench-1,bench-2,bench-3,bench-4,bench-5,bench-6,bench-7,bench-8,bench-9,bench-10` |
-| Enhancer disabled | `-Dojp.plugins=sql-enhancer -Dojp.plugin.sql-enhancer.enabled=false` |
-| Enhancer enabled | `-Dojp.sql.enhancer.enabled=true -Dojp.sql.enhancer.mode=OPTIMIZE -Dojp.sql.enhancer.dialect=H2` |
-| Rejection test | `-Dojp.plugins=bench-reject` |
-
-For example:
+**Run 1: plugin disabled.** Keep the plugin JAR in `ojp.libs.path` if you want, but do not select
+it in `ojp.plugins`. No plugin is activated just because its JAR is present:
 
 ```bash
 java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
-  -Dojp.plugins=bench-1 -jar "ojp-server/target/ojp-server-${VERSION}.jar"
+  -jar "ojp-server/target/ojp-server-${VERSION}.jar"
 ```
 
-This starts the server with one no-op plugin. Run the same client workload, in a separate process,
-for each server profile:
+**Run 2: plugin enabled.** Select your plugin by its configured ID using `-Dojp.plugins`. For
+example, the benchmark's sample no-op plugin has ID `bench-noop`:
+
+```bash
+java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
+  -Dojp.plugins=bench-noop -jar "ojp-server/target/ojp-server-${VERSION}.jar"
+```
+
+This example no-op plugin passes each request along without changing it. It is included to show
+how to select a plugin; it is not a workload or a required comparison. To measure your plugin,
+put its JAR in the server's `ojp.libs.path` directory and replace `bench-noop` with your plugin's
+ID. To run without your plugin, start the server without that ID in `ojp.plugins`.
+
+Run the client in a separate process. Use this same command and the same SQL for both server runs:
 
 ```bash
 java -cp "target/extension-benchmark/classes:ojp-jdbc-driver/target/ojp-jdbc-driver-${VERSION}.jar:target/extension-benchmark/slf4j-api-2.0.20.jar" \
@@ -93,14 +81,13 @@ Keep these arguments and the SQL the same when comparing server profiles. Set
 `OJP_BENCH_USER`, `OJP_BENCH_PASSWORD` and `OJP_BENCH_SQL` if needed; the default query is
 `SELECT 1`.
 
-For the enhancer profile, use `reconnect=true` so each operation opens a fresh OJP session and
-exercises the enhancer's metadata check. Also run with `reconnect=false` to measure long-lived
-sessions. Reconnect latency includes opening and closing the connection. The client reports
-successful and failed requests, throughput, and p50/p95/p99 latency for up to one million samples.
+For plugins that inspect metadata before a session starts, run with `reconnect=true` so each
+operation opens a fresh session; also run `reconnect=false` to measure long-lived sessions.
+Reconnect latency includes opening and closing the connection. The client reports successful and
+failed requests, throughput, and p50/p95/p99 latency for up to one million samples.
 
-The rejection profile should produce failures. Its error latency is not query execution latency, so
-do not compare it with successful query profiles. For workloads closer to production, use STRESSAR
-or the workload harness in the performance engineering guide.
+For workloads closer to production, use STRESSAR or the workload harness in the performance
+engineering guide.
 
 Measure CPU and peak memory (RSS) by starting each server with `/usr/bin/time -v` and saving its
 output. To measure allocations and garbage collection, add
@@ -112,8 +99,8 @@ profile. After warmup, run each profile at least three times and publish every r
 For an initial performance gate with a stable workload, compare the median results. No-plugin
 throughput must be at least 97% of baseline. p95 and p99 latency, CPU, peak RSS, allocation rate
 and total GC pause time must each be no more than 105% of baseline. If run-to-run variation is
-larger than these limits, the result is inconclusive, not a pass. Set separate budgets for active
-plugins and rejection tests before running them.
+larger than these limits, the result is inconclusive, not a pass. Set a separate performance
+budget for each active plugin before measuring it.
 
 ## Exploratory no-plugin measurements
 

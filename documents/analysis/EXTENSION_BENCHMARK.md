@@ -50,24 +50,29 @@ java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
 ```
 
 **Run 2: plugin enabled.** Select your plugin by its configured ID using `-Dojp.plugins`. For
-example, the benchmark's sample no-op plugin has ID `bench-noop`:
+example, the benchmark's sample delayed pass-through plugin has ID `bench-delay`:
 
 ```bash
 java -Dojp.libs.path="$PWD/target/extension-benchmark/libs" \
-  -Dojp.plugins=bench-noop -jar "ojp-server/target/ojp-server-${VERSION}.jar"
+  -Dojp.plugins=bench-delay -jar "ojp-server/target/ojp-server-${VERSION}.jar"
 ```
 
-This example no-op plugin passes each request along without changing it. It is included to show
-how to select a plugin; it is not a workload or a required comparison. To measure your plugin,
-put its JAR in the server's `ojp.libs.path` directory and replace `bench-noop` with your plugin's
-ID. To run without your plugin, start the server without that ID in `ojp.plugins`.
+This sample waits 5 ms before passing each request along. That artificial delay makes the added
+latency visible in the benchmark output; it is not a model of real plugin work. To measure your
+plugin instead, put its JAR in the server's `ojp.libs.path` directory and replace `bench-delay`
+with your plugin's ID. Run once without that ID and once with it selected.
 
-Run the client in a separate process. Use this same command and the same SQL for both server runs:
+Run the client in a separate process against each server, using the same command and SQL:
 
 ```bash
 java -cp "target/extension-benchmark/classes:ojp-jdbc-driver/target/ojp-jdbc-driver-${VERSION}.jar:target/extension-benchmark/slf4j-api-2.0.20.jar" \
   JdbcBenchmark 'jdbc:ojp[localhost:1059]_h2:mem:bench;DB_CLOSE_DELAY=-1' 8 30 120 true
 ```
+
+For example, the run without `-Dojp.plugins=bench-delay` should have lower latency than the run
+with it. The benchmark reports successful requests, throughput and p50/p95/p99 latency for each
+run; with this sample, latency should increase by about 5 ms per request. Treat that as a check
+that the comparison is wired correctly, not as a performance result for your plugin.
 
 The five client arguments are:
 
@@ -83,11 +88,11 @@ Keep these arguments and the SQL the same when comparing server profiles. Set
 
 For plugins that inspect metadata before a session starts, run with `reconnect=true` so each
 operation opens a fresh session; also run `reconnect=false` to measure long-lived sessions.
-Reconnect latency includes opening and closing the connection. The client reports successful and
-failed requests, throughput, and p50/p95/p99 latency for up to one million samples.
+Reconnect latency includes opening and closing the connection. The client retains up to one
+million latency samples.
 
-For workloads closer to production, use STRESSAR or the workload harness in the performance
-engineering guide.
+For workloads closer to production, use [STRESSAR](https://github.com/rrobetti/stressar) or the
+workload harness in the performance engineering guide.
 
 Measure CPU and peak memory (RSS) by starting each server with `/usr/bin/time -v` and saving its
 output. To measure allocations and garbage collection, add
@@ -102,45 +107,6 @@ and total GC pause time must each be no more than 105% of baseline. If run-to-ru
 larger than these limits, the result is inconclusive, not a pass. Set a separate performance
 budget for each active plugin before measuring it.
 
-## Exploratory no-plugin measurements
-
-On 2026-11-30, baseline `173e4752` and extension commit `69bae710` were each run three times,
-alternating on a shared Linux host (AMD EPYC 9V74, two available CPUs, Temurin 25.0.5.1). The
-server and client used separate CPUs. The server used a 256–512 MiB heap, Serial GC, JFR `profile`
-and GC logging. Both used the same JDBC driver and in-memory H2 database. Eight client threads
-used persistent connections and `SELECT 1`; each run had a 10-second warmup and a 30-second
-measurement. No requests failed.
-
-CPU and peak RSS cover the server process, including startup and warmup. Estimated allocation is
-the JFR allocation-sample weight divided by process runtime; it is not an exact count. GC counts
-and pause totals cover the server's full lifetime.
-
-| Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
-| --- | ---: | --- | ---: | ---: | ---: | --- |
-| Baseline 1 | 5839.87 | 1.057 / 3.528 / 6.801 | 90.7% | 339.3 | 196.7 | 146 / 1041.5 |
-| No plugins 1 | 5673.13 | 1.066 / 3.727 / 7.067 | 91.5% | 322.0 | 197.6 | 141 / 933.3 |
-| Baseline 2 | 5946.53 | 1.081 / 3.120 / 6.444 | 91.1% | 344.2 | 201.2 | 148 / 946.1 |
-| No plugins 2 | 5533.20 | 1.116 / 3.645 / 7.229 | 92.1% | 322.6 | 190.9 | 139 / 921.7 |
-| Baseline 3 | 5621.70 | 1.089 / 3.658 / 7.839 | 87.7% | 331.8 | 189.1 | 139 / 947.6 |
-| No plugins 3 | 5823.57 | 1.081 / 3.323 / 6.745 | 91.8% | 323.9 | 199.1 | 146 / 962.0 |
-
-These results are **inconclusive**, not acceptance results. The host was shared, the runs were
-shorter than the protocol above, and baseline p95 and p99 varied by more than 5% between runs.
-
-## Longer shared-host measurements
-
-The same setup was repeated with a 30-second warmup and 120-second measurement per run. All
-requests succeeded. CPU, RSS, allocation and GC measurements use the same definitions as above.
-
-| Run | Requests/s | p50 / p95 / p99 ms | CPU | Peak RSS MiB | Estimated allocation MiB/s | GC pauses / ms |
-| --- | ---: | --- | ---: | ---: | ---: | --- |
-| Baseline 1 | 6981.83 | 1.012 / 1.423 / 5.025 | 90.9% | 618.9 | 290.0 | 736 / 5889.9 |
-| No plugins 1 | 6693.73 | 1.040 / 1.506 / 5.485 | 92.4% | 603.6 | 278.9 | 704 / 6051.1 |
-| Baseline 2 | 6881.10 | 1.047 / 1.467 / 4.650 | 93.2% | 604.0 | 287.0 | 729 / 5771.0 |
-| No plugins 2 | 7033.76 | 1.025 / 1.429 / 4.357 | 94.5% | 601.4 | 296.5 | 748 / 6572.1 |
-| Baseline 3 | 7054.32 | 1.024 / 1.421 / 4.103 | 94.0% | 612.5 | 288.7 | 734 / 6692.0 |
-| No plugins 3 | 6887.75 | 1.044 / 1.451 / 4.517 | 94.2% | 596.8 | 287.3 | 724 / 6281.5 |
-
-These results are also **inconclusive**: baseline p99 varied by more than 20%, and the host was
-shared. Active interceptors and enhancer profiles have not been measured. Run the protocol on
-dedicated hardware before claiming the performance gate passes.
+Earlier shared-host runs compared the server with no plugins against an older baseline. They did
+not measure an active plugin, and run-to-run variation made them inconclusive, so their tables are
+omitted. Use the procedure above to measure your plugin on dedicated hardware.

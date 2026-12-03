@@ -3936,12 +3936,20 @@ jobs:
               docker run --detach --rm --name ojp-jdbc-l10-oracle --publish 1521:1521 \
                 --env ORACLE_PASSWORD="$database_password" --env APP_USER=testuser \
                 --env APP_USER_PASSWORD="$database_password" gvenzl/oracle-xe:21-full
+              database_ready=false
               for attempt in $(seq 1 90); do
-                if docker exec ojp-jdbc-l10-oracle healthcheck.sh >/dev/null 2>&1; then
+                if docker logs ojp-jdbc-l10-oracle 2>&1 | grep -qF 'DATABASE IS READY TO USE!' &&
+                   docker exec ojp-jdbc-l10-oracle healthcheck.sh >/dev/null 2>&1; then
+                  database_ready=true
                   break
                 fi
                 sleep 5
               done
+              if [ "$database_ready" != true ]; then
+                docker logs ojp-jdbc-l10-oracle
+                echo "Timed out waiting for Oracle initialization"
+                exit 1
+              fi
               docker exec -i ojp-jdbc-l10-oracle sqlplus -s 'sys/testpassword@localhost/XEPDB1 as sysdba' <<'SQL'
               WHENEVER SQLERROR EXIT SQL.SQLCODE
               GRANT SELECT ON sys.dba_pending_transactions TO testuser;

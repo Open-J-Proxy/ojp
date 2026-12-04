@@ -13,16 +13,23 @@ Tested implementation levels
 Reported levels are cumulative: every lower level must pass before a higher
 one is claimed.
 
-* **H2: L4.** L1-L4 unit and real-server integration tests pass. Two-node
-  health selection, recovery detection, session affinity, and XA lifecycle
-  scenarios are also exercised, but L5-L8 are incomplete, so L9 is not
-  claimed.
-* **PostgreSQL: L4.** The shared live suite passes typed CRUD, transactions,
-  savepoints, pagination, and ``RETURNING``. XA lifecycle tests also pass, but
-  L5-L8 are incomplete, so L9 is not claimed.
-* **MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB: not yet
-  certified.** Preliminary MySQL/MariaDB CRUD and transaction checks are not
-  cumulative certification; MySQL XA recovery currently fails.
+| Database | Achieved level |
+|---|---:|
+| H2 | L4 |
+| PostgreSQL | L4 |
+| MySQL | L1 |
+| MariaDB | L1 |
+| Oracle | L1 |
+| SQL Server | L1 |
+| DB2 | L1 |
+| CockroachDB | L1 |
+
+L1 coverage for every listed database exercises connection creation and
+non-pooling, synchronous session termination, closed-connection behavior,
+SELECT/INSERT/UPDATE/DELETE results and row counts, empty results, SQL errors,
+and the required connection/query/update/termination RPCs. H2 and PostgreSQL
+also have the higher-level integration scenarios described below; levels above
+L1 are not claimed for the other databases.
 
 Installation
 ------------
@@ -296,8 +303,22 @@ file-backed database::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-The shared non-H2 backend suite is opt-in through ``OJP_TEST_DATABASE`` and
-``OJP_TEST_DATABASE_URL``. Set ``OJP_TEST_DATABASE_USER`` and
-``OJP_TEST_DATABASE_PASSWORD`` as needed; set ``OJP_TEST_DATABASE_XA=true``
-only when the backend supports XA. The PostgreSQL CI job runs this suite after
-the H2 integration gate succeeds.
+The shared backend suite is opt-in through ``OJP_TEST_DATABASE`` and
+``OJP_TEST_DATABASE_URL``. Set ``OJP_TEST_DATABASE`` to ``h2``, ``postgres``,
+``mysql``, ``mariadb``, ``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``,
+and provide ``OJP_TEST_DATABASE_USER`` and ``OJP_TEST_DATABASE_PASSWORD`` as
+needed. Run the two L1 integration cases once for each backend. For example::
+
+    OJP_TEST_DATABASE=oracle \
+      OJP_TEST_DATABASE_URL=jdbc:oracle:thin:@localhost:1521/XEPDB1 \
+      OJP_TEST_DATABASE_USER=testuser \
+      OJP_TEST_DATABASE_PASSWORD=testpassword \
+      python -m unittest \
+        tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
+        tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
+        -v
+
+For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
+``DB2INST1``. Set ``OJP_TEST_DATABASE_XA=true`` only when the backend supports
+XA. The PostgreSQL CI job runs the full shared backend suite after the H2
+integration gate succeeds.

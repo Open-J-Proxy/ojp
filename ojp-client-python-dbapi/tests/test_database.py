@@ -1,4 +1,4 @@
-"""Opt-in database integration tests shared by non-H2 backend jobs."""
+"""Opt-in real-server integration tests shared across database backends."""
 
 from contextlib import contextmanager
 from datetime import date
@@ -6,12 +6,31 @@ from decimal import Decimal
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 import uuid
 
+import grpc
 import ojp
 
 
 _DATABASE = os.environ.get("OJP_TEST_DATABASE", "").lower()
+
+
+class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
+    def __init__(self):
+        self.methods = set()
+        self.terminated_sessions = []
+
+    def intercept_unary_unary(self, continuation, details, request):
+        method = details.method.rsplit("/", 1)[-1]
+        self.methods.add(method)
+        if method == "terminateSession":
+            self.terminated_sessions.append(request.sessionUUID)
+        return continuation(details, request)
+
+    def intercept_unary_stream(self, continuation, details, request):
+        self.methods.add(details.method.rsplit("/", 1)[-1])
+        return continuation(details, request)
 
 
 @unittest.skipUnless(_DATABASE, "set OJP_TEST_DATABASE to run backend integration tests")
@@ -40,12 +59,26 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.url, self.user, self.password, endpoint=self.endpoint, **tls, **kwargs,
         )
 
+    def scalar_query(self):
+        if _DATABASE == "oracle":
+            return "SELECT 1 FROM DUAL"
+        if _DATABASE == "db2":
+            return "VALUES 1"
+        return "SELECT 1"
+
     @contextmanager
     def table(self):
-        name = "PY_DBAPI_" + uuid.uuid4().hex.upper()
+        name = "PY_L1_" + uuid.uuid4().hex[:12].upper()
+        if _DATABASE == "db2":
+            schema = os.environ.get("OJP_TEST_DATABASE_SCHEMA", "DB2INST1")
+            if not schema or not schema[0].isalpha() or not all(
+                character.isalnum() or character == "_" for character in schema
+            ):
+                raise ValueError("OJP_TEST_DATABASE_SCHEMA must be a SQL identifier")
+            name = f"{schema}.{name}"
         with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             cursor.execute(
-                f"CREATE TABLE {name} (id INTEGER PRIMARY KEY, label VARCHAR(100), "
+                f"CREATE TABLE {name} (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL, "
                 "amount DECIMAL(20,5), created DATE)",
             )
         try:
@@ -53,6 +86,111 @@ class DatabaseIntegrationTests(unittest.TestCase):
         finally:
             with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
                 cursor.execute(f"DROP TABLE {name}")
+
+    def test_l1_connection_factory_termination_and_closed_state(self):
+        recorder = RPCRecorder()
+        original_insecure_channel = grpc.insecure_channel
+        original_secure_channel = grpc.secure_channel
+
+        def insecure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_insecure_channel(*args, **kwargs), recorder)
+
+        def secure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_secure_channel(*args, **kwargs), recorder)
+
+        with patch("ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory), patch(
+            "ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory,
+        ):
+            first = self.connect(autocommit=True)
+            second = None
+            try:
+                second = self.connect(autocommit=True)
+                for connection in (first, second):
+                    with connection.cursor() as cursor:
+                        cursor.execute(self.scalar_query())
+                        self.assertEqual(cursor.fetchone(), (1,))
+                self.assertIsNot(first, second, "connect() must return distinct virtual connections")
+                self.assertNotEqual(
+                    first._session.sessionUUID,
+                    second._session.sessionUUID,
+                    "separate virtual connections must have separate server sessions",
+                )
+                cursor = first.cursor()
+                first_session = first._session.sessionUUID
+                first.close()
+                self.assertIn(
+                    first_session,
+                    recorder.terminated_sessions,
+                    "close() must synchronously terminate the server session",
+                )
+                first.close()
+                self.assertTrue(first.closed)
+                self.assertTrue(cursor.closed, "closing a connection must invalidate its cursors")
+                with self.assertRaises(ojp.InterfaceError):
+                    first.cursor()
+                with self.assertRaises(ojp.InterfaceError):
+                    cursor.execute("SELECT 1")
+            finally:
+                first.close()
+                if second is not None:
+                    second.close()
+            self.assertIn("connect", recorder.methods)
+            self.assertIn("terminateSession", recorder.methods)
+
+    def test_l1_public_crud_empty_result_sql_error_and_rpc_path(self):
+        recorder = RPCRecorder()
+        original_insecure_channel = grpc.insecure_channel
+        original_secure_channel = grpc.secure_channel
+
+        def insecure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_insecure_channel(*args, **kwargs), recorder)
+
+        def secure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_secure_channel(*args, **kwargs), recorder)
+
+        channel_patches = (
+            patch("ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory),
+            patch("ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory),
+        )
+        with self.table() as table, channel_patches[0], channel_patches[1]:
+            with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
+                cursor.execute(self.scalar_query())
+                self.assertEqual(cursor.fetchone(), (1,))
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "first"))
+                self.assertEqual(cursor.rowcount, 1)
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "second"))
+                self.assertEqual(cursor.rowcount, 1)
+
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.rowcount, 2)
+                self.assertEqual(cursor.fetchall(), [(1, "first"), (2, "second")])
+
+                cursor.execute(f"UPDATE {table} SET label=? WHERE id=?", ("updated", 1))
+                self.assertEqual(cursor.rowcount, 1)
+                cursor.execute(f"SELECT id, label FROM {table} WHERE id=1")
+                self.assertEqual(cursor.fetchall(), [(1, "updated")])
+                cursor.execute(f"DELETE FROM {table} WHERE id=?", (2,))
+                self.assertEqual(cursor.rowcount, 1)
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [(1, "updated")])
+                cursor.execute(f"DELETE FROM {table} WHERE id=?", (99,))
+                self.assertEqual(cursor.rowcount, 0)
+
+                cursor.execute(f"SELECT id, label FROM {table} WHERE id < 0")
+                self.assertEqual(cursor.rowcount, 0)
+                self.assertEqual(cursor.description[0][0].upper(), "ID")
+                self.assertEqual(cursor.fetchall(), [])
+
+                with self.assertRaises(ojp.DatabaseError) as caught:
+                    cursor.execute(f"SELECT * FROM {table}_MISSING")
+                self.assertTrue(str(caught.exception), "SQL failures must retain a diagnostic")
+                self.assertTrue(caught.exception.sqlstate, "SQL failures must retain SQLSTATE")
+
+            self.assertTrue(
+                {"connect", "executeQuery", "executeUpdate", "terminateSession"} <= recorder.methods,
+                f"required L1 RPCs were not observed: {recorder.methods}",
+            )
 
     def test_typed_parameters_transactions_and_savepoints(self):
         with self.table() as table:

@@ -150,7 +150,22 @@ jobs:
           cache: maven
 
       - name: Build OJP Server and dependencies
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: |
+          log_file=$(mktemp "$RUNNER_TEMP/maven-build.XXXXXX")
+          trap 'rm -f "$log_file"' EXIT
+          retry_options=()
+          for attempt in 1 2 3; do
+            if mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true "${retry_options[@]}" 2>&1 | tee "$log_file"; then
+              exit 0
+            fi
+            if ! grep -Eq 'Could not transfer artifact .*status code: 429' "$log_file" || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 60))
+            echo "Maven download was rate-limited; retrying in ${delay}s."
+            sleep "$delay"
+            retry_options=(-U)
+          done
 
       - name: Verify executable server artifacts
         timeout-minutes: 3

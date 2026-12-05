@@ -79,6 +79,7 @@ jobs:
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java_build == 'true' }}
     env:
       JAVA_MODULES: ${{ needs.detect-changes.outputs.java_modules }}
+      BUILD_SERVER_JAR: ${{ needs.detect-changes.outputs.java }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -90,13 +91,32 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # Also builds ojp-server when Java integration suites run, so the image
+      # job reuses this JAR instead of resolving the reactor a second time.
       - name: Install selected reactor and dependencies
         run: |
           test -n "$JAVA_MODULES"
-          mvn clean install -pl "$JAVA_MODULES" -am -DskipTests -Dgpg.skip=true
+          build_modules="$JAVA_MODULES"
+          if [ "$BUILD_SERVER_JAR" = "true" ]; then
+            build_modules="$build_modules,ojp-server"
+          fi
+          bash scripts/mvn-with-rate-limit-retry.sh clean install -pl "$build_modules" -am -DskipTests -Dgpg.skip=true
 
       - name: Verify selected modules only
-        run: mvn verify -pl "$JAVA_MODULES" -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh verify -pl "$JAVA_MODULES" -Dgpg.skip=true
+
+      - name: Upload OJP Server JAR
+        if: ${{ env.BUILD_SERVER_JAR == 'true' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-jar
+          path: |
+            ojp-server/target/ojp-server-*.jar
+            !ojp-server/target/ojp-server-*-sources.jar
+            !ojp-server/target/ojp-server-*-javadoc.jar
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
 
   # ===========================================================================
   # JOB 0: Resolve OJP image tag
@@ -114,6 +134,7 @@ jobs:
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' }}
     outputs:
       ojp_image: ${{ steps.version.outputs.ojp_image }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -129,6 +150,7 @@ jobs:
         id: version
         run: |
           VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "ojp_image=rrobetti/ojp:${VERSION}" >> $GITHUB_OUTPUT
 
   # Build once, then distribute the image to every Java integration matrix.
@@ -149,30 +171,25 @@ jobs:
           distribution: temurin
           cache: maven
 
-      - name: Build OJP Server and dependencies
-        run: |
-          log_file=$(mktemp "$RUNNER_TEMP/maven-build.XXXXXX")
-          trap 'rm -f "$log_file"' EXIT
-          retry_options=()
-          for attempt in 1 2 3; do
-            if mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true "${retry_options[@]}" 2>&1 | tee "$log_file"; then
-              exit 0
-            fi
-            if ! grep -Eq 'Could not transfer artifact .*status code: 429' "$log_file" || [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            delay=$((attempt * 60))
-            echo "Maven download was rate-limited; retrying in ${delay}s."
-            sleep "$delay"
-            retry_options=(-U)
-          done
+      - name: Download OJP Server JAR
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-jar
+          path: ojp-server/target
 
       - name: Verify executable server artifacts
         timeout-minutes: 3
+        env:
+          OJP_VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
-          VERSION=$(timeout 30s mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
           timeout 150s python3 scripts/test-server-artifact.py \
-              "ojp-server/target/ojp-server-${VERSION}.jar"
+              "ojp-server/target/ojp-server-${OJP_VERSION}.jar"
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-server/ojp-libs
+          key: jdbc-drivers-image-${{ hashFiles('ojp-server/download-drivers.sh') }}-jcc-11.5.9.0-ojdbc11-23.8.0.25.04-mssql-12.8.2.jre11
 
       - name: Download JDBC drivers for all Java integration suites
         run: |
@@ -181,7 +198,12 @@ jobs:
             com.ibm.db2:jcc:11.5.9.0 \
             com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
             com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11; do
-            mvn dependency:copy \
+            IFS=: read -r _ artifact_id version <<< "$artifact"
+            if [ -f "ojp-server/ojp-libs/${artifact_id}-${version}.jar" ]; then
+              echo "Using cached ${artifact_id}-${version}.jar"
+              continue
+            fi
+            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
               -Dartifact="$artifact" \
               -DoutputDirectory=ojp-server/ojp-libs \
               -Dmdep.stripVersion=false
@@ -241,11 +263,11 @@ jobs:
       - name: Validate image variants
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          OJP_VERSION: ${{ needs.resolve-version.outputs.version }}
           BASE_REGISTRY: ${{ steps.base.outputs.registry }}
         run: |
-          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
           python3 scripts/test-image-variants.py "$OJP_IMAGE" "$OJP_IMAGE-full" \
-            "$BASE_REGISTRY/eclipse-temurin:25-jdk-alpine" "ojp-server/target/ojp-server-${VERSION}.jar"
+            "$BASE_REGISTRY/eclipse-temurin:25-jdk-alpine" "ojp-server/target/ojp-server-${OJP_VERSION}.jar"
 
       - name: Save OJP Server Docker image
         env:
@@ -405,6 +427,12 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -485,6 +513,12 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -578,6 +612,12 @@ jobs:
 
       - name: Build OJP server
         run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -2785,6 +2825,12 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -2994,6 +3040,12 @@ jobs:
 
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -3278,6 +3330,12 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -3515,13 +3573,23 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}-mssql-12.8.2.jre11
+
       - name: Download SQL Server JDBC driver
         run: |
           mkdir -p ojp-libs
-          mvn dependency:copy \
-            -Dartifact=com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11 \
-            -DoutputDirectory=ojp-libs \
-            -Dmdep.stripVersion=false
+          if [ -f ojp-libs/mssql-jdbc-12.8.2.jre11.jar ]; then
+            echo "Using cached mssql-jdbc-12.8.2.jre11.jar"
+          else
+            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
+              -Dartifact=com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11 \
+              -DoutputDirectory=ojp-libs \
+              -Dmdep.stripVersion=false
+          fi
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs

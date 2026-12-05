@@ -716,9 +716,22 @@ jobs:
           OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
           OJP_TEST_DATABASE_USER: testuser
           OJP_TEST_DATABASE_PASSWORD: testpassword
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
           OJP_TEST_DATABASE_XA: 'true'
         run: |
           set -o pipefail
+          umask 077
+          python - <<'PY'
+          import csv
+          import os
+          with open(os.environ["OJP_TEST_DATABASE_CSV"], "w", newline="") as fixture:
+              csv.writer(fixture).writerow([
+                  os.environ["OJP_TEST_DATABASE_URL"],
+                  os.environ["OJP_TEST_DATABASE_USER"],
+                  os.environ["OJP_TEST_DATABASE_PASSWORD"],
+              ])
+          PY
+          echo "OJP_TEST_DATABASE_CSV=$OJP_TEST_DATABASE_CSV" >> "$GITHUB_ENV"
           python -m unittest tests.test_database -v 2>&1 | tee /tmp/ojp-python-postgres-tests.log
 
       - name: Generate PostgreSQL mTLS certificates
@@ -770,9 +783,6 @@ jobs:
         working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_DATABASE: postgres
-          OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
-          OJP_TEST_DATABASE_USER: testuser
-          OJP_TEST_DATABASE_PASSWORD: testpassword
           OJP_TEST_DATABASE_XA: 'true'
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_MTLS: 'true'
@@ -797,9 +807,6 @@ jobs:
         working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_DATABASE: postgres
-          OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
-          OJP_TEST_DATABASE_USER: testuser
-          OJP_TEST_DATABASE_PASSWORD: testpassword
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10592
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
@@ -821,9 +828,6 @@ jobs:
         working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_DATABASE: postgres
-          OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
-          OJP_TEST_DATABASE_USER: testuser
-          OJP_TEST_DATABASE_PASSWORD: testpassword
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
           OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem

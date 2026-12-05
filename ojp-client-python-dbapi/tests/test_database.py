@@ -1,10 +1,13 @@
-"""Opt-in real-server integration tests shared across database backends."""
+"""Real-server tests for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB."""
 
 from contextlib import contextmanager
+import csv
 from datetime import date
 from decimal import Decimal
+from functools import wraps
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 import uuid
@@ -14,6 +17,60 @@ import ojp
 
 
 _DATABASE = os.environ.get("OJP_TEST_DATABASE", "").lower()
+
+
+def load_connections(path):
+    with Path(path).open(newline="", encoding="utf-8") as fixture:
+        cases = list(csv.reader(fixture, strict=True))
+    if not cases or any(len(row) != 3 or not row[0].strip() for row in cases):
+        raise ValueError("database CSV must contain nonempty rows of URL,user,password without a header")
+    return cases
+
+
+def for_each_connection(test):
+    @wraps(test)
+    def run(self):
+        for index, case in enumerate(self.cases):
+            with self.subTest(case=index + 1):
+                self.url, self.user, self.password = case
+                test(self)
+    return run
+
+
+class DatabaseFixtureTests(unittest.TestCase):
+    def test_csv_rows_and_quoted_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "connections.csv"
+            path.write_text('"jdbc:h2:mem:a,b",user,\njdbc:h2:mem:c,,\n', encoding="utf-8")
+            self.assertEqual(load_connections(path), [
+                ["jdbc:h2:mem:a,b", "user", ""],
+                ["jdbc:h2:mem:c", "", ""],
+            ])
+
+    def test_invalid_csv_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "connections.csv"
+            for content in ("", "jdbc:h2:mem:a,user\n", ",user,\n", '"unclosed,user,\n'):
+                with self.subTest(content=content):
+                    path.write_text(content, encoding="utf-8")
+                    with self.assertRaises((ValueError, csv.Error)):
+                        load_connections(path)
+
+    def test_each_connection_runs_even_after_a_failure(self):
+        visited = []
+
+        class Scenario(unittest.TestCase):
+            cases = [("first", "", ""), ("second", "", "")]
+
+            @for_each_connection
+            def test_scenario(self):
+                visited.append(self.url)
+                self.assertNotEqual(self.url, "first")
+
+        result = unittest.TestResult()
+        Scenario("test_scenario").run(result)
+        self.assertEqual(visited, ["first", "second"])
+        self.assertEqual(len(result.failures), 1)
 
 
 class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
@@ -37,11 +94,10 @@ class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterc
 class DatabaseIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.url = os.environ.get("OJP_TEST_DATABASE_URL")
-        if not cls.url:
-            raise ValueError("OJP_TEST_DATABASE_URL is required when OJP_TEST_DATABASE is set")
-        cls.user = os.environ.get("OJP_TEST_DATABASE_USER", "")
-        cls.password = os.environ.get("OJP_TEST_DATABASE_PASSWORD", "")
+        path = os.environ.get("OJP_TEST_DATABASE_CSV")
+        if not path:
+            raise ValueError("OJP_TEST_DATABASE_CSV is required when OJP_TEST_DATABASE is set")
+        cls.cases = load_connections(path)
         cls.endpoint = os.environ.get("OJP_TEST_DATABASE_ENDPOINT", "localhost:1059")
 
     def connect(self, **kwargs):
@@ -87,6 +143,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
                 cursor.execute(f"DROP TABLE {name}")
 
+    @for_each_connection
     def test_l1_connection_factory_termination_and_closed_state(self):
         recorder = RPCRecorder()
         original_insecure_channel = grpc.insecure_channel
@@ -137,6 +194,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.assertIn("connect", recorder.methods)
             self.assertIn("terminateSession", recorder.methods)
 
+    @for_each_connection
     def test_l1_public_crud_empty_result_sql_error_and_rpc_path(self):
         recorder = RPCRecorder()
         original_insecure_channel = grpc.insecure_channel
@@ -192,6 +250,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 f"required L1 RPCs were not observed: {recorder.methods}",
             )
 
+    @for_each_connection
     def test_typed_parameters_transactions_and_savepoints(self):
         with self.table() as table:
             with self.connect() as writer, self.connect(autocommit=True) as observer:
@@ -221,6 +280,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     ])
                 writer.rollback()
 
+    @for_each_connection
     def test_pagination_empty_metadata_and_early_cursor_close(self):
         with self.table() as table, self.connect(autocommit=True) as connection:
             with connection.cursor() as cursor:
@@ -244,6 +304,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         _DATABASE in {"postgres", "postgresql", "cockroach", "cockroachdb"},
         "large BYTEA/TEXT test is PostgreSQL-compatible",
     )
+    @for_each_connection
     def test_large_binary_and_unicode_text_values(self):
         table = "PY_DBAPI_LOB_" + uuid.uuid4().hex.upper()
         binary = bytes(range(256)) * 4096
@@ -268,6 +329,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 finally:
                     cursor.execute(f"DROP TABLE {table}")
 
+    @for_each_connection
     def test_multinode_health_selection_and_session_affinity(self):
         endpoints = tuple(self.endpoint.split(","))
         if len(endpoints) < 2:
@@ -297,8 +359,9 @@ class DatabaseIntegrationTests(unittest.TestCase):
 
     @unittest.skipUnless(
         _DATABASE in {"postgres", "postgresql", "cockroach", "cockroachdb", "sqlserver", "db2"},
-        "backend has no configured result-set DML syntax in this shared suite",
+        "result-set DML is configured for PostgreSQL, CockroachDB, SQL Server and DB2",
     )
+    @for_each_connection
     def test_dml_returning_rows(self):
         with self.table() as table, self.connect(autocommit=True) as connection:
             with connection.cursor() as cursor:
@@ -319,6 +382,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         os.environ.get("OJP_TEST_DATABASE_XA", "").lower() == "true",
         "set OJP_TEST_DATABASE_XA=true when the backend supports XA",
     )
+    @for_each_connection
     def test_xa_commit_recovery_and_resource_manager(self):
         with self.table() as table:
             xid = ojp.Xid(11, b"python-database-" + uuid.uuid4().bytes[:8], b"branch")

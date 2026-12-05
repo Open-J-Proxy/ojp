@@ -303,22 +303,31 @@ file-backed database::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-The shared backend suite is opt-in through ``OJP_TEST_DATABASE`` and
-``OJP_TEST_DATABASE_URL``. Set ``OJP_TEST_DATABASE`` to ``h2``, ``postgres``,
+``tests/test_database.py`` contains the L1 connection lifecycle and CRUD tests
+for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB.
+Each test runs for every row in the selected CSV, like the JDBC tests. Enable
+one database at a time by setting ``OJP_TEST_DATABASE`` to ``h2``, ``postgres``,
 ``mysql``, ``mariadb``, ``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``,
-and provide ``OJP_TEST_DATABASE_USER`` and ``OJP_TEST_DATABASE_PASSWORD`` as
-needed. Run the two L1 integration cases once for each backend. For example::
+and set ``OJP_TEST_DATABASE_CSV`` to its fixture file. Each row has exactly
+``URL,user,password`` with no header; quote fields containing commas. Use an
+external file with restricted permissions for credentials, not a committed
+fixture. The OJP server and selected database must be running.
+
+For example, prepare an Oracle CSV with one or more connection rows, then run::
 
     OJP_TEST_DATABASE=oracle \
-      OJP_TEST_DATABASE_URL=jdbc:oracle:thin:@localhost:1521/XEPDB1 \
-      OJP_TEST_DATABASE_USER=testuser \
-      OJP_TEST_DATABASE_PASSWORD=testpassword \
+      OJP_TEST_DATABASE_CSV=/path/to/oracle-connections.csv \
       python -m unittest \
         tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
         tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
         -v
 
+For H2, the existing ``tests/resources/h2.csv`` can also be used as
+``OJP_TEST_DATABASE_CSV``. Set ``OJP_TEST_DATABASE_ENDPOINT`` to override the
+OJP server endpoint (default ``localhost:1059``). The suite fails if the CSV
+is missing, empty or malformed, or if a connection fails.
+
 For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
 ``DB2INST1``. Set ``OJP_TEST_DATABASE_XA=true`` only when the backend supports
-XA. The PostgreSQL CI job runs the full shared backend suite after the H2
+XA. The PostgreSQL CI job runs the full database suite after the H2
 integration gate succeeds.

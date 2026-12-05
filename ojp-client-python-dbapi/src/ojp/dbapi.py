@@ -1,13 +1,15 @@
 """Synchronous DB-API implementation using server-side JDBC execution dispatch."""
 
 from collections.abc import Sequence
-from decimal import Decimal
 import math
 import re
+import threading
 import uuid
 import weakref
+from dataclasses import dataclass
 
 import grpc
+from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from ._proto import StatementService_pb2 as pb
 from ._proto import StatementService_pb2_grpc as rpc
@@ -17,8 +19,27 @@ from .errors import InterfaceError, OperationalError, ProgrammingError, NotSuppo
 _CLIENT_UUID = str(uuid.uuid4())
 _ENDPOINT = re.compile(r"(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]):([0-9]+)\Z")
 _SCALAR_TYPES = {0, 1, 12, -1, -15, -9, -16, -2, -3, -4, -7, 16, -6, 5, 4, -5,
-                 6, 7, 8, 2, 3, 91, 92, 93, 2013, 2014}
+                 6, 7, 8, 2, 3, 91, 92, 93, 2004, 2005, 2011, 2013, 2014}
 _UPDATE_WORDS = {"INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"}
+_ISOLATION_LEVELS = {1, 2, 4, 8}
+_CLOB_PREFIX = "OJP_CLOB_PREFIX:"
+_ENDPOINT_INDEX = 0
+_ENDPOINT_LOCK = threading.Lock()
+
+
+def _parse_endpoints(endpoint: str) -> tuple[str, ...]:
+    if not isinstance(endpoint, str):
+        raise InterfaceError("endpoint must be a comma-separated host:port list")
+    endpoints = tuple(endpoint.split(","))
+    if not endpoints or any(not item for item in endpoints):
+        raise InterfaceError("endpoint must contain one or more host:port entries")
+    if len(set(endpoints)) != len(endpoints):
+        raise InterfaceError("endpoint list must not contain duplicates")
+    for item in endpoints:
+        match = _ENDPOINT.fullmatch(item)
+        if match is None or not 0 < int(match.group(1)) < 65536:
+            raise InterfaceError("each endpoint must be one host:port (IPv6 addresses require brackets)")
+    return endpoints
 
 
 def _sql_route(sql):
@@ -49,8 +70,14 @@ def _sql_route(sql):
     match = re.match(r"[A-Za-z][\w$]*", sql[position:])
     word = match.group().upper() if match else ""
     if word in ("SELECT", "VALUES"):
+        if word == "SELECT" and re.search(
+            r"\bFINAL\s+TABLE\s*\(\s*(?:INSERT|UPDATE|DELETE)\b", sql, re.IGNORECASE,
+        ):
+            return None
         return "query"
     if word in _UPDATE_WORDS:
+        if re.search(r"\b(?:RETURNING|OUTPUT)\b", sql, re.IGNORECASE):
+            return None
         return "update"
     return None
 
@@ -64,23 +91,24 @@ def _configuration(dsn: str, endpoint: str | None) -> tuple[str, str]:
         if separator <= start or separator + 2 == len(dsn):
             raise InterfaceError("expected jdbc:ojp[host:port]_backend_url")
         embedded, backend = dsn[start:separator], dsn[separator + 2:]
-        if "," in embedded:
-            raise NotSupportedError("only one OJP endpoint is supported")
         endpoint = endpoint if endpoint is not None else embedded
         dsn = backend if backend.startswith("jdbc:") else "jdbc:" + backend
     if not dsn.startswith("jdbc:") or dsn == "jdbc:":
         raise InterfaceError("backend URL must start with jdbc:")
     endpoint = "localhost:1059" if endpoint is None else endpoint
-    match = _ENDPOINT.fullmatch(endpoint) if isinstance(endpoint, str) else None
-    if match is None or not 0 < int(match.group(1)) < 65536:
-        raise InterfaceError("endpoint must be one host:port (IPv6 addresses require brackets)")
+    if not isinstance(endpoint, str):
+        raise InterfaceError("endpoint must be a comma-separated host:port list")
+    _parse_endpoints(endpoint)
     return dsn, endpoint
 
 
 def connect(dsn: str, user: str = "", password: str = "", *,
             endpoint: str | None = None, timeout: float = 30.0,
-            autocommit: bool = False) -> "Connection":
-    """Connect to one plaintext OJP endpoint; manual commit is the default."""
+            autocommit: bool = False, xa: bool = False,
+            root_certificates: bytes | None = None,
+            client_certificate: bytes | None = None,
+            client_key: bytes | None = None) -> "Connection":
+    """Connect to OJP; manual commit is the default."""
     dsn, endpoint = _configuration(dsn, endpoint)
     if not isinstance(user, str) or not isinstance(password, str):
         raise InterfaceError("user and password must be strings")
@@ -88,36 +116,98 @@ def connect(dsn: str, user: str = "", password: str = "", *,
         raise InterfaceError("timeout must be a positive finite number of seconds")
     if not isinstance(autocommit, bool):
         raise InterfaceError("autocommit must be a bool")
-    return Connection(dsn, user, password, endpoint, float(timeout), autocommit)
+    if not isinstance(xa, bool):
+        raise InterfaceError("xa must be a bool")
+    if root_certificates is not None and not isinstance(root_certificates, bytes):
+        raise InterfaceError("root_certificates must be bytes or None")
+    if (client_certificate is None) != (client_key is None):
+        raise InterfaceError("client_certificate and client_key must be provided together")
+    if client_certificate is not None and not isinstance(client_certificate, bytes):
+        raise InterfaceError("client_certificate must be bytes")
+    if client_key is not None and not isinstance(client_key, bytes):
+        raise InterfaceError("client_key must be bytes")
+    endpoints = _parse_endpoints(endpoint)
+    return Connection(
+        dsn, user, password, endpoints, float(timeout), autocommit, xa,
+        root_certificates, client_certificate, client_key,
+    )
 
 
 class Connection:
     """A logical connection. Connections and their cursors must not be shared between threads."""
 
-    def __init__(self, dsn, user, password, endpoint, timeout, autocommit):
+    def __init__(self, dsn, user, password, endpoint, timeout, autocommit, xa=False,
+                 root_certificates=None, client_certificate=None, client_key=None):
+        global _ENDPOINT_INDEX
         self._closed = False
         self._autocommit = autocommit
+        self._is_xa = xa
+        self._has_hydrated_clob = False
         self._transaction = False
         self._timeout = timeout
         self._cursors = weakref.WeakSet()
-        self._channel = grpc.insecure_channel(endpoint, options=[
+        self._endpoints = tuple(endpoint)
+        if not self._endpoints:
+            raise InterfaceError("at least one OJP endpoint is required")
+        with _ENDPOINT_LOCK:
+            preferred_index = _ENDPOINT_INDEX % len(self._endpoints)
+            _ENDPOINT_INDEX += 1
+        self._channels = {}
+        self._stubs = {}
+        options = [
             ("grpc.max_receive_message_length", 16 * 1024 * 1024),
-        ])
-        self._stub = rpc.StatementServiceStub(self._channel)
+            ("grpc.max_send_message_length", 16 * 1024 * 1024),
+        ]
+        credentials = None
+        if root_certificates is not None or client_certificate is not None:
+            credentials = grpc.ssl_channel_credentials(
+                root_certificates=root_certificates,
+                private_key=client_key,
+                certificate_chain=client_certificate,
+            )
+        for server_endpoint in self._endpoints:
+            channel = (
+                grpc.insecure_channel(server_endpoint, options=options)
+                if credentials is None
+                else grpc.secure_channel(server_endpoint, credentials, options=options)
+            )
+            self._channels[server_endpoint] = channel
+            self._stubs[server_endpoint] = rpc.StatementServiceStub(channel)
+        self._healthy_endpoints = self._probe_endpoints()
+        candidates = self._healthy_endpoints or self._endpoints
+        self._endpoint = candidates[preferred_index % len(candidates)]
+        self._channel = self._channels[self._endpoint]
+        self._stub = self._stubs[self._endpoint]
         self._session = pb.SessionInfo()
         try:
             details = pb.ConnectionDetails(
                 url=dsn, user=user, clientUUID=_CLIENT_UUID,
-                serverEndpoints=[endpoint], isXA=False,
+                serverEndpoints=self._endpoints, isXA=xa,
             )
             setattr(details, "password", password)
-            self._invoke(self._stub.connect, details)
+            self._details = details
+            self._invoke("connect", details)
             if not self._session.connHash:
                 raise OperationalError("server returned an empty connection identifier")
         except BaseException:
-            self._channel.close()
+            for channel in self._channels.values():
+                channel.close()
             self._closed = True
             raise
+
+    def _probe_endpoints(self) -> tuple[str, ...]:
+        healthy = []
+        request = health_pb2.HealthCheckRequest(service="")
+        for endpoint, channel in self._channels.items():
+            try:
+                response = health_pb2_grpc.HealthStub(channel).Check(
+                    request, timeout=min(self._timeout, 1.0),
+                )
+            except grpc.RpcError:
+                continue
+            if response.status == health_pb2.HealthCheckResponse.SERVING:
+                healthy.append(endpoint)
+        return tuple(healthy)
 
     @property
     def closed(self) -> bool:
@@ -132,27 +222,73 @@ class Connection:
         if self._closed:
             raise InterfaceError("connection is closed")
 
+    def _route_endpoint(self, session=None):
+        target = session.targetServer if session is not None else ""
+        if target in self._stubs:
+            return target
+        return self._endpoint
+
+    def _stub_for_session(self, session=None):
+        return self._stubs[self._route_endpoint(session)]
+
     def _invoke(self, method, request):
         self._check()
+        session = request if isinstance(request, pb.SessionInfo) else getattr(request, "session", None)
+        if not isinstance(method, str):
+            try:
+                response = method(request, timeout=self._timeout)
+            except grpc.RpcError as error:
+                raise from_rpc(error) from error
+            self._apply_response(response)
+            return response
+        endpoint = self._route_endpoint(session)
+        candidates = [endpoint]
+        if method == "connect":
+            candidates.extend(item for item in self._endpoints if item != endpoint)
+        last_error = None
+        for candidate in candidates:
+            try:
+                response = getattr(self._stubs[candidate], method)(request, timeout=self._timeout)
+            except grpc.RpcError as error:
+                last_error = error
+                if method != "connect" or error.code() not in (
+                    grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED,
+                ):
+                    raise from_rpc(error) from error
+                continue
+            self._apply_response(response, candidate)
+            return response
+        raise from_rpc(last_error) from last_error
+
+    def _reconnect(self, endpoint: str) -> None:
+        if self._is_xa:
+            raise NotSupportedError("XA sessions cannot be recreated on another endpoint")
         try:
-            response = method(request, timeout=self._timeout)
+            response = self._stubs[endpoint].connect(self._details, timeout=self._timeout)
         except grpc.RpcError as error:
             raise from_rpc(error) from error
-        self._apply_response(response)
-        return response
+        self._apply_response(response, endpoint)
 
-    def _apply_response(self, response):
+    def _apply_response(self, response, endpoint=None):
         if isinstance(response, pb.SessionInfo):
             self._session.CopyFrom(response)
         elif hasattr(response, "session") and response.HasField("session"):
             self._session.CopyFrom(response.session)
+        stubs = getattr(self, "_stubs", {})
+        if self._session.targetServer in stubs:
+            self._endpoint = self._session.targetServer
+        elif endpoint in stubs:
+            self._endpoint = endpoint
+        if getattr(self, "_endpoint", None) in stubs:
+            self._stub = self._stubs[self._endpoint]
+            self._channel = self._channels[self._endpoint]
 
     def _call(self, resource, resource_uuid, call_type, name="", params=(), *,
               next_call=None, properties=()):
         target = pb.TargetCall(callType=call_type, resourceName=name, params=params)
         if next_call is not None:
             target.nextCall.CopyFrom(next_call)
-        return self._invoke(self._stub.callResource, pb.CallResourceRequest(
+        return self._invoke("callResource", pb.CallResourceRequest(
             session=self._session, resourceType=resource, resourceUUID=resource_uuid,
             target=target, properties=properties,
         ))
@@ -163,9 +299,38 @@ class Connection:
             raise OperationalError("server returned an invalid scalar response")
         return decode(response.values[0])
 
+    def _hydrate_clob(self, reference: str) -> str:
+        identifier = reference[len(_CLOB_PREFIX):]
+        if not identifier:
+            raise OperationalError("server returned an empty CLOB reference")
+        length = self._scalar(pb.RES_LOB, identifier, pb.CALL_LENGTH)
+        if isinstance(length, bool) or not isinstance(length, int) or length < 0 or length >= 2**31:
+            raise NotSupportedError("CLOB is too large to materialize as a Python string")
+        request = pb.ReadLobRequest(
+            lobReference=pb.LobReference(
+                session=self._session, uuid=identifier, lobType=pb.LT_CLOB,
+            ),
+            position=1,
+            length=length,
+        )
+        chunks = []
+        try:
+            endpoint = self._route_endpoint(self._session)
+            for block in self._stub_for_session(self._session).readLob(request, timeout=self._timeout):
+                self._apply_response(block, endpoint)
+                chunks.append(block.data)
+        except grpc.RpcError as error:
+            raise from_rpc(error) from error
+        try:
+            return b"".join(chunks).decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise OperationalError("server returned invalid UTF-8 CLOB data") from error
+
     def _begin(self):
+        if self._is_xa:
+            return
         if not self._autocommit and not self._transaction:
-            self._invoke(self._stub.startTransaction, self._session)
+            self._invoke("startTransaction", self._session)
             self._transaction = True
         elif self._autocommit and not self._session.sessionUUID:
             # Acquire the session before prepare can fail, so even a first invalid
@@ -182,14 +347,165 @@ class Connection:
     def commit(self) -> None:
         self._check()
         if self._transaction:
-            self._invoke(self._stub.commitTransaction, self._session)
+            self._invoke("commitTransaction", self._session)
             self._transaction = False
 
     def rollback(self) -> None:
         self._check()
         if self._transaction:
-            self._invoke(self._stub.rollbackTransaction, self._session)
+            self._invoke("rollbackTransaction", self._session)
             self._transaction = False
+
+    @property
+    def is_xa(self) -> bool:
+        return self._is_xa
+
+    def _check_xa(self):
+        self._check()
+        if not self._is_xa:
+            raise ProgrammingError("XA operations require connect(..., xa=True)")
+
+    @staticmethod
+    def _xid_proto(xid: "Xid"):
+        if not isinstance(xid, Xid):
+            raise ProgrammingError("xid must be an ojp.Xid")
+        return pb.XidProto(
+            formatId=xid.format_id,
+            globalTransactionId=xid.global_transaction_id,
+            branchQualifier=xid.branch_qualifier,
+        )
+
+    @staticmethod
+    def _check_xa_response(response):
+        if not response.success:
+            raise OperationalError(response.message or "XA operation failed")
+
+    def xa_start(self, xid: "Xid", flags: int = 0) -> None:
+        self._check_xa()
+        response = self._invoke("xaStart", pb.XaStartRequest(
+            session=self._session, xid=self._xid_proto(xid), flags=flags,
+        ))
+        self._check_xa_response(response)
+
+    def xa_end(self, xid: "Xid", flags: int = 0) -> None:
+        self._check_xa()
+        response = self._invoke("xaEnd", pb.XaEndRequest(
+            session=self._session, xid=self._xid_proto(xid), flags=flags,
+        ))
+        self._check_xa_response(response)
+
+    def xa_prepare(self, xid: "Xid") -> int:
+        self._check_xa()
+        response = self._invoke("xaPrepare", pb.XaPrepareRequest(
+            session=self._session, xid=self._xid_proto(xid),
+        ))
+        return response.result
+
+    def xa_commit(self, xid: "Xid", one_phase: bool = False) -> None:
+        self._check_xa()
+        if not isinstance(one_phase, bool):
+            raise ProgrammingError("one_phase must be a bool")
+        response = self._invoke("xaCommit", pb.XaCommitRequest(
+            session=self._session, xid=self._xid_proto(xid), onePhase=one_phase,
+        ))
+        self._check_xa_response(response)
+
+    def xa_rollback(self, xid: "Xid") -> None:
+        self._check_xa()
+        response = self._invoke("xaRollback", pb.XaRollbackRequest(
+            session=self._session, xid=self._xid_proto(xid),
+        ))
+        self._check_xa_response(response)
+
+    def xa_recover(self, flag: int = 0) -> tuple["Xid", ...]:
+        self._check_xa()
+        response = self._invoke("xaRecover", pb.XaRecoverRequest(
+            session=self._session, flag=flag,
+        ))
+        return tuple(Xid(item.formatId, item.globalTransactionId, item.branchQualifier)
+                     for item in response.xids)
+
+    def xa_forget(self, xid: "Xid") -> None:
+        self._check_xa()
+        response = self._invoke("xaForget", pb.XaForgetRequest(
+            session=self._session, xid=self._xid_proto(xid),
+        ))
+        self._check_xa_response(response)
+
+    def xa_set_transaction_timeout(self, seconds: int) -> bool:
+        self._check_xa()
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0:
+            raise ProgrammingError("XA timeout must be a nonnegative integer")
+        response = self._invoke("xaSetTransactionTimeout",
+                                pb.XaSetTransactionTimeoutRequest(
+                                    session=self._session, seconds=seconds,
+                                ))
+        return response.success
+
+    def xa_get_transaction_timeout(self) -> int:
+        self._check_xa()
+        response = self._invoke("xaGetTransactionTimeout",
+                                pb.XaGetTransactionTimeoutRequest(session=self._session))
+        return response.seconds
+
+    def xa_is_same_rm(self, other: "Connection") -> bool:
+        self._check_xa()
+        if not isinstance(other, Connection) or not other._is_xa:
+            raise ProgrammingError("resource manager comparison requires another XA connection")
+        other._check()
+        response = self._invoke("xaIsSameRM", pb.XaIsSameRMRequest(
+            session1=self._session, session2=other._session,
+        ))
+        return response.isSame
+
+    def set_transaction_isolation(self, level: int) -> None:
+        self._check()
+        if isinstance(level, bool) or not isinstance(level, int) or level not in _ISOLATION_LEVELS:
+            raise ProgrammingError("unsupported transaction isolation level")
+        self._call(
+            pb.RES_CONNECTION, "", pb.CALL_SET, "TransactionIsolation",
+            [pb.ParameterValue(int_value=level)],
+        )
+
+    def get_transaction_isolation(self) -> int:
+        self._check()
+        return self._scalar(pb.RES_CONNECTION, "", pb.CALL_GET, "TransactionIsolation")
+
+    def savepoint(self, name: str | None = None) -> "Savepoint":
+        self._check()
+        if name is not None and not isinstance(name, str):
+            raise ProgrammingError("savepoint name must be a string or None")
+        response = self._call(
+            pb.RES_CONNECTION, "", pb.CALL_SET, "Savepoint",
+            [] if name is None else [pb.ParameterValue(string_value=name)],
+        )
+        if len(response.values) != 1:
+            raise OperationalError("server returned an empty savepoint identifier")
+        identifier = decode(response.values[0])
+        if not isinstance(identifier, str) or not identifier:
+            raise OperationalError("server returned an invalid savepoint identifier")
+        return Savepoint(self, identifier)
+
+    def rollback_to(self, savepoint: "Savepoint") -> None:
+        self._check_savepoint(savepoint)
+        self._call(
+            pb.RES_CONNECTION, "", pb.CALL_ROLLBACK, "",
+            [pb.ParameterValue(string_value=savepoint._identifier)],
+        )
+
+    def release_savepoint(self, savepoint: "Savepoint") -> None:
+        self._check_savepoint(savepoint)
+        self._call(
+            pb.RES_CONNECTION, "", pb.CALL_RELEASE, "Savepoint",
+            [pb.ParameterValue(string_value=savepoint._identifier)],
+        )
+        savepoint._released = True
+
+    def _check_savepoint(self, savepoint):
+        if not isinstance(savepoint, Savepoint) or savepoint._connection is not self:
+            raise ProgrammingError("savepoint belongs to a different connection")
+        if savepoint._released:
+            raise ProgrammingError("savepoint has already been released")
 
     def close(self) -> None:
         """Idempotent; roll back outstanding work, terminate the session, close the channel."""
@@ -202,7 +518,7 @@ class Connection:
             except Exception as error:
                 failure = error
             try:
-                self._invoke(self._stub.terminateSession, self._session)
+                self._invoke("terminateSession", self._session)
             except Exception as error:
                 if failure is None:
                     failure = error
@@ -210,7 +526,8 @@ class Connection:
             self._closed = True
             for cursor in list(self._cursors):
                 cursor._invalidate()
-            self._channel.close()
+            for channel in self._channels.values():
+                channel.close()
         if failure is not None:
             raise failure
 
@@ -294,7 +611,11 @@ class Cursor:
             if decode(response.values[0]) != len(bindings):
                 raise ProgrammingError("parameter count does not match SQL placeholders")
             typed_parameters = [
-                pb.ParameterProto(index=index, type=getattr(pb, "PT_" + setter.upper()), values=values)
+                pb.ParameterProto(
+                    index=index,
+                    type=pb.PT_BIG_DECIMAL if setter == "BigDecimal" else getattr(pb, "PT_" + setter.upper()),
+                    values=values,
+                )
                 for index, (setter, values) in enumerate(bindings, 1)
             ]
             request = pb.StatementRequest(
@@ -302,58 +623,120 @@ class Cursor:
                 parameters=typed_parameters,
             )
             route = _sql_route(operation)
+            if connection._has_hydrated_clob and route == "update":
+                route = None
             if route == "query":
                 streamed_query = True
                 request.ClearField("statementUUID")
                 buffered = []
                 stream = None
-                try:
-                    stream = connection._stub.executeQuery(request, timeout=connection._timeout)
+
+                def receive(stream, endpoint):
                     for block in stream:
-                        connection._apply_response(block)
+                        connection._apply_response(block, endpoint)
                         if block.WhichOneof("result") != "query_result":
                             raise OperationalError("server returned a non-query stream block")
                         identifier = block.query_result.resultSetUUID
                         if not identifier or (result_uuid and result_uuid != identifier):
                             raise OperationalError("server returned inconsistent result set identifiers")
-                        result_uuid = identifier
+                        result_uuid_holder[0] = identifier
                         if block.flag:
                             raise NotSupportedError(f"unsupported query stream mode: {block.flag}")
                         buffered.extend(block.query_result.rows)
+
+                result_uuid_holder = [result_uuid]
+                try:
+                    endpoint = connection._route_endpoint(connection._session)
+                    stream = connection._stub_for_session(connection._session).executeQuery(
+                        request, timeout=connection._timeout,
+                    )
+                    receive(stream, endpoint)
                 except grpc.RpcError as error:
-                    raise from_rpc(error) from error
+                    if (error.code() != grpc.StatusCode.NOT_FOUND or buffered or
+                            connection._session.sessionUUID or connection._session.targetServer or
+                            connection._is_xa):
+                        raise from_rpc(error) from error
+                    last_error = error
+                    for candidate in connection._endpoints:
+                        if candidate == endpoint:
+                            continue
+                        try:
+                            connection._reconnect(candidate)
+                            request.session.CopyFrom(connection._session)
+                            endpoint = candidate
+                            stream = connection._stub_for_session(connection._session).executeQuery(
+                                request, timeout=connection._timeout,
+                            )
+                            receive(stream, endpoint)
+                            last_error = None
+                            break
+                        except grpc.RpcError as retry_error:
+                            last_error = retry_error
+                            if retry_error.code() != grpc.StatusCode.NOT_FOUND:
+                                raise from_rpc(retry_error) from retry_error
+                    if last_error is not None:
+                        raise from_rpc(last_error) from last_error
                 finally:
                     if stream is not None:
                         stream.cancel()
+                result_uuid = result_uuid_holder[0]
                 if not result_uuid:
                     raise OperationalError("server returned an empty query stream")
                 codes = self._read_description(result_uuid)
-                rows = []
-                for row in buffered:
-                    if len(row.columns) != len(codes):
-                        raise OperationalError("server returned an invalid row width")
-                    rows.append(tuple(decode_column(value, code) for value, code in zip(row.columns, codes)))
-                self._rows = rows
-                self.rowcount = len(rows)
+                self._buffer_rows(buffered, codes)
+                self.rowcount = len(self._rows)
                 return self
             if route == "update":
-                response = connection._invoke(connection._stub.executeUpdate, request)
-                if response.WhichOneof("result") != "int_value":
-                    raise OperationalError("server returned an invalid update count")
-                self.rowcount = response.int_value
+                response = connection._invoke("executeUpdate", request)
+                result_kind = response.WhichOneof("result")
+                if result_kind == "int_value":
+                    self.rowcount = response.int_value
+                elif result_kind == "query_result":
+                    result_uuid = response.query_result.resultSetUUID
+                    if not result_uuid:
+                        raise OperationalError("server returned an empty update result set")
+                    codes = self._read_description(result_uuid)
+                    rows = list(response.query_result.rows)
+                    finished = "RESULT_SET_LAST_BLOCK" in response.flag
+                    while not finished:
+                        page = connection._invoke("fetchNextRows", pb.ResultSetFetchRequest(
+                            session=connection._session,
+                            resultSetUUID=result_uuid,
+                            size=100,
+                        ))
+                        if page.WhichOneof("result") != "query_result":
+                            raise OperationalError("server returned an invalid result-set page")
+                        rows.extend(page.query_result.rows)
+                        finished = ("RESULT_SET_LAST_BLOCK" in page.flag or
+                                    not page.query_result.rows)
+                    self._buffer_rows(rows, codes)
+                    self.rowcount = len(self._rows)
+                else:
+                    raise OperationalError("server returned an invalid update result")
                 return self
             if bindings:
-                # Generic callResource setters cannot distinguish raw bytes from serialized
-                # containers. The typed addBatch operation binds without executing SQL;
-                # clearBatch removes the staged batch, retaining JDBC parameter values.
-                response = connection._invoke(connection._stub.executeUpdate, pb.StatementRequest(
-                    session=connection._session, sql=operation, statementUUID=statement_uuid,
-                    parameters=typed_parameters,
-                    properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_ADD_BATCH_FLAG", bool_value=True)],
-                ))
-                if response.type != pb.UUID_STRING or response.uuid_value != statement_uuid:
-                    raise OperationalError("server did not acknowledge parameter staging")
-                connection._call(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_CLEAR, "Batch")
+                if connection._has_hydrated_clob:
+                    for index, (setter, values) in enumerate(bindings, 1):
+                        if setter == "Bytes":
+                            raise NotSupportedError(
+                                "binary parameters cannot be safely rebound after CLOB hydration"
+                            )
+                        connection._call(
+                            pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_SET, setter,
+                            [pb.ParameterValue(int_value=index), *values],
+                        )
+                else:
+                    # Generic callResource setters cannot distinguish raw bytes from serialized
+                    # containers. The typed addBatch operation binds without executing SQL;
+                    # clearBatch removes the staged batch, retaining JDBC parameter values.
+                    response = connection._invoke("executeUpdate", pb.StatementRequest(
+                        session=connection._session, sql=operation, statementUUID=statement_uuid,
+                        parameters=typed_parameters,
+                        properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_ADD_BATCH_FLAG", bool_value=True)],
+                    ))
+                    if response.type != pb.UUID_STRING or response.uuid_value != statement_uuid:
+                        raise OperationalError("server did not acknowledge parameter staging")
+                    connection._call(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_CLEAR, "Batch")
             has_result = connection._scalar(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_EXECUTE)
             if has_result:
                 result_uuid = connection._scalar(pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_GET, "ResultSet")
@@ -416,21 +799,35 @@ class Cursor:
         self.description = tuple(columns)
         return codes
 
+    def _buffer_rows(self, rows, codes):
+        decoded_rows = []
+        for row in rows:
+            columns = row.columns if hasattr(row, "columns") else row
+            if len(columns) != len(codes):
+                raise OperationalError("server returned an invalid row width")
+            values = []
+            for value, code in zip(columns, codes):
+                decoded = decode_column(value, code)
+                if code in (2005, 2011) and isinstance(decoded, str) and decoded.startswith(_CLOB_PREFIX):
+                    decoded = self.connection._hydrate_clob(decoded)
+                    self.connection._has_hydrated_clob = True
+                values.append(decoded)
+            decoded_rows.append(tuple(values))
+        self._rows = decoded_rows
+
     def _read_result(self, identifier):
         codes = self._read_description(identifier)
         rows = []
-        while self.connection._scalar(pb.RES_RESULT_SET, identifier, pb.CALL_NEXT):
-            row = []
-            for index, code in enumerate(codes, 1):
-                # Decimal's getObject wire value uses a Java-specific binary encoding.
-                getter = "String" if code in (2, 3) else "Object"
-                value = self.connection._scalar(pb.RES_RESULT_SET, identifier, pb.CALL_GET, getter,
-                                                [pb.ParameterValue(int_value=index)])
-                if code in (2, 3) and value is not None:
-                    value = Decimal(value)
-                row.append(value)
-            rows.append(tuple(row))
-        self._rows = rows
+        while True:
+            response = self.connection._invoke("fetchNextRows", pb.ResultSetFetchRequest(
+                session=self.connection._session, resultSetUUID=identifier, size=100,
+            ))
+            if response.WhichOneof("result") != "query_result":
+                raise OperationalError("server returned an invalid result-set page")
+            rows.extend(response.query_result.rows)
+            if "RESULT_SET_LAST_BLOCK" in response.flag or not response.query_result.rows:
+                break
+        self._buffer_rows(rows, codes)
         self.rowcount = len(rows)
 
     def executemany(self, operation: str, seq_of_parameters) -> "Cursor":
@@ -509,3 +906,31 @@ class Cursor:
     def __exit__(self, exc_type, exc, traceback):
         self.close()
         return False
+
+
+class Savepoint:
+    """A savepoint handle associated with one connection."""
+
+    def __init__(self, connection: Connection, identifier: str):
+        self._connection = connection
+        self._identifier = identifier
+        self._released = False
+
+
+@dataclass(frozen=True)
+class Xid:
+    """Portable XA transaction identifier."""
+
+    format_id: int
+    global_transaction_id: bytes
+    branch_qualifier: bytes = b""
+
+    def __post_init__(self):
+        if isinstance(self.format_id, bool) or not isinstance(self.format_id, int):
+            raise TypeError("format_id must be an integer")
+        for field, value in (("global_transaction_id", self.global_transaction_id),
+                             ("branch_qualifier", self.branch_qualifier)):
+            if not isinstance(value, bytes):
+                raise TypeError(f"{field} must be bytes")
+            if len(value) > 64:
+                raise ValueError(f"{field} exceeds the 64-byte XA limit")

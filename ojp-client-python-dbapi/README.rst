@@ -1,11 +1,35 @@
 OJP Python client
 =================
 
-This is a synchronous Python DB-API 2.0 client targeting **L1 H2 connectivity
-and CRUD**, as defined in ``documents/multi-language-client-spec/``. It is not
-a full JDBC or higher-level OJP implementation. ``apilevel = "2.0"``,
+This is a synchronous Python DB-API 2.0 client implementing the levels in
+``documents/multi-language-client-spec/``. It is not a full JDBC or higher-level
+OJP implementation. ``apilevel = "2.0"``,
 ``threadsafety = 1`` (share the module, not connections or cursors), and
 ``paramstyle = "qmark"``.
+
+Tested implementation levels
+----------------------------
+
+Reported levels are cumulative: every lower level must pass before a higher
+one is claimed.
+
+| Database | Achieved level |
+|---|---:|
+| H2 | L4 |
+| PostgreSQL | L4 |
+| MySQL | L1 |
+| MariaDB | L1 |
+| Oracle | L1 |
+| SQL Server | L1 |
+| DB2 | L1 |
+| CockroachDB | L1 |
+
+L1 coverage for every listed database exercises connection creation and
+non-pooling, synchronous session termination, closed-connection behavior,
+SELECT/INSERT/UPDATE/DELETE results and row counts, empty results, SQL errors,
+and the required connection/query/update/termination RPCs. H2 and PostgreSQL
+also have the higher-level integration scenarios described below; levels above
+L1 are not claimed for the other databases.
 
 Installation
 ------------
@@ -52,10 +76,12 @@ API
         # The connection context commits on success and always closes.
 
 ``connect(dsn, user="", password="", *, endpoint=None, timeout=30.0,
-autocommit=False)`` accepts a backend JDBC URL or
+autocommit=False, xa=False, root_certificates=None, client_certificate=None,
+client_key=None)`` accepts a backend JDBC URL or
 ``jdbc:ojp[host:port]_h2:mem:example``. The default endpoint is
-``localhost:1059``. An explicit endpoint overrides the embedded endpoint.
-Only one endpoint is allowed; bracketed IPv6 endpoints are accepted.
+``localhost:1059``. An explicit comma-separated endpoint list overrides the
+embedded endpoint; bracketed IPv6 endpoints are accepted. New connections
+probe configured endpoints using gRPC health and prefer healthy servers.
 The positive finite timeout is a deadline **per RPC**, not for an entire
 multi-RPC ``execute``. Transport calls are not retried.
 
@@ -87,8 +113,8 @@ date, time, and datetime. Values are bound using JDBC setters, never SQL
 interpolation. Naive datetimes are treated as UTC; aware datetimes are
 normalized to UTC. JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME
 may lose fractional precision through ``java.sql.Time``; timezone-aware time
-parameters are unsupported. SQL decimal results use ``decimal.Decimal``;
-Decimal parameters are not supported (bind a string for a DECIMAL column).
+parameters are unsupported. SQL decimal results and parameters use ``decimal.Decimal`` with exact
+precision; non-finite decimal parameters are rejected.
 The DB-API date/time/timestamp constructors, ``*FromTicks`` and ``Binary`` are
 available.
 
@@ -127,21 +153,23 @@ The server-side connection session remains allocated until connection close;
 prefer short-lived connection contexts rather than leaving connections idle.
 
 All query rows are buffered in memory during ``execute``. The normal query
-path consumes the complete ``executeQuery`` stream, including every block.
-The JDBC fallback reads rows via multiple RPCs per row/cell. Both are intended
-for small L1 datasets, not large results or high throughput. Unsupported
-row-by-row/LOB stream modes fail explicitly rather than returning partial rows.
-There is no ``fetchNextRows`` pagination, scrollable cursor, LOB hydration, stored
-procedure, savepoint, XA, connection cache, admission controller, health
-checker, failover, or multi-node implementation. Basic manual transactions
-and scalar metadata do not constitute an L4 or broader maturity claim.
-Only H2 L1 is targeted and integration-tested; no compatibility claim is made
-for other databases.
+path consumes the complete ``executeQuery`` stream, including every block;
+the JDBC fallback pages results with ``fetchNextRows``. LOBs are materialized
+in memory, including CLOB hydration through the LOB RPCs. Streaming LOB APIs,
+scrollable cursors and stored procedures are unsupported. XA lifecycle methods
+are available with ``xa=True``. Configured endpoints are health-checked for
+new connections and a bound session stays on its selected server; an
+unavailable bound server is surfaced rather than silently rerouted.
+After a CLOB is hydrated, follow-on writes use reflective JDBC setters to
+avoid a server-side LOB registry cast failure; binary parameters on that same
+connection are rejected explicitly. Use a fresh connection for binary writes
+only when the transaction and session semantics allow it.
 
-Transport is **plaintext**. Database credentials, SQL and data travel without
-encryption. Use only a trusted local/private environment or an externally
-secured transport. TLS and authentication configuration are not implemented.
-Do not enable the experimental SQL enhancer.
+Transport is plaintext by default. To use TLS, provide CA bytes with
+``root_certificates``; mutual TLS additionally requires both
+``client_certificate`` and ``client_key`` bytes. Credentials, SQL and data
+travel without encryption on plaintext connections. Do not enable the
+experimental SQL enhancer.
 
 Experimental ODBC alternative: pyodbc
 -------------------------------------
@@ -267,3 +295,47 @@ the required ``connect``, ``executeQuery``, ``executeUpdate`` and
 ``terminateSession`` calls; WITH SELECT and a data-changing WITH query exercise
 JDBC fallback. H2 2.3.232 rejects top-level WITH UPDATE syntax; such server SQL
 errors are surfaced, not reclassified or retried.
+
+The two-node H2 tests require two OJP servers and read
+``tests/resources/h2_multinode.csv`` (override with
+``OJP_TEST_H2_MULTINODE_CSV``). The ``{directory}`` URL placeholder is replaced
+with a temporary directory shared by both local servers::
+
+    OJP_TEST_H2_MULTINODE=true \
+      OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
+      python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+
+``tests/test_database.py`` contains the L1 connection lifecycle and CRUD tests
+for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB.
+Each test runs for every row in the selected CSV, like the JDBC tests. The
+committed ``tests/resources/all_databases.csv`` contains connection URLs for
+all eight databases and can be reused by multiple tests. Each row has exactly
+``database,URL,user,password`` with no header; quote fields containing commas.
+The database field is one of ``h2``, ``postgres``, ``mysql``, ``mariadb``,
+``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``. It selects SQL dialect
+and test applicability for that row, including distinguishing PostgreSQL
+from CockroachDB when both use a PostgreSQL JDBC URL.
+
+Copy the fixture to a restricted file outside the repository and configure its
+URLs and credentials for your environment. Start OJP and every listed database,
+or remove rows for unavailable databases. Set ``OJP_TEST_DATABASE_CSV`` to the
+file and run::
+
+    OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
+      python -m unittest \
+        tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
+        tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
+        -v
+
+For H2 alone, ``tests/resources/h2_database.csv`` provides three connection
+rows for this suite. ``tests/resources/h2.csv`` remains the three-column
+fixture for ``test_h2.py``. PostgreSQL CI creates a four-column CSV at runtime
+and reuses it for the database and mTLS suites. Set
+``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default
+``localhost:1059``). The suite fails if the CSV is missing, empty or malformed,
+or if a connection fails.
+
+For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
+``DB2INST1``. Set ``OJP_TEST_DATABASE_XA=true`` only when the backend supports
+XA. The PostgreSQL CI job runs the full database suite after the H2
+integration gate succeeds.

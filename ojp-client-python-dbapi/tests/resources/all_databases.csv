@@ -1,0 +1,8 @@
+h2,jdbc:h2:mem:python_l1;DB_CLOSE_DELAY=-1,sa,
+postgres,jdbc:postgresql://localhost:5432/defaultdb,,
+mysql,jdbc:mysql://localhost:3306/defaultdb,,
+mariadb,jdbc:mariadb://localhost:3307/defaultdb,,
+oracle,jdbc:oracle:thin:@localhost:1521/XEPDB1,,
+sqlserver,jdbc:sqlserver://localhost:1433;databaseName=defaultdb;encrypt=false;trustServerCertificate=true,,
+db2,jdbc:db2://localhost:50000/testdb,,
+cockroachdb,jdbc:postgresql://localhost:26257/defaultdb?sslmode=disable,,

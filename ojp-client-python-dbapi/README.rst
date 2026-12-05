@@ -296,8 +296,10 @@ the required ``connect``, ``executeQuery``, ``executeUpdate`` and
 JDBC fallback. H2 2.3.232 rejects top-level WITH UPDATE syntax; such server SQL
 errors are surfaced, not reclassified or retried.
 
-The two-node H2 tests require two OJP servers and use a temporary shared
-file-backed database::
+The two-node H2 tests require two OJP servers and read
+``tests/resources/h2_multinode.csv`` (override with
+``OJP_TEST_H2_MULTINODE_CSV``). The ``{directory}`` URL placeholder is replaced
+with a temporary directory shared by both local servers::
 
     OJP_TEST_H2_MULTINODE=true \
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
@@ -305,27 +307,33 @@ file-backed database::
 
 ``tests/test_database.py`` contains the L1 connection lifecycle and CRUD tests
 for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB.
-Each test runs for every row in the selected CSV, like the JDBC tests. Enable
-one database at a time by setting ``OJP_TEST_DATABASE`` to ``h2``, ``postgres``,
-``mysql``, ``mariadb``, ``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``,
-and set ``OJP_TEST_DATABASE_CSV`` to its fixture file. Each row has exactly
-``URL,user,password`` with no header; quote fields containing commas. Use an
-external file with restricted permissions for credentials, not a committed
-fixture. The OJP server and selected database must be running.
+Each test runs for every row in the selected CSV, like the JDBC tests. The
+committed ``tests/resources/all_databases.csv`` contains connection URLs for
+all eight databases and can be reused by multiple tests. Each row has exactly
+``database,URL,user,password`` with no header; quote fields containing commas.
+The database field is one of ``h2``, ``postgres``, ``mysql``, ``mariadb``,
+``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``. It selects SQL dialect
+and test applicability for that row, including distinguishing PostgreSQL
+from CockroachDB when both use a PostgreSQL JDBC URL.
 
-For example, prepare an Oracle CSV with one or more connection rows, then run::
+Copy the fixture to a restricted file outside the repository and configure its
+URLs and credentials for your environment. Start OJP and every listed database,
+or remove rows for unavailable databases. Set ``OJP_TEST_DATABASE_CSV`` to the
+file and run::
 
-    OJP_TEST_DATABASE=oracle \
-      OJP_TEST_DATABASE_CSV=/path/to/oracle-connections.csv \
+    OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
       python -m unittest \
         tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
         tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
         -v
 
-For H2, the existing ``tests/resources/h2.csv`` can also be used as
-``OJP_TEST_DATABASE_CSV``. Set ``OJP_TEST_DATABASE_ENDPOINT`` to override the
-OJP server endpoint (default ``localhost:1059``). The suite fails if the CSV
-is missing, empty or malformed, or if a connection fails.
+For H2 alone, ``tests/resources/h2_database.csv`` provides three connection
+rows for this suite. ``tests/resources/h2.csv`` remains the three-column
+fixture for ``test_h2.py``. PostgreSQL CI creates a four-column CSV at runtime
+and reuses it for the database and mTLS suites. Set
+``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default
+``localhost:1059``). The suite fails if the CSV is missing, empty or malformed,
+or if a connection fails.
 
 For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
 ``DB2INST1``. Set ``OJP_TEST_DATABASE_XA=true`` only when the backend supports

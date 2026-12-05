@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import csv
 from datetime import date
 from decimal import Decimal
-from functools import wraps
 import os
 from pathlib import Path
 import tempfile
@@ -14,43 +13,24 @@ import uuid
 
 import grpc
 import ojp
-
-
-_DATABASE = os.environ.get("OJP_TEST_DATABASE", "").lower()
-
-
-def load_connections(path):
-    with Path(path).open(newline="", encoding="utf-8") as fixture:
-        cases = list(csv.reader(fixture, strict=True))
-    if not cases or any(len(row) != 3 or not row[0].strip() for row in cases):
-        raise ValueError("database CSV must contain nonempty rows of URL,user,password without a header")
-    return cases
-
-
-def for_each_connection(test):
-    @wraps(test)
-    def run(self):
-        for index, case in enumerate(self.cases):
-            with self.subTest(case=index + 1):
-                self.url, self.user, self.password = case
-                test(self)
-    return run
+from tests.database_fixtures import for_each_connection, load_connections
 
 
 class DatabaseFixtureTests(unittest.TestCase):
     def test_csv_rows_and_quoted_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connections.csv"
-            path.write_text('"jdbc:h2:mem:a,b",user,\njdbc:h2:mem:c,,\n', encoding="utf-8")
+            path.write_text('h2,"jdbc:h2:mem:a,b",user,\npostgres,jdbc:postgresql://localhost/db,,\n', encoding="utf-8")
             self.assertEqual(load_connections(path), [
-                ["jdbc:h2:mem:a,b", "user", ""],
-                ["jdbc:h2:mem:c", "", ""],
+                ["h2", "jdbc:h2:mem:a,b", "user", ""],
+                ["postgres", "jdbc:postgresql://localhost/db", "", ""],
             ])
 
     def test_invalid_csv_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connections.csv"
-            for content in ("", "jdbc:h2:mem:a,user\n", ",user,\n", '"unclosed,user,\n'):
+            for content in ("", "h2,jdbc:h2:mem:a,user\n", "h2,,user,\n",
+                            "unknown,jdbc:h2:mem:a,user,\n", 'h2,"unclosed,user,\n'):
                 with self.subTest(content=content):
                     path.write_text(content, encoding="utf-8")
                     with self.assertRaises((ValueError, csv.Error)):
@@ -60,7 +40,7 @@ class DatabaseFixtureTests(unittest.TestCase):
         visited = []
 
         class Scenario(unittest.TestCase):
-            cases = [("first", "", ""), ("second", "", "")]
+            cases = [("h2", "first", "", ""), ("oracle", "second", "", "")]
 
             @for_each_connection
             def test_scenario(self):
@@ -71,6 +51,36 @@ class DatabaseFixtureTests(unittest.TestCase):
         Scenario("test_scenario").run(result)
         self.assertEqual(visited, ["first", "second"])
         self.assertEqual(len(result.failures), 1)
+
+    def test_committed_fixture_covers_all_databases(self):
+        from tests.database_fixtures import DATABASES
+        cases = load_connections(Path(__file__).parent / "resources/all_databases.csv")
+        self.assertEqual({row[0] for row in cases}, DATABASES)
+
+    def test_sql_dialect_is_selected_per_row(self):
+        test = DatabaseIntegrationTests("test_l1_connection_factory_termination_and_closed_state")
+        for database, expected in (("oracle", "SELECT 1 FROM DUAL"), ("db2", "VALUES 1"),
+                                   ("postgres", "SELECT 1"), ("cockroachdb", "SELECT 1")):
+            with self.subTest(database=database):
+                test.database = database
+                self.assertEqual(test.scalar_query(), expected)
+
+    def test_skipped_row_does_not_skip_later_rows(self):
+        visited = []
+
+        class Scenario(unittest.TestCase):
+            cases = [("h2", "first", "", ""), ("postgres", "second", "", "")]
+
+            @for_each_connection
+            def test_scenario(self):
+                if self.database == "h2":
+                    self.skipTest("PostgreSQL only")
+                visited.append(self.url)
+
+        result = unittest.TestResult()
+        Scenario("test_scenario").run(result)
+        self.assertEqual(visited, ["second"])
+        self.assertEqual(len(result.skipped), 1)
 
 
 class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
@@ -90,14 +100,11 @@ class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterc
         return continuation(details, request)
 
 
-@unittest.skipUnless(_DATABASE, "set OJP_TEST_DATABASE to run backend integration tests")
+@unittest.skipUnless(os.environ.get("OJP_TEST_DATABASE_CSV"), "set OJP_TEST_DATABASE_CSV to run integration tests")
 class DatabaseIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = os.environ.get("OJP_TEST_DATABASE_CSV")
-        if not path:
-            raise ValueError("OJP_TEST_DATABASE_CSV is required when OJP_TEST_DATABASE is set")
-        cls.cases = load_connections(path)
+        cls.cases = load_connections(os.environ["OJP_TEST_DATABASE_CSV"])
         cls.endpoint = os.environ.get("OJP_TEST_DATABASE_ENDPOINT", "localhost:1059")
 
     def connect(self, **kwargs):
@@ -116,16 +123,16 @@ class DatabaseIntegrationTests(unittest.TestCase):
         )
 
     def scalar_query(self):
-        if _DATABASE == "oracle":
+        if self.database == "oracle":
             return "SELECT 1 FROM DUAL"
-        if _DATABASE == "db2":
+        if self.database == "db2":
             return "VALUES 1"
         return "SELECT 1"
 
     @contextmanager
     def table(self):
         name = "PY_L1_" + uuid.uuid4().hex[:12].upper()
-        if _DATABASE == "db2":
+        if self.database == "db2":
             schema = os.environ.get("OJP_TEST_DATABASE_SCHEMA", "DB2INST1")
             if not schema or not schema[0].isalpha() or not all(
                 character.isalnum() or character == "_" for character in schema
@@ -300,12 +307,10 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 cursor.execute(f"SELECT id FROM {table} ORDER BY id")
                 self.assertEqual(cursor.fetchall(), [(index,) for index in range(1, 206)])
 
-    @unittest.skipUnless(
-        _DATABASE in {"postgres", "postgresql", "cockroach", "cockroachdb"},
-        "large BYTEA/TEXT test is PostgreSQL-compatible",
-    )
     @for_each_connection
     def test_large_binary_and_unicode_text_values(self):
+        if self.database not in {"postgres", "cockroachdb"}:
+            self.skipTest("large BYTEA/TEXT test is PostgreSQL-compatible")
         table = "PY_DBAPI_LOB_" + uuid.uuid4().hex.upper()
         binary = bytes(range(256)) * 4096
         text = "λ🙂" * 250_000
@@ -339,7 +344,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         ).split(","))
         if not set(expected) <= set(endpoints):
             raise ValueError("expected healthy endpoints must be in the configured endpoint list")
-        if _DATABASE not in {"postgres", "postgresql", "cockroach", "cockroachdb"}:
+        if self.database not in {"postgres", "cockroachdb"}:
             self.skipTest("temporary-table affinity case is defined for PostgreSQL-compatible backends")
 
         selected = set()
@@ -357,18 +362,16 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     selected.add(endpoint)
         self.assertEqual(selected, set(expected))
 
-    @unittest.skipUnless(
-        _DATABASE in {"postgres", "postgresql", "cockroach", "cockroachdb", "sqlserver", "db2"},
-        "result-set DML is configured for PostgreSQL, CockroachDB, SQL Server and DB2",
-    )
     @for_each_connection
     def test_dml_returning_rows(self):
+        if self.database not in {"postgres", "cockroachdb", "sqlserver", "db2"}:
+            self.skipTest("result-set DML is configured for PostgreSQL, CockroachDB, SQL Server and DB2")
         with self.table() as table, self.connect(autocommit=True) as connection:
             with connection.cursor() as cursor:
                 values = "(1, 'returned', 12.34000, CAST('2026-01-02' AS DATE))"
-                if _DATABASE in {"postgres", "postgresql", "cockroach", "cockroachdb"}:
+                if self.database in {"postgres", "cockroachdb"}:
                     sql = f"INSERT INTO {table} VALUES {values} RETURNING id"
-                elif _DATABASE == "sqlserver":
+                elif self.database == "sqlserver":
                     sql = (
                         f"INSERT INTO {table} (id, label, amount, created) "
                         f"OUTPUT INSERTED.id VALUES {values}"

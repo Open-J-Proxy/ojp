@@ -407,10 +407,23 @@ class H2MultinodeIntegrationTests(unittest.TestCase):
         cls.endpoints = tuple(os.environ["OJP_TEST_H2_MULTINODE_ADDR"].split(","))
         if len(cls.endpoints) < 2 or any(not endpoint for endpoint in cls.endpoints):
             raise ValueError("OJP_TEST_H2_MULTINODE_ADDR must contain at least two endpoints")
+        path = Path(os.environ.get(
+            "OJP_TEST_H2_MULTINODE_CSV", Path(__file__).parent / "resources/h2_multinode.csv",
+        ))
+        with path.open(newline="") as fixture:
+            cls.cases = list(csv.reader(fixture, strict=True))
+        if not cls.cases or any(len(row) != 3 or not row[0] for row in cls.cases):
+            raise ValueError("H2 CSV must contain nonempty rows of URL,user,password without a header")
 
     def test_health_selection_and_session_affinity(self):
+        for index, case in enumerate(self.cases):
+            with self.subTest(case=index + 1):
+                self.check_health_selection_and_session_affinity(case)
+
+    def check_health_selection_and_session_affinity(self, case):
         with tempfile.TemporaryDirectory(prefix="ojp-python-h2-multinode-") as directory:
-            dsn = f"jdbc:h2:file:{Path(directory) / 'shared'};AUTO_SERVER=TRUE"
+            dsn, user, password = case
+            dsn = dsn.replace("{directory}", directory)
             endpoints = ("127.0.0.1:1", *self.endpoints)
             expected_healthy = tuple(os.environ.get(
                 "OJP_TEST_H2_EXPECTED_HEALTHY", ",".join(self.endpoints),
@@ -422,7 +435,7 @@ class H2MultinodeIntegrationTests(unittest.TestCase):
                 selected = set()
                 for _ in range(len(self.endpoints) * 2):
                     connection = ojp.connect(
-                        dsn, "sa", "", endpoint=",".join(endpoints), autocommit=True,
+                        dsn, user, password, endpoint=",".join(endpoints), autocommit=True,
                     )
                     connections.append(connection)
                     self.assertEqual(set(connection._healthy_endpoints), set(expected_healthy))

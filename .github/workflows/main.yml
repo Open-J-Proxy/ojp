@@ -566,6 +566,7 @@ jobs:
         env:
           OJP_TEST_H2: 'true'
           OJP_TEST_H2_ADDR: localhost:1059
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
         run: |
@@ -712,7 +713,6 @@ jobs:
       - name: Run Python PostgreSQL integration tests
         working-directory: ojp-client-python-dbapi
         env:
-          OJP_TEST_DATABASE: postgres
           OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
           OJP_TEST_DATABASE_USER: testuser
           OJP_TEST_DATABASE_PASSWORD: testpassword
@@ -726,6 +726,7 @@ jobs:
           import os
           with open(os.environ["OJP_TEST_DATABASE_CSV"], "w", newline="") as fixture:
               csv.writer(fixture).writerow([
+                  "postgres",
                   os.environ["OJP_TEST_DATABASE_URL"],
                   os.environ["OJP_TEST_DATABASE_USER"],
                   os.environ["OJP_TEST_DATABASE_PASSWORD"],
@@ -733,6 +734,27 @@ jobs:
           PY
           echo "OJP_TEST_DATABASE_CSV=$OJP_TEST_DATABASE_CSV" >> "$GITHUB_ENV"
           python -m unittest tests.test_database -v 2>&1 | tee /tmp/ojp-python-postgres-tests.log
+
+      - name: Run Python L1 tests with H2 and PostgreSQL in one CSV
+        working-directory: ojp-client-python-dbapi
+        run: |
+          umask 077
+          python - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+          source = Path(os.environ["OJP_TEST_DATABASE_CSV"])
+          with source.open(newline="") as fixture:
+              rows = list(csv.reader(fixture))
+          with (source.parent / "ojp-python-mixed.csv").open("w", newline="") as fixture:
+              writer = csv.writer(fixture)
+              writer.writerow(["h2", "jdbc:h2:mem:python_mixed;DB_CLOSE_DELAY=-1", "sa", ""])
+              writer.writerows(rows)
+          PY
+          OJP_TEST_DATABASE_CSV="$RUNNER_TEMP/ojp-python-mixed.csv" \
+            python -m unittest \
+              tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
+              tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path -v
 
       - name: Generate PostgreSQL mTLS certificates
         run: |
@@ -782,14 +804,10 @@ jobs:
       - name: Run PostgreSQL DB-API suite and certificate acceptance/rejection over mTLS
         working-directory: ojp-client-python-dbapi
         env:
-          OJP_TEST_DATABASE: postgres
           OJP_TEST_DATABASE_XA: 'true'
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_MTLS: 'true'
-          OJP_TEST_MTLS_URL: jdbc:postgresql://localhost:5432/defaultdb
           OJP_TEST_MTLS_ENDPOINT: localhost:10591,localhost:10592
-          OJP_TEST_MTLS_USER: testuser
-          OJP_TEST_MTLS_PASSWORD: testpassword
           OJP_TEST_MTLS_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
           OJP_TEST_MTLS_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
           OJP_TEST_MTLS_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
@@ -806,7 +824,6 @@ jobs:
       - name: Verify Python client selects the healthy PostgreSQL mTLS node
         working-directory: ojp-client-python-dbapi
         env:
-          OJP_TEST_DATABASE: postgres
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10592
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
@@ -827,7 +844,6 @@ jobs:
       - name: Verify Python client detects recovered PostgreSQL mTLS node
         working-directory: ojp-client-python-dbapi
         env:
-          OJP_TEST_DATABASE: postgres
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
           OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem

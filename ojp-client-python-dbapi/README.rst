@@ -33,8 +33,9 @@ parameter rebinding, repeated execution, generated keys, result metadata and
 supported DML-returning forms. Dialect-specific tests separately cover H2,
 PostgreSQL/CockroachDB, MySQL/MariaDB, Oracle, SQL Server and DB2 type behavior.
 L3 coverage on all eight databases verifies empty-result metadata, ordered
-multi-block results without missing or duplicated rows, fetch methods and
-end-of-results behavior, plus result-set cleanup and early cursor invalidation.
+multi-block results through both the streaming and ``fetchNextRows`` paths
+without missing or duplicated rows, fetch methods and end-of-results behavior,
+plus result-set cleanup and early cursor invalidation.
 H2 and PostgreSQL also retain their L4 transaction and savepoint coverage.
 
 Installation

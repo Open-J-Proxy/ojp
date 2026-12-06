@@ -569,7 +569,23 @@ class DatabaseIntegrationTests(unittest.TestCase):
                         with self.assertRaises(ojp.InterfaceError):
                             early.fetchone()
 
+                        cursor.execute(
+                            f"WITH selected_rows AS (SELECT id, label FROM {table}) "
+                            "SELECT id, label FROM selected_rows ORDER BY id",
+                        )
+                        self.assertEqual(cursor.rowcount, 205)
+                        self.assertEqual(
+                            cursor.fetchmany(100),
+                            [(index, str(index)) for index in range(1, 101)],
+                        )
+                        self.assertEqual(
+                            cursor.fetchall(),
+                            [(index, str(index)) for index in range(101, 206)],
+                        )
+                        self.assertIsNone(cursor.fetchone())
+
             self.assertIn("executeQuery", recorder.methods)
+            self.assertIn("fetchNextRows", recorder.methods)
             self.assertTrue(
                 any(resource_type == pb.RES_RESULT_SET for resource_type, _ in recorder.closed_resources),
                 "completed and early-closed query results must be closed on the server",

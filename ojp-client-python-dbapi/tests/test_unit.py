@@ -8,7 +8,7 @@ import grpc
 import ojp
 from ojp._proto import StatementService_pb2 as pb
 from ojp._values import parameter, decode, decode_column
-from ojp.dbapi import _configuration, _sql_route, Connection
+from ojp.dbapi import _configuration, _sql_route, Connection, Cursor
 from ojp.errors import from_rpc
 
 
@@ -159,6 +159,15 @@ class UnitTests(unittest.TestCase):
         for sql in ("WITH t AS (SELECT 1) UPDATE x SET y=2", "WITH t AS (SELECT 1) SELECT * FROM t",
                     "CALL p()", "(SELECT 1)", "SELECTED", "SELECTé", "/* unfinished", "-- only a comment"):
             self.assertIsNone(_sql_route(sql))
+
+    def test_generated_key_options_are_validated_before_rpc(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        cursor = Cursor(connection)
+        with self.assertRaises(ojp.ProgrammingError):
+            cursor.execute("INSERT INTO t VALUES (1)", return_generated_keys=1)
+        with self.assertRaises(ojp.ProgrammingError):
+            cursor.execute("SELECT 1", return_generated_keys=True)
 
     def test_decimal_stream_decode_preserves_precision(self):
         digits = b"123456789012345678901234567890123456789"

@@ -1213,7 +1213,21 @@ jobs:
           cache: maven
 
       - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
+        run: |
+          log_file=$(mktemp)
+          trap 'rm -f "$log_file"' EXIT
+          for attempt in {0..10}; do
+            if mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true 2>&1 | tee "$log_file"; then
+              exit 0
+            else
+              status=${PIPESTATUS[0]}
+            fi
+            if [ "$attempt" -eq 10 ] || ! grep -Eq 'Could not transfer artifact .*status code: 429' "$log_file"; then
+              exit "$status"
+            fi
+            echo "Maven Central rate limited the download; retrying ($((attempt + 1))/10) in 10 seconds"
+            sleep 10
+          done
 
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true

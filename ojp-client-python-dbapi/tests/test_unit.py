@@ -2,6 +2,7 @@ import datetime
 from decimal import Decimal
 import pickle
 import unittest
+from unittest.mock import Mock, patch
 
 import grpc
 
@@ -116,6 +117,88 @@ class UnitTests(unittest.TestCase):
         with self.assertRaises(ojp.DataError):
             parameter(Decimal("NaN"))
 
+    def test_supported_scalar_bindings_select_the_expected_parameter_types(self):
+        cases = (
+            (None, "Null", "int_value"),
+            (True, "Boolean", "bool_value"),
+            (-(2**31), "Int", "int_value"),
+            (2**31, "Long", "long_value"),
+            (1.25, "Double", "double_value"),
+            (Decimal("12.340"), "BigDecimal", "bytes_value"),
+            ("λ", "String", "string_value"),
+            (memoryview(b"\x00\xff"), "Bytes", "bytes_value"),
+            (datetime.date(2026, 1, 2), "Date", "date_value"),
+            (datetime.time(3, 4, 5), "Time", "time_value"),
+            (datetime.datetime(2026, 1, 2, 3, 4, 5), "Timestamp", "timestamp_value"),
+        )
+        for value, expected_setter, expected_field in cases:
+            with self.subTest(value=value):
+                setter, values = parameter(value)
+                self.assertEqual(setter, expected_setter)
+                self.assertEqual(values[0].WhichOneof("value"), expected_field)
+
+    def test_generated_key_option_uses_the_statement_protocol_property(self):
+        connection = Mock()
+        connection._session = pb.SessionInfo(clientUUID="client")
+        connection._has_hydrated_clob = False
+        connection._call.return_value = pb.CallResourceResponse(
+            resourceUUID="metadata-statement",
+            values=[pb.ParameterValue(int_value=1)],
+        )
+        connection._invoke.return_value = pb.OpResult(
+            uuid="generated-key-statement",
+            int_value=1,
+        )
+        with patch.object(Cursor, "_read_generated_keys", return_value=""):
+            cursor = Cursor(connection)
+            cursor.execute(
+                "INSERT INTO t VALUES (?)",
+                (7,),
+                return_generated_keys=True,
+            )
+        request = connection._invoke.call_args.args[1]
+        self.assertEqual(request.statementUUID, "")
+        self.assertEqual(
+            [(entry.key, entry.int_value) for entry in request.properties],
+            [("STATEMENT_AUTO_GENERATED_KEYS_KEY", 1)],
+        )
+        self.assertEqual(request.parameters[0].index, 1)
+        self.assertEqual(request.parameters[0].type, pb.PT_INT)
+        self.assertEqual(request.parameters[0].values[0].int_value, 7)
+
+    def test_result_producing_dml_uses_update_rpc_and_fetches_its_result(self):
+        connection = Mock()
+        connection._session = pb.SessionInfo(clientUUID="client")
+        connection._has_hydrated_clob = False
+        connection._call.return_value = pb.CallResourceResponse(
+            resourceUUID="metadata-statement",
+            values=[pb.ParameterValue(int_value=0)],
+        )
+        connection._invoke.return_value = pb.OpResult(
+            uuid="dml-result-set",
+            flag="UPDATE_RESULT_SET",
+            int_value=1,
+        )
+
+        def read_result(cursor, identifier):
+            self.assertEqual(identifier, "dml-result-set")
+            cursor.description = (("ID", ojp.NUMBER, None, None, None, None, None),)
+            cursor._rows = [(1,)]
+            cursor._position = 0
+            cursor.rowcount = 1
+
+        with patch.object(Cursor, "_read_result", new=read_result):
+            cursor = Cursor(connection)
+            cursor.execute("INSERT INTO t VALUES (1) RETURNING id")
+        request = connection._invoke.call_args.args[1]
+        self.assertEqual(connection._invoke.call_args.args[0], "executeUpdate")
+        self.assertEqual(request.statementUUID, "")
+        self.assertEqual(
+            [(entry.key, entry.bool_value) for entry in request.properties],
+            [("STATEMENT_EXECUTE_UPDATE_RESULT_SET_KEY", True)],
+        )
+        self.assertEqual(cursor.fetchall(), [(1,)])
+
     def test_session_response_is_replaced_not_merged(self):
         connection = Connection.__new__(Connection)
         connection._closed = False
@@ -146,16 +229,18 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(pickle.loads(pickle.dumps(session)), session)
         self.assertTrue(type(session).__module__.startswith("ojp._proto."))
 
-    def test_only_unambiguous_h2_families_use_direct_rpcs(self):
+    def test_sql_routing_distinguishes_queries_updates_and_dml_results(self):
         for sql in ("SELECT 1", " values(1)", "-- line\n /* block */ SELECT 1",
                     "/* nested /* block */ comment */ SELECT '?'"):
             self.assertEqual(_sql_route(sql), "query")
         for sql in ("INSERT INTO t VALUES(1)", "/* leading */ UPDATE t SET x=1",
                     "DELETE FROM t", "CREATE TABLE t(x INT)"):
             self.assertEqual(_sql_route(sql), "update")
-        self.assertIsNone(_sql_route("SELECT id FROM FINAL TABLE (INSERT INTO t VALUES (1))"))
-        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) RETURNING id"))
-        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) OUTPUT INSERTED.id"))
+        self.assertEqual(_sql_route("SELECT id FROM FINAL TABLE (INSERT INTO t VALUES (1))"),
+                         "update_result")
+        self.assertEqual(_sql_route("INSERT INTO t VALUES (1) RETURNING id"), "update_result")
+        self.assertEqual(_sql_route("INSERT INTO t VALUES (1) OUTPUT INSERTED.id"), "update_result")
+        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) RETURNING id INTO ?"))
         for sql in ("WITH t AS (SELECT 1) UPDATE x SET y=2", "WITH t AS (SELECT 1) SELECT * FROM t",
                     "CALL p()", "(SELECT 1)", "SELECTED", "SELECTé", "/* unfinished", "-- only a comment"):
             self.assertIsNone(_sql_route(sql))

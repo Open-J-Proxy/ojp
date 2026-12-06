@@ -17,19 +17,23 @@ one is claimed.
 |---|---:|
 | H2 | L4 |
 | PostgreSQL | L4 |
-| MySQL | L1 |
-| MariaDB | L1 |
-| Oracle | L1 |
-| SQL Server | L1 |
-| DB2 | L1 |
-| CockroachDB | L1 |
+| MySQL | L2 |
+| MariaDB | L2 |
+| Oracle | L2 |
+| SQL Server | L2 |
+| DB2 | L2 |
+| CockroachDB | L2 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
 SELECT/INSERT/UPDATE/DELETE results and row counts, empty results, SQL errors,
-and the required connection/query/update/termination RPCs. H2 and PostgreSQL
-also have the higher-level integration scenarios described below; levels above
-L1 are not claimed for the other databases.
+and the required connection/query/update/termination RPCs. L2 coverage on all
+eight databases verifies scalar parameter round trips, NULLs and boundaries,
+parameter rebinding, repeated execution, generated keys, result metadata and
+supported DML-returning forms. Dialect-specific tests separately cover H2,
+PostgreSQL/CockroachDB, MySQL/MariaDB, Oracle, SQL Server and DB2 type behavior.
+H2 and PostgreSQL retain their additional L3/L4 result-set, transaction and
+savepoint coverage.
 
 Installation
 ------------
@@ -104,8 +108,11 @@ type code, display size, internal size (unknown: ``None``), precision, scale,
 and nullability (``None`` if unknown). Compare type codes with ``STRING``,
 ``BINARY``, ``NUMBER``, ``DATETIME`` or ``ROWID``. ``rowcount`` is -1 before
 execution/on failure, the exact update count for DML, and the buffered row
-count for queries. ``lastrowid`` is always ``None``: generated keys are not
-supported. ``setinputsizes`` and ``setoutputsize`` are harmless hints.
+count for queries. Set ``return_generated_keys=True`` on ``execute`` for an
+unambiguous update statement to retrieve generated keys. ``lastrowid`` is the
+first column of the first generated-key row, and ``generated_keys`` contains
+all generated-key rows as tuples; both reset on the next execution.
+``setinputsizes`` and ``setoutputsize`` are harmless hints.
 ``callproc`` and ``nextset`` raise ``NotSupportedError``.
 
 Scalar parameters: ``None``, bool, signed 64-bit int, float, str, bytes-like,
@@ -113,8 +120,11 @@ date, time, and datetime. Values are bound using JDBC setters, never SQL
 interpolation. Naive datetimes are treated as UTC; aware datetimes are
 normalized to UTC. JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME
 may lose fractional precision through ``java.sql.Time``; timezone-aware time
-parameters are unsupported. SQL decimal results and parameters use ``decimal.Decimal`` with exact
-precision; non-finite decimal parameters are rejected.
+parameters are unsupported. SQL decimal results and parameters use
+``decimal.Decimal`` with exact precision; non-finite decimal parameters are
+rejected. Protocol-only values without a DB-API scalar representation (for
+example ARRAY, REF, URL and row-id parameters) and stream/LOB input parameters
+are explicitly unsupported.
 The DB-API date/time/timestamp constructors, ``*FromTicks`` and ``Binary`` are
 available.
 
@@ -130,15 +140,19 @@ underlying JDBC statement; never retry a timed-out write automatically.
 Scope and safety
 ----------------
 
-SQL executes exactly once. A bounded H2 lexical routing rule skips leading
+SQL executes exactly once. A bounded lexical classifier skips leading
 whitespace and SQL comments (including nested block comments). ``SELECT``
 and ``VALUES`` use ``executeQuery``; ``INSERT``, ``UPDATE``, ``DELETE``,
 ``MERGE``, ``CREATE``, ``ALTER``, ``DROP`` and ``TRUNCATE`` use
-``executeUpdate``. These H2 families have unambiguous result kinds.
+``executeUpdate``. DML with result rows (``RETURNING``, ``OUTPUT`` or
+``SELECT ... FROM FINAL TABLE (...)``) also uses ``executeUpdate`` with the
+result-set response flag, so writes retain server-side write routing.
 Other statements, notably **all WITH statements**, ``CALL`` and parenthesized
 queries, use server-side JDBC ``PreparedStatement.execute`` through
 ``callResource``; JDBC decides their result kind. There is no speculative
 execution or guessing whether a WITH statement contains a SELECT or DML.
+Oracle ``RETURNING INTO`` output parameters and MySQL DML result sets are not
+exposed by this DB-API interface.
 
 Parameters use typed ``ParameterProto`` binding. On the JDBC fallback path,
 the protocol's add-batch mode binds without executing, then ``clearBatch``
@@ -174,7 +188,6 @@ experimental SQL enhancer.
 Experimental ODBC alternative: pyodbc
 -------------------------------------
 
-The native ``ojp`` client remains an early, H2-focused L1 implementation.
 Another DB-API route is ``pyodbc`` → OJP C++ ODBC driver → OJP server.
 This is a practical bridge candidate, not a tested replacement or a claim
 that the ODBC driver's implementation levels transfer to Python.
@@ -305,9 +318,9 @@ with a temporary directory shared by both local servers::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-``tests/test_database.py`` contains the L1 connection lifecycle and CRUD tests
-for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB.
-Each test runs for every row in the selected CSV, like the JDBC tests. The
+``tests/test_database.py`` contains the L1 and L2 integration tests for H2,
+PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
+database test runs for every applicable row in the selected CSV, like the JDBC tests. The
 committed ``tests/resources/all_databases.csv`` contains connection URLs for
 all eight databases and can be reused by multiple tests. Each row has exactly
 ``database,URL,user,password`` with no header; quote fields containing commas.
@@ -326,6 +339,13 @@ file and run::
         tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
         tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
         -v
+
+Run the cumulative L1/L2 database suite, including the dialect-specific type,
+statement, generated-key and supported DML-returning scenarios, against the
+same CSV rows with::
+
+    OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
+      python -m unittest tests.test_database.DatabaseIntegrationTests -v
 
 For H2 alone, ``tests/resources/h2_database.csv`` provides three connection
 rows for this suite. ``tests/resources/h2.csv`` remains the three-column

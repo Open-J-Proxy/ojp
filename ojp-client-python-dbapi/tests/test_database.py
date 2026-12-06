@@ -548,6 +548,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
                         self.assertEqual(cursor.fetchmany(), [])
                         self.assertEqual(cursor.fetchall(), [])
 
+                        cursor.execute(f"SELECT id, label FROM {table} WHERE id=205")
+                        self.assertEqual(cursor.rowcount, 1)
+                        self.assertEqual(cursor.fetchone(), (205, "205"))
+                        self.assertIsNone(cursor.fetchone())
+
                         cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
                         self.assertEqual(cursor.rowcount, 205)
                         self.assertEqual(cursor.fetchone(), (1, "1"))

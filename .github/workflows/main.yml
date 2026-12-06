@@ -953,7 +953,6 @@ jobs:
             -v
 
       - name: Verify Python client detects recovered PostgreSQL mTLS node
-        working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
@@ -985,6 +984,7 @@ jobs:
             fi
             sleep 1
           done
+          cd ojp-client-python-dbapi
           OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
             python -m unittest \
             tests.test_database.DatabaseIntegrationTests.test_multinode_health_selection_and_session_affinity \

@@ -79,7 +79,13 @@ These entries describe the levels targeted by the language client modules; they 
 | Dart (`ojp-client-dart-drift`) | H2 | **L1** | `test/h2_l1_integration_test.dart` exercises the real-server CRUD and lifecycle path. |
 | .NET ADO.NET (`ojp-client-dotnet-ado-net`) | H2 | **L1** | `tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` exercises the real-server CRUD/lifecycle path using `TestData/h2_l1_connection.csv`. |
 | PHP PDO-compatible (`ojp-client-php-pdo`) | H2 | **L1** | `tests/h2_l1_integration.php` exercises the real-server CRUD and lifecycle path. |
-| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L1** | `tests/test_h2.py` exercises the real-server CRUD and lifecycle path. |
+| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L4** | `tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L4 behavior, including the CSV-backed L2 type/statement matrix. |
+| Python DB-API (`ojp-client-python-dbapi`) | PostgreSQL | **L4** | `tests/test_database.py` covers cumulative L1-L4 behavior and the PostgreSQL-specific L2 types and result-producing DML. |
+| Python DB-API (`ojp-client-python-dbapi`) | MySQL / MariaDB | **L2** | `tests/test_database.py` covers the L2 scalar, Boolean/binary/time, generated-key and statement cases using each database's CSV row. |
+| Python DB-API (`ojp-client-python-dbapi`) | Oracle | **L2** | `tests/test_database.py` covers scalar bindings, Oracle NUMBER/RAW/DATE, generated keys and statement behavior. |
+| Python DB-API (`ojp-client-python-dbapi`) | SQL Server | **L2** | `tests/test_database.py` covers scalar bindings, BIT/VARBINARY/DATETIME2, generated keys and OUTPUT result rows. |
+| Python DB-API (`ojp-client-python-dbapi`) | DB2 | **L2** | `tests/test_database.py` covers scalar bindings, Boolean/binary/time, generated keys and FINAL TABLE result rows. |
+| Python DB-API (`ojp-client-python-dbapi`) | CockroachDB | **L2** | `tests/test_database.py` covers scalar bindings, BYTES/Boolean/time, generated keys and RETURNING result rows. |
 | Ruby DBI (`ojp-client-ruby-dbi`) | H2 | **L1** | `test/integration/h2_l1_test.rb` exercises the real-server CRUD and lifecycle path. |
 
 ### Important interpretation note
@@ -106,7 +112,13 @@ These levels are based on each language client's own integration tests and are i
 | **Dart** | H2 | **L1** | `ojp-client-dart-drift/test/h2_l1_integration_test.dart` |
 | **.NET ADO.NET** | H2 | **L1** | `ojp-client-dotnet-ado-net/tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` |
 | **PHP PDO-compatible** | H2 | **L1** | `ojp-client-php-pdo/tests/h2_l1_integration.php` |
-| **Python DB-API 2.0** | H2 | **L1** | `ojp-client-python-dbapi/tests/test_h2.py` |
+| **Python DB-API 2.0** | H2 | **L4** | `ojp-client-python-dbapi/tests/test_h2.py` and `tests/test_database.py`; cumulative L1-L4 plus L2 typed parameters, statements, generated keys and update-result routing. |
+| **Python DB-API 2.0** | PostgreSQL | **L4** | `ojp-client-python-dbapi/tests/test_database.py`; cumulative CRUD, L2 type/statement coverage, pagination and transaction/savepoint cases. |
+| **Python DB-API 2.0** | MySQL / MariaDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, generated-key and database-specific type suites. |
+| **Python DB-API 2.0** | Oracle | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, NUMBER/RAW/DATE and generated-key suites. |
+| **Python DB-API 2.0** | SQL Server | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BIT/VARBINARY/DATETIME2 and OUTPUT suites. |
+| **Python DB-API 2.0** | DB2 | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, Boolean/binary/time and FINAL TABLE suites. |
+| **Python DB-API 2.0** | CockroachDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BYTES/Boolean/time and RETURNING suites. |
 | **Ruby DBI** | H2 | **L1** | `ojp-client-ruby-dbi/test/integration/h2_l1_test.rb` |
 
 PostgreSQL L5 is assessed against the PostgreSQL Java JDBC reference's

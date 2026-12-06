@@ -43,7 +43,7 @@ def _parse_endpoints(endpoint: str) -> tuple[str, ...]:
 
 
 def _sql_route(sql):
-    """Route only unambiguous H2 statement families; everything else uses JDBC execute."""
+    """Keep unambiguous reads/writes direct and route result-producing DML as an update."""
     position = 0
     while position < len(sql):
         if sql[position].isspace():
@@ -73,11 +73,13 @@ def _sql_route(sql):
         if word == "SELECT" and re.search(
             r"\bFINAL\s+TABLE\s*\(\s*(?:INSERT|UPDATE|DELETE)\b", sql, re.IGNORECASE,
         ):
-            return None
+            return "update_result"
         return "query"
     if word in _UPDATE_WORDS:
-        if re.search(r"\b(?:RETURNING|OUTPUT)\b", sql, re.IGNORECASE):
+        if re.search(r"\bRETURNING\b.*\bINTO\b", sql, re.IGNORECASE | re.DOTALL):
             return None
+        if re.search(r"\b(?:OUTPUT|RETURNING)\b", sql, re.IGNORECASE):
+            return "update_result"
         return "update"
     return None
 
@@ -558,6 +560,7 @@ class Cursor:
         self._closed = False
         self._rows = []
         self._position = 0
+        self.generated_keys = ()
 
     @property
     def closed(self) -> bool:
@@ -571,6 +574,8 @@ class Cursor:
     def _reset(self):
         self.description = None
         self.rowcount = -1
+        self.lastrowid = None
+        self.generated_keys = ()
         self._rows = []
         self._position = 0
 
@@ -582,11 +587,15 @@ class Cursor:
         self._invalidate()
         self.connection._cursors.discard(self)
 
-    def execute(self, operation: str, parameters=None) -> "Cursor":
+    def execute(self, operation: str, parameters=None, *, return_generated_keys=False) -> "Cursor":
         self._check()
         self._reset()
         if not isinstance(operation, str) or not operation.strip():
             raise ProgrammingError("operation must be nonempty SQL")
+        if not isinstance(return_generated_keys, bool):
+            raise ProgrammingError("return_generated_keys must be a bool")
+        if return_generated_keys and _sql_route(operation) != "update":
+            raise ProgrammingError("generated keys require an unambiguous update statement")
         if parameters is None:
             parameters = ()
         if not isinstance(parameters, Sequence) or isinstance(parameters, (str, bytes, bytearray, memoryview)):
@@ -596,6 +605,8 @@ class Cursor:
         connection._begin()
         statement_uuid = ""
         result_uuid = ""
+        generated_statement_uuid = ""
+        generated_result_uuid = ""
         streamed_query = False
         failed = False
         try:
@@ -618,13 +629,28 @@ class Cursor:
                 )
                 for index, (setter, values) in enumerate(bindings, 1)
             ]
-            request = pb.StatementRequest(
-                session=connection._session, sql=operation, statementUUID=statement_uuid,
-                parameters=typed_parameters,
-            )
             route = _sql_route(operation)
             if connection._has_hydrated_clob and route == "update":
                 route = None
+            request = pb.StatementRequest(
+                session=connection._session,
+                sql=operation,
+                statementUUID=(
+                    "" if return_generated_keys or (not bindings and route in ("update", "update_result"))
+                    else statement_uuid
+                ),
+                parameters=typed_parameters,
+            )
+            if return_generated_keys:
+                request.properties.add(
+                    key="STATEMENT_AUTO_GENERATED_KEYS_KEY",
+                    int_value=1,
+                )
+            if route == "update_result":
+                request.properties.add(
+                    key="STATEMENT_EXECUTE_UPDATE_RESULT_SET_KEY",
+                    bool_value=True,
+                )
             if route == "query":
                 streamed_query = True
                 request.ClearField("statementUUID")
@@ -688,6 +714,8 @@ class Cursor:
                 return self
             if route == "update":
                 response = connection._invoke("executeUpdate", request)
+                if return_generated_keys:
+                    generated_statement_uuid = response.uuid
                 result_kind = response.WhichOneof("result")
                 if result_kind == "int_value":
                     self.rowcount = response.int_value
@@ -713,6 +741,38 @@ class Cursor:
                     self.rowcount = len(self._rows)
                 else:
                     raise OperationalError("server returned an invalid update result")
+                if return_generated_keys:
+                    generated_result_uuid = self._read_generated_keys(generated_statement_uuid)
+                    if generated_result_uuid:
+                        self._buffer_generated_keys(generated_result_uuid)
+                return self
+            if route == "update_result":
+                if connection._has_hydrated_clob and bindings:
+                    for index, (setter, values) in enumerate(bindings, 1):
+                        if setter == "Bytes":
+                            raise NotSupportedError(
+                                "binary parameters cannot be safely rebound after CLOB hydration"
+                            )
+                        connection._call(
+                            pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_SET, setter,
+                            [pb.ParameterValue(int_value=index), *values],
+                        )
+                    request.ClearField("parameters")
+                response = connection._invoke("executeUpdate", request)
+                if response.flag != "UPDATE_RESULT_SET" or not response.uuid:
+                    raise OperationalError("server returned an invalid update result set")
+                result_uuid = response.uuid
+                self._read_result(result_uuid)
+                return self
+            if return_generated_keys:
+                response = connection._invoke("executeUpdate", request)
+                if response.WhichOneof("result") != "int_value":
+                    raise OperationalError("server returned an invalid generated-key update result")
+                self.rowcount = response.int_value
+                generated_statement_uuid = response.uuid
+                generated_result_uuid = self._read_generated_keys(generated_statement_uuid)
+                if generated_result_uuid:
+                    self._buffer_generated_keys(generated_result_uuid)
                 return self
             if bindings:
                 if connection._has_hydrated_clob:
@@ -759,8 +819,12 @@ class Cursor:
                     )
                 except Exception as error:
                     cleanup_error = error
-            for resource, identifier in ((pb.RES_RESULT_SET, result_uuid),
-                                         (pb.RES_PREPARED_STATEMENT, statement_uuid)):
+            for resource, identifier in (
+                (pb.RES_RESULT_SET, result_uuid),
+                (pb.RES_RESULT_SET, generated_result_uuid),
+                (pb.RES_PREPARED_STATEMENT, statement_uuid),
+                (pb.RES_PREPARED_STATEMENT, generated_statement_uuid),
+            ):
                 if identifier:
                     try:
                         connection._call(resource, identifier, pb.CALL_CLOSE)
@@ -771,6 +835,28 @@ class Cursor:
                 self._reset()
                 raise cleanup_error
         return self
+
+    def _read_generated_keys(self, statement_uuid):
+        if not statement_uuid:
+            raise OperationalError("server returned no generated-key statement")
+        identifier = self.connection._scalar(
+            pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_GET, "GeneratedKeys",
+        )
+        if identifier is None or identifier == "":
+            self.generated_keys = ()
+            return ""
+        if not isinstance(identifier, str):
+            raise OperationalError("server returned an invalid generated-key result set")
+        return identifier
+
+    def _buffer_generated_keys(self, identifier):
+        reader = Cursor(self.connection)
+        try:
+            reader._read_result(identifier)
+            self.generated_keys = tuple(reader._rows)
+            self.lastrowid = self.generated_keys[0][0] if self.generated_keys else None
+        finally:
+            reader._invalidate()
 
     def _metadata(self, identifier, name, index=None, *, call_type=pb.CALL_GET):
         params = [] if index is None else [pb.ParameterValue(int_value=index)]

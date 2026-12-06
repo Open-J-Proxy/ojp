@@ -1,4 +1,4 @@
-"""Single-endpoint OJP DB-API 2.0 client (H2 L1)."""
+"""OJP DB-API 2.0 client for JDBC-backed databases."""
 
 from .errors import (
     Warning, Error, InterfaceError, DatabaseError, DataError, OperationalError,

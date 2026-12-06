@@ -17,12 +17,12 @@ one is claimed.
 |---|---:|
 | H2 | L4 |
 | PostgreSQL | L4 |
-| MySQL | L2 |
-| MariaDB | L2 |
-| Oracle | L2 |
-| SQL Server | L2 |
-| DB2 | L2 |
-| CockroachDB | L2 |
+| MySQL | L3 |
+| MariaDB | L3 |
+| Oracle | L3 |
+| SQL Server | L3 |
+| DB2 | L3 |
+| CockroachDB | L3 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
@@ -32,8 +32,10 @@ eight databases verifies scalar parameter round trips, NULLs and boundaries,
 parameter rebinding, repeated execution, generated keys, result metadata and
 supported DML-returning forms. Dialect-specific tests separately cover H2,
 PostgreSQL/CockroachDB, MySQL/MariaDB, Oracle, SQL Server and DB2 type behavior.
-H2 and PostgreSQL retain their additional L3/L4 result-set, transaction and
-savepoint coverage.
+L3 coverage on all eight databases verifies empty-result metadata, ordered
+multi-block results without missing or duplicated rows, fetch methods and
+end-of-results behavior, plus result-set cleanup and early cursor invalidation.
+H2 and PostgreSQL also retain their L4 transaction and savepoint coverage.
 
 Installation
 ------------
@@ -318,7 +320,7 @@ with a temporary directory shared by both local servers::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-``tests/test_database.py`` contains the L1 and L2 integration tests for H2,
+``tests/test_database.py`` contains the cumulative L1-L3 integration tests for H2,
 PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
 database test runs for every applicable row in the selected CSV, like the JDBC tests. The
 committed ``tests/resources/all_databases.csv`` contains connection URLs for
@@ -338,11 +340,12 @@ file and run::
       python -m unittest \
         tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
         tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
+        tests.test_database.DatabaseIntegrationTests.test_l3_streamed_result_pagination_metadata_and_cleanup \
         -v
 
-Run the cumulative L1/L2 database suite, including the dialect-specific type,
-statement, generated-key and supported DML-returning scenarios, against the
-same CSV rows with::
+Run the cumulative L1-L3 database suite, including the dialect-specific type,
+statement, generated-key, supported DML-returning and result-set protocol
+scenarios, against the same CSV rows with::
 
     OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
       python -m unittest tests.test_database.DatabaseIntegrationTests -v

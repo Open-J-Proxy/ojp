@@ -61,8 +61,17 @@ class UnitTests(unittest.TestCase):
                               ("jdbc:h2:mem:x", "https://host:1059")]:
             with self.subTest(url=url, endpoint=endpoint), self.assertRaises(ojp.InterfaceError):
                 _configuration(url, endpoint)
-        with self.assertRaises(ojp.NotSupportedError):
-            _configuration("jdbc:ojp[a:1,b:2]_h2:mem:x", None)
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", client_certificate=b"client-cert")
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", root_certificates="not-bytes")
+        self.assertEqual(_configuration("jdbc:ojp[a:1,b:2]_h2:mem:x", None),
+                         ("jdbc:h2:mem:x", "a:1,b:2"))
+        with self.assertRaises(ojp.InterfaceError):
+            ojp.connect("jdbc:h2:mem:x", endpoint="a:1,a:1")
+        for endpoint in (123, "a:1,,b:2"):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ojp.InterfaceError):
+                ojp.connect("jdbc:h2:mem:x", endpoint=endpoint)
         for timeout in (0, -1, float("nan"), float("inf"), True, "1"):
             with self.subTest(timeout=timeout), self.assertRaises(ojp.InterfaceError):
                 ojp.connect("jdbc:h2:mem:x", timeout=timeout)
@@ -82,12 +91,17 @@ class UnitTests(unittest.TestCase):
 
     def test_scalar_encoding_and_null(self):
         for value in (None, False, True, 0, 2**40, -(2**63), 2**63 - 1, 1.25, "", "λ", b"", b"\x00\xff",
+                      Decimal("12345678901234567890.00100"),
                       datetime.date(2026, 1, 2), datetime.time(3, 4, 5, 123000),
                       datetime.datetime(2026, 1, 2, 3, 4, 5, 123456)):
             setter, values = parameter(value)
-            decoded = decode(values[0])
-            self.assertTrue(setter)
-            self.assertEqual(decoded, 0 if value is None else value)
+            if isinstance(value, Decimal):
+                self.assertEqual(setter, "BigDecimal")
+                self.assertEqual(decode_column(values[0], 3), value)
+            else:
+                decoded = decode(values[0])
+                self.assertTrue(setter)
+                self.assertEqual(decoded, 0 if value is None else value)
         self.assertIsNone(decode(pb.ParameterValue(is_null=True)))
         aware = datetime.datetime(2026, 1, 2, 3, tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
         self.assertEqual(decode(parameter(aware)[1][0]), datetime.datetime(2026, 1, 2, 1))
@@ -99,6 +113,8 @@ class UnitTests(unittest.TestCase):
             parameter(object())
         with self.assertRaises(ojp.NotSupportedError):
             parameter(datetime.time(1, tzinfo=datetime.timezone.utc))
+        with self.assertRaises(ojp.DataError):
+            parameter(Decimal("NaN"))
 
     def test_session_response_is_replaced_not_merged(self):
         connection = Connection.__new__(Connection)
@@ -116,6 +132,15 @@ class UnitTests(unittest.TestCase):
         connection._invoke(lambda request, timeout: session, object())
         self.assertEqual(connection._session, session)
 
+    def test_isolation_validation(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        for level in (0, 3, 5, True, "2"):
+            with self.subTest(level=level), self.assertRaises(ojp.ProgrammingError):
+                Connection.set_transaction_isolation(connection, level)
+        with self.assertRaises(ValueError):
+            ojp.Xid(1, b"x" * 65)
+
     def test_generated_bindings_use_private_module_names(self):
         session = pb.SessionInfo(connHash="pool", clientUUID="client")
         self.assertEqual(pickle.loads(pickle.dumps(session)), session)
@@ -128,6 +153,9 @@ class UnitTests(unittest.TestCase):
         for sql in ("INSERT INTO t VALUES(1)", "/* leading */ UPDATE t SET x=1",
                     "DELETE FROM t", "CREATE TABLE t(x INT)"):
             self.assertEqual(_sql_route(sql), "update")
+        self.assertIsNone(_sql_route("SELECT id FROM FINAL TABLE (INSERT INTO t VALUES (1))"))
+        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) RETURNING id"))
+        self.assertIsNone(_sql_route("INSERT INTO t VALUES (1) OUTPUT INSERTED.id"))
         for sql in ("WITH t AS (SELECT 1) UPDATE x SET y=2", "WITH t AS (SELECT 1) SELECT * FROM t",
                     "CALL p()", "(SELECT 1)", "SELECTED", "SELECTé", "/* unfinished", "-- only a comment"):
             self.assertIsNone(_sql_route(sql))

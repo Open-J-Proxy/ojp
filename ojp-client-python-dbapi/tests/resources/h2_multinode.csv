@@ -1,0 +1,1 @@
+jdbc:h2:file:{directory}/shared;AUTO_SERVER=TRUE,sa,

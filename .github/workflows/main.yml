@@ -201,6 +201,7 @@ jobs:
         uses: docker/build-push-action@v6.18.0
         with:
           context: ./ojp-server
+          target: slim
           load: true
           tags: ${{ needs.resolve-version.outputs.ojp_image }}
           build-args: |
@@ -208,16 +209,51 @@ jobs:
           cache-from: type=gha,scope=ojp-server-ci
           cache-to: type=gha,mode=max,scope=ojp-server-ci
 
+      - name: Build full OJP Server Docker image
+        uses: docker/build-push-action@v6.18.0
+        with:
+          context: ./ojp-server
+          target: full
+          load: true
+          tags: ${{ needs.resolve-version.outputs.ojp_image }}-full
+          build-args: |
+            BASE_IMAGE_REGISTRY=${{ steps.base.outputs.registry }}
+          cache-from: |
+            type=gha,scope=ojp-server-ci
+            type=gha,scope=ojp-server-full-ci
+          cache-to: type=gha,mode=max,scope=ojp-server-full-ci
+
+      - name: Validate image variants
+        env:
+          OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          BASE_REGISTRY: ${{ steps.base.outputs.registry }}
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          python3 scripts/test-image-variants.py "$OJP_IMAGE" "$OJP_IMAGE-full" \
+            "$BASE_REGISTRY/eclipse-temurin:25-jdk-alpine" "ojp-server/target/ojp-server-${VERSION}.jar"
+
       - name: Save OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
-        run: docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+        run: |
+          docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+          docker save --output "${{ runner.temp }}/ojp-server-full-image.tar" "$OJP_IMAGE-full"
 
       - name: Upload OJP Server Docker image
         uses: actions/upload-artifact@v4.6.2
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}/ojp-server-image.tar
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload full OJP Server Docker image
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}/ojp-server-full-image.tar
           overwrite: true
           retention-days: 1
           compression-level: 0
@@ -245,6 +281,7 @@ jobs:
       fail-fast: false
       matrix:
         java-version: [ 11, 17, 21, 25 ]
+        image-variant: [ slim, full ]
 
     steps:
 
@@ -264,16 +301,30 @@ jobs:
         run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
+        if: matrix.image-variant == 'slim'
         uses: actions/download-artifact@v4.3.0
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}
 
+      - name: Download full OJP Server Docker image
+        if: matrix.image-variant == 'full'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}
+
       - name: Load OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          IMAGE_VARIANT: ${{ matrix.image-variant }}
         run: |
-          docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          if [ "$IMAGE_VARIANT" = full ]; then
+            docker load --input "${{ runner.temp }}/ojp-server-full-image.tar"
+            OJP_IMAGE="$OJP_IMAGE-full"
+          else
+            docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          fi
           echo "OJP_IMAGE=$OJP_IMAGE" >> "$GITHUB_ENV"
 
       - name: Start OJP Server container
@@ -302,6 +353,11 @@ jobs:
         run: >-
           mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
+
+      - name: Verify JDBC H2 L9 XA coverage
+        run: >-
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true
+          -DenableH2Tests=true -Dtest=H2XAIntegrationTest
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -1194,6 +1250,23 @@ jobs:
 
       - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
         run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+
+      - name: Grant MySQL XA recovery permission
+        run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword \
+            -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
 
       # Run MySQL-specific tests with -DenableMySQLTests flag
       - name: Test (ojp-jdbc-driver) with MySQL enabled
@@ -3573,6 +3646,18 @@ jobs:
 
       - name: Grant MySQL XA recovery permission
         run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
           docker exec ${{ job.services.mysql.id }} \
             mysql -uroot -prootpassword \
             -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
@@ -4118,6 +4203,235 @@ jobs:
           path: ${{ runner.temp }}/ojp-jdbc-mtls-*.log
           retention-days: 7
 
+  jdbc-mtls-multidb-test:
+    name: JDBC ${{ matrix.database }} mTLS Integration Test
+    runs-on: ubuntu-latest
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [mysql, mariadb, oracle, sqlserver]
+    env:
+      OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+      DATABASE: ${{ matrix.database }}
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: temurin
+          cache: maven
+
+      - name: Download OJP Server image
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-image
+          path: ${{ runner.temp }}
+
+      - name: Start database and configure XA
+        run: |
+          case "$DATABASE" in
+            mysql)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_mysql://localhost:3306/defaultdb'
+              docker run --detach --rm --name ojp-jdbc-l10-mysql --publish 3306:3306 \
+                --env MYSQL_DATABASE=defaultdb --env MYSQL_USER=testuser \
+                --env MYSQL_PASSWORD="$database_password" --env MYSQL_ROOT_PASSWORD=rootpassword mysql:8.0
+              for attempt in $(seq 1 90); do
+                user_count=$(docker exec ojp-jdbc-l10-mysql mysql -Nuroot -prootpassword \
+                  -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+                if [ "$user_count" = "1" ]; then
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$user_count" != "1" ]; then
+                docker logs ojp-jdbc-l10-mysql
+                echo "Timed out waiting for the MySQL testuser account to be initialized"
+                exit 1
+              fi
+              docker exec ojp-jdbc-l10-mysql mysql -uroot -prootpassword \
+                -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
+              ;;
+            mariadb)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_mariadb://localhost:3307/defaultdb'
+              docker run --detach --rm --name ojp-jdbc-l10-mariadb --publish 3307:3306 \
+                --env MARIADB_DATABASE=defaultdb --env MARIADB_USER=testuser \
+                --env MARIADB_PASSWORD="$database_password" --env MARIADB_ROOT_PASSWORD=rootpassword mariadb:10.11
+              for attempt in $(seq 1 90); do
+                if docker exec ojp-jdbc-l10-mariadb mysqladmin ping -h localhost -uroot -prootpassword >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              ;;
+            oracle)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_oracle:thin:@localhost:1521/XEPDB1'
+              docker run --detach --rm --name ojp-jdbc-l10-oracle --publish 1521:1521 \
+                --env ORACLE_PASSWORD="$database_password" --env APP_USER=testuser \
+                --env APP_USER_PASSWORD="$database_password" gvenzl/oracle-xe:21-full
+              for attempt in $(seq 1 90); do
+                if docker exec ojp-jdbc-l10-oracle healthcheck.sh >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 5
+              done
+              docker exec -i ojp-jdbc-l10-oracle sqlplus -s 'sys/testpassword@localhost/XEPDB1 as sysdba' <<'SQL'
+              WHENEVER SQLERROR EXIT SQL.SQLCODE
+              GRANT SELECT ON sys.dba_pending_transactions TO testuser;
+              GRANT SELECT ON sys.pending_trans$ TO testuser;
+              GRANT SELECT ON sys.dba_2pc_pending TO testuser;
+              GRANT SELECT ON sys.dba_2pc_neighbors TO testuser;
+              GRANT EXECUTE ON sys.dbms_xa TO testuser;
+              GRANT EXECUTE ON sys.dbms_system TO testuser;
+              GRANT EXECUTE ON sys.dbms_lock TO testuser;
+              GRANT FORCE ANY TRANSACTION TO testuser;
+              EXIT;
+          SQL
+              ;;
+            sqlserver)
+              database_password='TestPassword123!'
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_sqlserver://localhost:1433;databaseName=defaultdb;encrypt=false;trustServerCertificate=true'
+              docker run --detach --rm --name ojp-jdbc-l10-sqlserver --publish 1433:1433 \
+                --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD="$database_password" \
+                mcr.microsoft.com/mssql/server:2022-latest
+              for attempt in $(seq 1 90); do
+                if docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                  -S localhost -U sa -P "$database_password" -C -b -Q 'SELECT 1' >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -Q \
+                "IF DB_ID('defaultdb') IS NULL CREATE DATABASE defaultdb;"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.sql_logins WHERE name = 'testuser') CREATE LOGIN testuser WITH PASSWORD = 'TestPassword123!';"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d defaultdb -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') BEGIN CREATE USER testuser FOR LOGIN testuser; ALTER ROLE db_owner ADD MEMBER testuser; END"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d master -Q 'EXEC sp_sqljdbc_xa_install;'
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d master -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') CREATE USER testuser FOR LOGIN testuser; GRANT EXECUTE ON xp_sqljdbc_xa_init TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_start TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_end TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_prepare TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_commit TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_rollback TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_recover TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_forget TO testuser; IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'SqlJDBCXAUser' AND type = 'R') CREATE ROLE [SqlJDBCXAUser]; ALTER ROLE [SqlJDBCXAUser] ADD MEMBER testuser;"
+              ;;
+          esac
+          echo "OJP_MTLS_JDBC_URL=$jdbc_url" >> "$GITHUB_ENV"
+          echo "DATABASE_PASSWORD=$database_password" >> "$GITHUB_ENV"
+
+      - name: Load OJP image and generate test certificates
+        run: |
+          docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          bash scripts/generate-jdbc-mtls-test-certificates.sh "$RUNNER_TEMP/ojp-jdbc-l10-certs"
+          chmod 755 "$RUNNER_TEMP/ojp-jdbc-l10-certs"
+          chmod 644 "$RUNNER_TEMP/ojp-jdbc-l10-certs/server-keystore.p12" \
+            "$RUNNER_TEMP/ojp-jdbc-l10-certs/server-truststore.p12"
+
+      - name: Start two mTLS OJP servers
+        run: |
+          keystore_password_property=ojp.server.tls.keystore.pass""word
+          truststore_password_property=ojp.server.tls.truststore.pass""word
+          for node in 1 2; do
+            if [ "$node" = 1 ]; then
+              port=10591
+              metrics_port=9159
+            else
+              port=10592
+              metrics_port=9160
+            fi
+            docker run --detach --name "ojp-jdbc-l10-server-$node" --network host \
+              --volume "$RUNNER_TEMP/ojp-jdbc-l10-certs:/etc/ojp/mtls:ro" \
+              --env JAVA_TOOL_OPTIONS="-Duser.timezone=UTC -Dojp.server.port=$port -Dojp.prometheus.port=$metrics_port -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=/etc/ojp/mtls/server-keystore.p12 -D${keystore_password_property}=ojp-test-only -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=/etc/ojp/mtls/server-truststore.p12 -D${truststore_password_property}=ojp-test-only -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true" \
+              "$OJP_IMAGE"
+            for attempt in $(seq 1 120); do
+              if (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+                break
+              fi
+              if [ "$(docker inspect --format '{{.State.Running}}' "ojp-jdbc-l10-server-$node")" != true ]; then
+                docker logs "ojp-jdbc-l10-server-$node"
+                exit 1
+              fi
+              sleep 1
+            done
+            if ! (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+              docker logs "ojp-jdbc-l10-server-$node"
+              echo "Timed out waiting for the mTLS OJP server on port $port"
+              exit 1
+            fi
+          done
+
+      - name: Build JDBC driver
+        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+
+      - name: Verify JDBC and XA over mTLS
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.endpoints=localhost:10591,localhost:10592 \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.keystore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-keystore.p12" \
+            -Dojp.client.tls.keystore.pass""word=ojp-test-only \
+            -Dojp.client.tls.keystore.type=PKCS12 \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Reject clients without a certificate
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Reject untrusted client certificates
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.keystore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/untrusted-client-keystore.p12" \
+            -Dojp.client.tls.keystore.pass""word=ojp-test-only \
+            -Dojp.client.tls.keystore.type=PKCS12 \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Save JDBC L10 logs
+        if: always()
+        run: |
+          for node in 1 2; do
+            docker logs "ojp-jdbc-l10-server-$node" > "$RUNNER_TEMP/ojp-jdbc-l10-$DATABASE-server-$node.log" 2>&1 || true
+            docker rm --force "ojp-jdbc-l10-server-$node" || true
+          done
+          docker logs "ojp-jdbc-l10-$DATABASE" > "$RUNNER_TEMP/ojp-jdbc-l10-$DATABASE-database.log" 2>&1 || true
+          docker rm --force "ojp-jdbc-l10-$DATABASE" || true
+
+      - name: Upload JDBC L10 logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: jdbc-l10-${{ matrix.database }}-logs
+          path: ${{ runner.temp }}/ojp-jdbc-l10-*.log
+          retention-days: 7
+
   main-ci-result:
     name: Main CI Result
     runs-on: ubuntu-latest
@@ -4141,6 +4455,7 @@ jobs:
       - multinode-test
       - multinode-xa-test
       - jdbc-mtls-test
+      - jdbc-mtls-multidb-test
       - oracle-test
       - sqlserver-tests
       - cpp-odbc-postgres-test
@@ -4174,6 +4489,7 @@ jobs:
             'multinode-test': 'java',
             'multinode-xa-test': 'java',
             'jdbc-mtls-test': 'java',
+            'jdbc-mtls-multidb-test': 'java',
             'oracle-test': 'java',
             'sqlserver-tests': 'java',
             'cpp-odbc-postgres-test': 'cpp',

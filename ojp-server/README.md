@@ -37,16 +37,32 @@ cd ojp-server && ./docker-build.sh push
 
 ### Run with JVM parameters
 
+The image defaults to G1 GC and UTC via `JDK_JAVA_OPTIONS`. Add independent
+settings using `JAVA_TOOL_OPTIONS`:
+
 ```bash
 docker run -d \
   -p 1059:1059 \
-  -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
+  -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8" \
   rrobetti/ojp:<version>
 ```
 
+To change the collector, replace `JDK_JAVA_OPTIONS` instead, including the UTC
+timezone needed for consistent date/time handling:
+
+```bash
+docker run -p 1059:1059 \
+  -e JDK_JAVA_OPTIONS="-XX:+UseSerialGC -Duser.timezone=UTC" \
+  rrobetti/ojp:<version>
+```
+
+Replacing `JDK_JAVA_OPTIONS` removes all its image defaults; include each
+default you want to keep. See the Docker Deployment Guide for precedence and
+timezone details.
+
 ### Verify the image (integration test)
 
-The `docker-build` Maven profile builds the image and runs `OjpDockerImageIT`, which starts the container and confirms the server comes up without missing class errors. Requires `ojp-libs/` to be populated and Docker daemon to be running.
+The `docker-build` Maven profile builds the image and runs `OjpDockerImageIT`, which checks startup and JVM defaults and overrides. Requires `ojp-libs/` to be populated and Docker daemon to be running.
 
 ```bash
 # Optional: populate ojp-libs with open source drivers first

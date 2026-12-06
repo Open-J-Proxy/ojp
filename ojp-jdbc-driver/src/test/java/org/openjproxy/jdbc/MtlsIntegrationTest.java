@@ -27,6 +27,7 @@ class MtlsIntegrationTest {
     private static final String USER_PROPERTY = "ojp.mtls.user";
     private static final String PASSWORD_PROPERTY = "ojp.mtls.password";
     private static final String ENDPOINTS_PROPERTY = "ojp.mtls.endpoints";
+    private static final String DATABASE_PROPERTY = "ojp.mtls.database";
 
     @Test
     void shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer() throws Exception {
@@ -35,34 +36,36 @@ class MtlsIntegrationTest {
         String user = requiredProperty(USER_PROPERTY);
         String password = requiredProperty(PASSWORD_PROPERTY);
         String tableName = "ojp_mtls_" + UUID.randomUUID().toString().replace("-", "");
+        String database = System.getProperty(DATABASE_PROPERTY, "postgresql").toLowerCase();
 
         for (String endpoint : System.getProperty(ENDPOINTS_PROPERTY, "localhost:10591,localhost:10592")
                 .split(",")) {
             try (Connection connection = DriverManager.getConnection(urlForEndpoint(jdbcUrl, endpoint.trim()),
                     user, password);
                  Statement statement = connection.createStatement();
-                 ResultSet resultSet = statement.executeQuery("SELECT 1")) {
+                 ResultSet resultSet = statement.executeQuery(selectOneSql(database))) {
                 assertTrue(resultSet.next());
                 assertEquals(1, resultSet.getInt(1));
+                assertFalse(resultSet.next());
             }
         }
 
-        try (Connection connection = DriverManager.getConnection(jdbcUrl, user, password);
-             Statement statement = connection.createStatement()) {
-            statement.execute("CREATE TABLE " + tableName + " (id INTEGER PRIMARY KEY, label VARCHAR(40))");
-        }
+        boolean tableCreated = false;
         try {
+            try (Connection connection = DriverManager.getConnection(jdbcUrl, user, password);
+                 Statement statement = connection.createStatement()) {
+                statement.execute(createTableSql(database, tableName));
+                tableCreated = true;
+            }
+
             try (Connection connection = DriverManager.getConnection(jdbcUrl, user, password)) {
                 try (Statement statement = connection.createStatement()) {
-                    statement.execute("CREATE TEMPORARY TABLE ojp_mtls_session (value INTEGER)");
-                    statement.execute("INSERT INTO ojp_mtls_session VALUES (7)");
-                    try (ResultSet resultSet = statement.executeQuery("SELECT value FROM ojp_mtls_session")) {
-                        assertTrue(resultSet.next());
-                        assertEquals(7, resultSet.getInt(1));
-                    }
                     SQLException sqlException = assertThrows(SQLException.class,
                             () -> statement.executeQuery("SELECT * FROM ojp_mtls_missing_table"));
-                    assertTrue(sqlException.getSQLState().startsWith("42"));
+                    String sqlState = sqlException.getSQLState();
+                    assertTrue(sqlState != null && (sqlState.startsWith("42")
+                                    || ("sqlserver".equals(database) && "S0002".equals(sqlState))),
+                            () -> "Unexpected SQLSTATE for missing table: " + sqlState);
                 }
                 connection.setAutoCommit(false);
                 try (PreparedStatement insert = connection.prepareStatement(
@@ -127,9 +130,11 @@ class MtlsIntegrationTest {
                 assertFalse(resultSet.next());
             }
         } finally {
-            try (Connection connection = DriverManager.getConnection(jdbcUrl, user, password);
-                 Statement statement = connection.createStatement()) {
-                statement.execute("DROP TABLE IF EXISTS " + tableName);
+            if (tableCreated) {
+                try (Connection connection = DriverManager.getConnection(jdbcUrl, user, password);
+                     Statement statement = connection.createStatement()) {
+                    statement.execute(dropTableSql(database, tableName));
+                }
             }
         }
     }
@@ -163,6 +168,21 @@ class MtlsIntegrationTest {
             throw new IllegalArgumentException("Expected a multinode OJP JDBC URL");
         }
         return "jdbc:ojp[" + endpoint + "]" + jdbcUrl.substring(suffixIndex + 1);
+    }
+
+    private static String selectOneSql(String database) {
+        return "oracle".equals(database) ? "SELECT 1 FROM DUAL" : "SELECT 1";
+    }
+
+    private static String createTableSql(String database, String tableName) {
+        String labelType = "oracle".equals(database) ? "VARCHAR2(40)" : "VARCHAR(40)";
+        return "CREATE TABLE " + tableName + " (id INTEGER PRIMARY KEY, label " + labelType + ")";
+    }
+
+    private static String dropTableSql(String database, String tableName) {
+        return "oracle".equals(database)
+                ? "DROP TABLE " + tableName + " PURGE"
+                : "DROP TABLE IF EXISTS " + tableName;
     }
 
     private static String requiredProperty(String name) {

@@ -2,6 +2,11 @@
 
 This directory contains technical analysis documents for various OJP features and decisions.
 
+### Docker image variants
+
+[DOCKER_IMAGE_VARIANTS_ANALYSIS.md](./DOCKER_IMAGE_VARIANTS_ANALYSIS.md)
+describes the optimized Slim and extensible Full runtimes, release gates, measurements and Helm proposal.
+
 ## Latest Analysis (November 2026)
 
 ### Transaction Multiplexing and JDBC Request Boundaries

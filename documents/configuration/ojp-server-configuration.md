@@ -445,9 +445,9 @@ docker run -e OJP_SERVER_PORT=8080 \
            rrobetti/ojp:latest
 ```
 
-### 4. Docker with JVM Parameters (JAVA_TOOL_OPTIONS)
+### 4. Docker with JVM Parameters
 
-Pass JVM parameters (heap size, system properties, GC options) using the `JAVA_TOOL_OPTIONS` environment variable:
+Pass additional JVM parameters such as heap size using `JAVA_TOOL_OPTIONS`:
 
 ```bash
 docker run -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.timezone=UTC" \
@@ -461,8 +461,15 @@ docker run -e JAVA_TOOL_OPTIONS="-Xmx4g -Xms2g -Dfile.encoding=UTF-8 -Duser.time
 The JVM automatically recognizes and applies parameters set in `JAVA_TOOL_OPTIONS`. This allows you to configure:
 - **Memory settings**: `-Xmx4g`, `-Xms2g`, `-XX:MaxMetaspaceSize=512m`
 - **System properties**: `-Dfile.encoding=UTF-8`, `-Duser.timezone=UTC`
-- **Garbage collection**: `-XX:+UseG1GC`, `-XX:MaxGCPauseMillis=200`
+- **G1 tuning**: `-XX:MaxGCPauseMillis=200`
 - **Debugging**: `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`
+
+The image sets `JDK_JAVA_OPTIONS="-XX:+UseG1GC -Duser.timezone=UTC"`.
+To change these defaults, replace `JDK_JAVA_OPTIONS`, not `JAVA_TOOL_OPTIONS`.
+For example, `-e JDK_JAVA_OPTIONS="-XX:+UseSerialGC -Duser.timezone=UTC"`
+switches collectors. Replacing the variable removes both defaults, so include
+the settings you wish to keep. UTC remains required for consistent date/time
+handling.
 
 For comprehensive Docker deployment examples and best practices, see **[Docker Deployment Guide](DOCKER_DEPLOYMENT.md)**.
 

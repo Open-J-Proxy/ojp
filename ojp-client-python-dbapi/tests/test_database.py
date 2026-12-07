@@ -1,6 +1,6 @@
 """Real-server tests for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import csv
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -499,7 +499,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
 
     @for_each_connection
     def test_l4_commit_rollback_and_close_visibility(self):
-        with self.table() as table, self.connect() as writer, self.connect(autocommit=True) as observer:
+        with self.table() as table, closing(self.connect()) as writer, self.connect(autocommit=True) as observer:
             def rows():
                 with observer.cursor() as cursor:
                     cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")

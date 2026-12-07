@@ -33,6 +33,17 @@ class RPCError(grpc.RpcError):
         return "RPC failed"
 
 
+class UnavailableRPCError(grpc.RpcError):
+    def code(self):
+        return grpc.StatusCode.UNAVAILABLE
+
+    def details(self):
+        return "server unavailable"
+
+    def trailing_metadata(self):
+        return ()
+
+
 class UnitTests(unittest.TestCase):
     def test_dbapi_contract_and_types(self):
         self.assertEqual((ojp.apilevel, ojp.threadsafety, ojp.paramstyle), ("2.0", 1, "qmark"))
@@ -88,6 +99,29 @@ class UnitTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ojp.OperationalError, "unconfigured OJP endpoint"):
             connection._route_endpoint(session)
+        connection._session = pb.SessionInfo()
+        with self.assertRaisesRegex(ojp.OperationalError, "unconfigured OJP endpoint"):
+            connection._apply_response(session, "first:1059")
+
+    def test_unavailable_sticky_session_is_not_retried_on_another_endpoint(self):
+        first = Mock()
+        first.executeQuery.side_effect = UnavailableRPCError()
+        second = Mock()
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(
+            sessionUUID="sticky-session",
+            targetServer="first:1059",
+        )
+        connection._stubs = {"first:1059": first, "second:1059": second}
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._endpoint = "first:1059"
+        request = pb.StatementRequest(session=connection._session, sql="SELECT 1")
+        with self.assertRaises(ojp.OperationalError):
+            connection._invoke("executeQuery", request)
+        first.executeQuery.assert_called_once_with(request, timeout=1)
+        second.executeQuery.assert_not_called()
 
     def test_errors_preserve_sql_details(self):
         for state, expected in [("23505", ojp.IntegrityError), ("22003", ojp.DataError),

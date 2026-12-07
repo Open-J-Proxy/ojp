@@ -11,18 +11,18 @@ Tested implementation levels
 ----------------------------
 
 Reported levels are cumulative: every lower level must pass before a higher
-one is claimed. 
+one is claimed.
 
 | Database | Achieved level |
 |---|---:|
-| H2 | L5 |
-| PostgreSQL | L5 |
-| MySQL | L5 |
-| MariaDB | L5 |
-| Oracle | L5 |
-| SQL Server | L5 |
-| DB2 | L5 |
-| CockroachDB | L5 |
+| H2 | L6 |
+| PostgreSQL | L6 |
+| MySQL | L6 |
+| MariaDB | L6 |
+| Oracle | L6 |
+| SQL Server | L6 |
+| DB2 | L6 |
+| CockroachDB | L6 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
@@ -48,7 +48,14 @@ repeated stream binding, and hydrated binary/text results. PostgreSQL and
 CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
 through typed JDBC stream parameters. CLOB references are materialized through
 ``readLob`` where the database returns them; binary results are materialized by
-the server.
+the server. L6 coverage on all eight databases verifies session affinity with
+database-local temporary state across multiple statements and transaction
+boundaries. Endpoint-aware RPC assertions confirm every sticky-session call
+uses its ``targetServer``; an unavailable bound endpoint is surfaced as an
+``OperationalError`` without executing the operation on another healthy node.
+The tests use H2 local temporary tables, PostgreSQL/MySQL/MariaDB/CockroachDB
+temporary tables, Oracle global temporary tables, SQL Server local temporary
+tables, and DB2 declared global temporary tables.
 
 Installation
 ------------
@@ -340,7 +347,7 @@ with a temporary directory shared by both local servers::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-``tests/test_database.py`` contains the cumulative L1-L3 integration tests for H2,
+``tests/test_database.py`` contains the cumulative L1-L6 integration tests for H2,
 PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
 database test runs for every applicable row in the selected CSV, like the JDBC tests. The
 committed ``tests/resources/all_databases.csv`` contains connection URLs for
@@ -363,10 +370,13 @@ file and run::
         tests.test_database.DatabaseIntegrationTests.test_l3_streamed_result_pagination_metadata_and_cleanup \
         -v
 
-Run the cumulative L1-L3 database suite, including the dialect-specific type,
+Run the cumulative L1-L6 database suite, including the dialect-specific type,
 statement, generated-key, supported DML-returning and result-set protocol
-scenarios, against the same CSV rows with::
+scenarios and session-affinity checks, against the same CSV rows and two healthy
+OJP endpoints with::
 
+    OJP_TEST_DATABASE_ENDPOINT=localhost:1059,localhost:1060 \
+    OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
     OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
       python -m unittest tests.test_database.DatabaseIntegrationTests -v
 

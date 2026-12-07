@@ -120,6 +120,55 @@ class RPCRecorder(
         return continuation(details, request)
 
 
+class EndpointRPCRecorder(
+    grpc.UnaryUnaryClientInterceptor,
+    grpc.UnaryStreamClientInterceptor,
+):
+    def __init__(self):
+        self.calls = []
+
+    def _record(self, details, request):
+        method = details.method.rsplit("/", 1)[-1]
+        session = request if isinstance(request, pb.SessionInfo) else getattr(request, "session", None)
+        if method in {"connect", "startTransaction", "executeQuery", "executeUpdate",
+                      "fetchNextRows", "callResource", "terminateSession"}:
+            self.calls.append((
+                method,
+                session.sessionUUID if session is not None else "",
+                session.targetServer if session is not None else "",
+            ))
+
+    def intercept_unary_unary(self, continuation, details, request):
+        self._record(details, request)
+        return continuation(details, request)
+
+    def intercept_unary_stream(self, continuation, details, request):
+        self._record(details, request)
+        return continuation(details, request)
+
+
+class UnavailableRpcError(grpc.RpcError):
+    def code(self):
+        return grpc.StatusCode.UNAVAILABLE
+
+    def details(self):
+        return "simulated unavailable bound endpoint"
+
+    def trailing_metadata(self):
+        return ()
+
+
+class UnavailableQueryStub:
+    def __init__(self, delegate):
+        self._delegate = delegate
+
+    def executeQuery(self, request, timeout=None):
+        raise UnavailableRpcError()
+
+    def __getattr__(self, name):
+        return getattr(self._delegate, name)
+
+
 @unittest.skipUnless(os.environ.get("OJP_TEST_DATABASE_CSV"), "set OJP_TEST_DATABASE_CSV to run integration tests")
 class DatabaseIntegrationTests(unittest.TestCase):
     @classmethod
@@ -141,6 +190,35 @@ class DatabaseIntegrationTests(unittest.TestCase):
         return ojp.connect(
             self.url, self.user, self.password, endpoint=self.endpoint, **tls, **kwargs,
         )
+
+    @contextmanager
+    def endpoint_recorders(self):
+        recorders = {}
+        insecure_channel = grpc.insecure_channel
+        secure_channel = grpc.secure_channel
+
+        def instrument(factory):
+            def create(endpoint, *args, **kwargs):
+                recorder = recorders.setdefault(endpoint, EndpointRPCRecorder())
+                return grpc.intercept_channel(factory(endpoint, *args, **kwargs), recorder)
+            return create
+
+        with patch("ojp.dbapi.grpc.insecure_channel", side_effect=instrument(insecure_channel)), patch(
+            "ojp.dbapi.grpc.secure_channel", side_effect=instrument(secure_channel),
+        ):
+            yield recorders
+
+    def assert_endpoint_routing(self, recorders, session_uuid, target):
+        calls = [
+            (endpoint, call)
+            for endpoint, recorder in recorders.items()
+            for call in recorder.calls
+            if call[1] == session_uuid and call[0] != "connect"
+        ]
+        self.assertTrue(calls, "the bound session should issue database RPCs")
+        for endpoint, (_, _, request_target) in calls:
+            self.assertEqual(endpoint, target, "sticky session RPCs must use the bound OJP server")
+            self.assertEqual(request_target, target, "sticky RPCs must carry the bound targetServer")
 
     def scalar_query(self):
         if self.database == "oracle":
@@ -234,6 +312,37 @@ class DatabaseIntegrationTests(unittest.TestCase):
         finally:
             with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
                 cursor.execute(f"DROP TABLE {name}")
+
+    @contextmanager
+    def l6_temporary_table(self, cursor):
+        name = "PY_L6_" + uuid.uuid4().hex[:12].upper()
+        if self.database == "h2":
+            table = name
+            create = f"CREATE LOCAL TEMPORARY TABLE {table} (id INTEGER, label VARCHAR(100))"
+        elif self.database == "sqlserver":
+            table = "#" + name
+            create = f"CREATE TABLE {table} (id INTEGER, label VARCHAR(100))"
+        elif self.database == "oracle":
+            table = name
+            create = (
+                f"CREATE GLOBAL TEMPORARY TABLE {table} "
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS"
+            )
+        elif self.database == "db2":
+            table = "SESSION." + name
+            create = (
+                f"DECLARE GLOBAL TEMPORARY TABLE {table} "
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS NOT LOGGED"
+            )
+        else:
+            table = name
+            create = f"CREATE TEMPORARY TABLE {table} (id INTEGER, label VARCHAR(100))"
+        cursor.execute(create)
+        try:
+            yield table
+        finally:
+            if self.database == "oracle":
+                cursor.execute(f"DROP TABLE {table}")
 
     @for_each_connection
     def test_l1_connection_factory_termination_and_closed_state(self):
@@ -958,23 +1067,84 @@ class DatabaseIntegrationTests(unittest.TestCase):
         ).split(","))
         if not set(expected) <= set(endpoints):
             raise ValueError("expected healthy endpoints must be in the configured endpoint list")
-        if self.database not in {"postgres", "cockroachdb"}:
-            self.skipTest("temporary-table affinity case is defined for PostgreSQL-compatible backends")
 
         selected = set()
-        for _ in range(len(expected) * 2):
-            with self.connect(autocommit=True) as connection:
-                self.assertEqual(set(connection._healthy_endpoints), set(expected))
-                with connection.cursor() as cursor:
-                    table = "py_dbapi_affinity_" + uuid.uuid4().hex
-                    cursor.execute(f"CREATE TEMPORARY TABLE {table} (item INTEGER)")
-                    cursor.execute(f"INSERT INTO {table} VALUES (42)")
-                    endpoint = connection._endpoint
-                    cursor.execute(f"SELECT item FROM {table}")
-                    self.assertEqual(cursor.fetchall(), [(42,)])
-                    self.assertEqual(connection._endpoint, endpoint)
-                    selected.add(endpoint)
+        with self.endpoint_recorders() as recorders:
+            sessions = []
+            for _ in range(len(expected) * 2):
+                with self.connect(autocommit=True) as connection:
+                    self.assertEqual(set(connection._healthy_endpoints), set(expected))
+                    with connection.cursor() as cursor, self.l6_temporary_table(cursor) as table:
+                        cursor.execute(f"INSERT INTO {table} VALUES (42, 'affinity')")
+                        endpoint = connection._route_endpoint(connection._session)
+                        session_uuid = connection._session.sessionUUID
+                        cursor.execute(f"SELECT id, label FROM {table}")
+                        self.assertEqual(cursor.fetchall(), [(42, "affinity")])
+                        self.assertEqual(connection._route_endpoint(connection._session), endpoint)
+                        self.assertEqual(connection._session.sessionUUID, session_uuid)
+                        selected.add(endpoint)
+                        sessions.append((session_uuid, endpoint))
         self.assertEqual(selected, set(expected))
+        for session_uuid, endpoint in sessions:
+            self.assert_endpoint_routing(recorders, session_uuid, endpoint)
+
+    @for_each_connection
+    def test_l6_temporary_session_state_survives_commit_and_rollback(self):
+        endpoints = tuple(self.endpoint.split(","))
+        if len(endpoints) < 2:
+            self.skipTest("configure at least two OJP endpoints")
+        with self.endpoint_recorders() as recorders:
+            with self.connect() as connection, connection.cursor() as cursor:
+                with self.l6_temporary_table(cursor) as table:
+                    target = connection._route_endpoint(connection._session)
+                    session_uuid = connection._session.sessionUUID
+                    cursor.execute(f"INSERT INTO {table} VALUES (?, ?)", (1, "committed"))
+                    self.assertEqual(cursor.rowcount, 1)
+                    connection.commit()
+
+                    cursor.execute(f"UPDATE {table} SET label=? WHERE id=?", ("rolled back", 1))
+                    self.assertEqual(cursor.rowcount, 1)
+                    connection.rollback()
+
+                    cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(1, "committed")])
+                    self.assertEqual(connection._session.sessionUUID, session_uuid)
+                    self.assertEqual(connection._route_endpoint(connection._session), target)
+        self.assert_endpoint_routing(recorders, session_uuid, target)
+
+    @for_each_connection
+    def test_l6_unavailable_bound_server_is_not_retried_on_another_endpoint(self):
+        endpoints = tuple(self.endpoint.split(","))
+        if len(endpoints) < 2:
+            self.skipTest("configure at least two OJP endpoints")
+        with self.endpoint_recorders() as recorders:
+            connection = self.connect(autocommit=True)
+            target = None
+            original_stub = None
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(self.scalar_query())
+                    self.assertEqual(cursor.fetchone(), (1,))
+                    target = connection._route_endpoint(connection._session)
+                    alternate_healthy = set(connection._healthy_endpoints) - {target}
+                    if not alternate_healthy:
+                        self.skipTest("configure two healthy OJP endpoints")
+                    session_uuid = connection._session.sessionUUID
+                    original_stub = connection._stubs[target]
+                    connection._stubs[target] = UnavailableQueryStub(original_stub)
+                    with self.assertRaises(ojp.OperationalError):
+                        cursor.execute(self.scalar_query())
+                self.assertEqual(connection._route_endpoint(connection._session), target)
+                for endpoint in alternate_healthy:
+                    self.assertFalse(
+                        any(call[0] == "executeQuery" for call in recorders[endpoint].calls),
+                        "an unavailable sticky session must not execute on another OJP server",
+                    )
+            finally:
+                if original_stub is not None:
+                    connection._stubs[target] = original_stub
+                connection.close()
+        self.assert_endpoint_routing(recorders, session_uuid, target)
 
     @for_each_connection
     def test_dml_returning_rows(self):

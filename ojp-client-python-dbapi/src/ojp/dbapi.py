@@ -285,8 +285,13 @@ class Connection:
         elif hasattr(response, "session") and response.HasField("session"):
             self._session.CopyFrom(response.session)
         stubs = getattr(self, "_stubs", {})
-        if self._session.targetServer in stubs:
-            self._endpoint = self._session.targetServer
+        target = self._session.targetServer
+        if target:
+            if target not in stubs:
+                raise OperationalError(
+                    f"session is bound to unconfigured OJP endpoint {target!r}"
+                )
+            self._endpoint = target
         elif endpoint in stubs:
             self._endpoint = endpoint
         if getattr(self, "_endpoint", None) in stubs:

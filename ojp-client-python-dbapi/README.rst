@@ -15,14 +15,14 @@ one is claimed.
 
 | Database | Achieved level |
 |---|---:|
-| H2 | L4 |
-| PostgreSQL | L4 |
-| MySQL | L4 |
-| MariaDB | L4 |
-| Oracle | L4 |
-| SQL Server | L4 |
-| DB2 | L4 |
-| CockroachDB | L4 |
+| H2 | L5 |
+| PostgreSQL | L5 |
+| MySQL | L5 |
+| MariaDB | L5 |
+| Oracle | L5 |
+| SQL Server | L5 |
+| DB2 | L5 |
+| CockroachDB | L5 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,

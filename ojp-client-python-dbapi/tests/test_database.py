@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 import csv
 from datetime import date, datetime, time
 from decimal import Decimal
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -84,17 +85,24 @@ class DatabaseFixtureTests(unittest.TestCase):
         self.assertEqual(len(result.skipped), 1)
 
 
-class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
+class RPCRecorder(
+    grpc.UnaryUnaryClientInterceptor,
+    grpc.UnaryStreamClientInterceptor,
+):
     def __init__(self):
         self.methods = set()
         self.terminated_sessions = []
         self.closed_resources = []
+        self.lob_reads = []
+        self.parameter_types = []
 
     def intercept_unary_unary(self, continuation, details, request):
         method = details.method.rsplit("/", 1)[-1]
         self.methods.add(method)
         if method == "terminateSession":
             self.terminated_sessions.append(request.sessionUUID)
+        if method == "executeUpdate":
+            self.parameter_types.extend(parameter.type for parameter in request.parameters)
         response = continuation(details, request)
         if method == "callResource":
             target = request.target
@@ -105,7 +113,10 @@ class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterc
         return response
 
     def intercept_unary_stream(self, continuation, details, request):
-        self.methods.add(details.method.rsplit("/", 1)[-1])
+        method = details.method.rsplit("/", 1)[-1]
+        self.methods.add(method)
+        if method == "readLob":
+            self.lob_reads.append(request)
         return continuation(details, request)
 
 
@@ -187,6 +198,37 @@ class DatabaseIntegrationTests(unittest.TestCase):
         name = "PY_L2_TYPES_" + uuid.uuid4().hex[:10].upper()
         with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             cursor.execute(f"CREATE TABLE {name} ({columns})")
+        try:
+            yield name
+        finally:
+            with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
+                cursor.execute(f"DROP TABLE {name}")
+
+    @contextmanager
+    def l5_lob_table(self):
+        name = "PY_L5_LOB_" + uuid.uuid4().hex[:10].upper()
+        binary_type, text_type = {
+            "h2": ("BLOB", "CLOB"),
+            "postgres": ("BYTEA", "TEXT"),
+            "mysql": ("LONGBLOB", "LONGTEXT"),
+            "mariadb": ("LONGBLOB", "LONGTEXT"),
+            "oracle": ("BLOB", "CLOB"),
+            "sqlserver": ("VARBINARY(MAX)", "NVARCHAR(MAX)"),
+            "db2": ("BLOB(1M)", "CLOB(1M)"),
+            "cockroachdb": ("BYTES", "STRING"),
+        }[self.database]
+        if self.database == "db2":
+            schema = os.environ.get("OJP_TEST_DATABASE_SCHEMA", "DB2INST1")
+            if not schema or not schema[0].isalpha() or not all(
+                character.isalnum() or character == "_" for character in schema
+            ):
+                raise ValueError("OJP_TEST_DATABASE_SCHEMA must be a SQL identifier")
+            name = f"{schema}.{name}"
+        with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                f"CREATE TABLE {name} (id INTEGER NOT NULL PRIMARY KEY, "
+                f"binary_payload {binary_type}, text_payload {text_type})",
+            )
         try:
             yield name
         finally:
@@ -812,6 +854,99 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     self.assertEqual(cursor.fetchone(), (b"", ""))
                 finally:
                     cursor.execute(f"DROP TABLE {table}")
+
+    @for_each_connection
+    def test_l5_binary_stream_round_trip_large_empty_null_and_chunking(self):
+        size = {
+            "db2": 512 * 1024,
+            "oracle": 1024 * 1024 + 128,
+            "sqlserver": 1024 * 1024 + 128,
+            "cockroachdb": 3 * 1024 * 1024,
+        }.get(self.database, 512 * 1024)
+        binary = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+        recorder = RPCRecorder()
+        original_insecure_channel = grpc.insecure_channel
+        original_secure_channel = grpc.secure_channel
+
+        def insecure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_insecure_channel(*args, **kwargs), recorder)
+
+        def secure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_secure_channel(*args, **kwargs), recorder)
+
+        with self.l5_lob_table() as table, patch(
+            "ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory,
+        ), patch("ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory):
+            with self.connect() as connection, connection.cursor() as cursor:
+                for identifier, payload in ((1, binary), (2, b""), (3, None)):
+                    cursor.execute(
+                        f"INSERT INTO {table} (id, binary_payload) VALUES (?, ?)",
+                        (identifier, io.BytesIO(payload) if payload is not None else None),
+                    )
+                    self.assertEqual(cursor.rowcount, 1)
+                connection.commit()
+
+                cursor.execute(f"SELECT id, binary_payload FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [(1, binary), (2, b""), (3, None)])
+
+        self.assertIn(pb.PT_BINARY_STREAM, recorder.parameter_types)
+
+    @for_each_connection
+    def test_l5_character_stream_round_trip_unicode_empty_null_and_read_rpc(self):
+        text = "λ🙂漢字\n" * 50_000
+        recorder = RPCRecorder()
+        original_insecure_channel = grpc.insecure_channel
+        original_secure_channel = grpc.secure_channel
+
+        def insecure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_insecure_channel(*args, **kwargs), recorder)
+
+        def secure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_secure_channel(*args, **kwargs), recorder)
+
+        with self.l5_lob_table() as table, patch(
+            "ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory,
+        ), patch("ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory):
+            with self.connect() as connection, connection.cursor() as cursor:
+                for identifier, payload in ((1, text), (2, ""), (3, None)):
+                    cursor.execute(
+                        f"INSERT INTO {table} (id, text_payload) VALUES (?, ?)",
+                        (identifier, io.StringIO(payload) if payload is not None else None),
+                    )
+                    self.assertEqual(cursor.rowcount, 1)
+                connection.commit()
+
+                cursor.execute(f"SELECT id, text_payload FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [(1, text), (2, ""), (3, None)])
+
+        self.assertIn(pb.PT_CHARACTER_READER, recorder.parameter_types)
+        if self.database in {"h2", "oracle", "db2"}:
+            self.assertIn("readLob", recorder.methods)
+            self.assertTrue(
+                all(request.lobReference.lobType == pb.LT_CLOB for request in recorder.lob_reads),
+                "hydrated CLOB results must use the CLOB read protocol",
+            )
+
+    @for_each_connection
+    def test_l5_executemany_rebinds_distinct_lob_streams(self):
+        with self.l5_lob_table() as table, self.connect() as connection, connection.cursor() as cursor:
+            cursor.executemany(
+                f"INSERT INTO {table} (id, binary_payload, text_payload) VALUES (?, ?, ?)",
+                [
+                    (1, io.BytesIO(b"\x00first\xff"), io.StringIO("first λ🙂")),
+                    (2, io.BytesIO(b"\x00second\xff"), io.StringIO("second 漢字")),
+                ],
+            )
+            self.assertEqual(cursor.rowcount, 2)
+            connection.commit()
+
+            cursor.execute(
+                f"SELECT id, binary_payload, text_payload FROM {table} ORDER BY id",
+            )
+            self.assertEqual(cursor.fetchall(), [
+                (1, b"\x00first\xff", "first λ🙂"),
+                (2, b"\x00second\xff", "second 漢字"),
+            ])
 
     @for_each_connection
     def test_multinode_health_selection_and_session_affinity(self):

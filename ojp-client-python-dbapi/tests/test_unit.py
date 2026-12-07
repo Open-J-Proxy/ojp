@@ -1,5 +1,6 @@
 import datetime
 from decimal import Decimal
+import io
 import pickle
 import unittest
 from unittest.mock import Mock, patch
@@ -136,6 +137,110 @@ class UnitTests(unittest.TestCase):
                 setter, values = parameter(value)
                 self.assertEqual(setter, expected_setter)
                 self.assertEqual(values[0].WhichOneof("value"), expected_field)
+
+    def test_binary_streams_are_read_in_bounded_chunks_without_closing(self):
+        connection = Connection.__new__(Connection)
+
+        class CountingBytesIO(io.BytesIO):
+            def __init__(self, value):
+                super().__init__(value)
+                self.read_sizes = []
+
+            def read(self, size=-1):
+                self.read_sizes.append(size)
+                return super().read(size)
+
+        payload = b"x" * (2 * 64 * 1024 + 3)
+        stream = CountingBytesIO(payload)
+        setter, values = connection._create_stream_parameter(stream)
+
+        self.assertEqual(setter, "BinaryStream")
+        self.assertEqual(values[0].bytes_value, payload)
+        self.assertGreaterEqual(stream.read_sizes.count(64 * 1024), 3)
+        self.assertTrue(all(size in (0, 64 * 1024) for size in stream.read_sizes))
+        self.assertFalse(stream.closed)
+
+    def test_character_streams_preserve_unicode_and_empty_values(self):
+        connection = Connection.__new__(Connection)
+        text = "λ🙂漢字" * 40_000
+
+        class CountingStringIO(io.StringIO):
+            def __init__(self, value):
+                super().__init__(value)
+                self.read_sizes = []
+
+            def read(self, size=-1):
+                self.read_sizes.append(size)
+                return super().read(size)
+
+        stream = CountingStringIO(text)
+        setter, values = connection._create_stream_parameter(stream)
+
+        self.assertEqual(setter, "CharacterReader")
+        self.assertEqual(values[0].string_value, text)
+        self.assertGreaterEqual(stream.read_sizes.count(64 * 1024), 3)
+        self.assertTrue(all(size in (0, 64 * 1024) for size in stream.read_sizes))
+        self.assertFalse(stream.closed)
+        empty_setter, empty_values = connection._create_stream_parameter(io.StringIO(""))
+        self.assertEqual(empty_setter, "CharacterReader")
+        self.assertEqual(empty_values[0].string_value, "")
+        binary_setter, binary_values = connection._create_stream_parameter(io.BytesIO(b""))
+        self.assertEqual(binary_setter, "BinaryStream")
+        self.assertEqual(binary_values[0].bytes_value, b"")
+
+    def test_stream_parameter_types_must_be_consistent(self):
+        connection = Connection.__new__(Connection)
+
+        class InvalidStream:
+            def read(self, size):
+                return None if size == 0 else b"unexpected"
+
+        with self.assertRaises(ojp.NotSupportedError):
+            connection._create_stream_parameter(InvalidStream())
+
+        class MixedStream:
+            def __init__(self):
+                self.first = True
+
+            def read(self, size):
+                if size == 0:
+                    return ""
+                if self.first:
+                    self.first = False
+                    return b"not text"
+                return ""
+
+        with self.assertRaises(ojp.DataError):
+            connection._create_stream_parameter(MixedStream())
+
+    def test_cursor_encodes_readable_parameters_as_typed_streams(self):
+        connection = Mock()
+        connection._session = pb.SessionInfo(clientUUID="client")
+        connection._has_hydrated_clob = False
+        connection._call.return_value = pb.CallResourceResponse(
+            resourceUUID="prepared-statement",
+            values=[pb.ParameterValue(int_value=3)],
+        )
+        connection._create_stream_parameter.side_effect = [
+            ("BinaryStream", [pb.ParameterValue(bytes_value=b"binary")]),
+            ("CharacterReader", [pb.ParameterValue(string_value="text")]),
+            ("BinaryStream", [pb.ParameterValue(bytes_value=b"third")]),
+        ]
+        connection._invoke.return_value = pb.OpResult(int_value=1)
+
+        Cursor(connection).execute(
+            "INSERT INTO t VALUES (?, ?, ?)",
+            (io.BytesIO(b"payload"), io.StringIO("text"), io.BytesIO(b"binary")),
+        )
+
+        request = connection._invoke.call_args.args[1]
+        self.assertEqual([parameter.index for parameter in request.parameters], [1, 2, 3])
+        self.assertEqual(request.parameters[0].type, pb.PT_BINARY_STREAM)
+        self.assertEqual(request.parameters[0].values[0].bytes_value, b"binary")
+        self.assertEqual(request.parameters[1].type, pb.PT_CHARACTER_READER)
+        self.assertEqual(request.parameters[1].values[0].string_value, "text")
+        self.assertEqual(request.parameters[2].type, pb.PT_BINARY_STREAM)
+        self.assertEqual(request.parameters[2].values[0].bytes_value, b"third")
 
     def test_generated_key_option_uses_the_statement_protocol_property(self):
         connection = Mock()

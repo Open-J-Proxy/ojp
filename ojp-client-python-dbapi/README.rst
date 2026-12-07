@@ -15,14 +15,14 @@ one is claimed.
 
 | Database | Achieved level |
 |---|---:|
-| H2 | L4 |
-| PostgreSQL | L4 |
-| MySQL | L4 |
-| MariaDB | L4 |
-| Oracle | L4 |
-| SQL Server | L4 |
-| DB2 | L4 |
-| CockroachDB | L4 |
+| H2 | L5 |
+| PostgreSQL | L5 |
+| MySQL | L5 |
+| MariaDB | L5 |
+| Oracle | L5 |
+| SQL Server | L5 |
+| DB2 | L5 |
+| CockroachDB | L5 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
@@ -42,7 +42,13 @@ autocommit visibility, named and unnamed savepoint rollback, nested partial
 rollback and release behavior, and rejection of savepoints from another
 connection or a completed transaction. Oracle does not support JDBC savepoint
 release; the integration test verifies that the failure leaves the savepoint
-usable until transaction completion.
+usable until transaction completion. L5 on all eight databases covers large
+binary and character stream input, Unicode payloads, empty and NULL values,
+repeated stream binding, and hydrated binary/text results. PostgreSQL and
+CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
+through typed JDBC stream parameters. CLOB references are materialized through
+``readLob`` where the database returns them; binary results are materialized by
+the server.
 
 Installation
 ------------
@@ -125,15 +131,21 @@ all generated-key rows as tuples; both reset on the next execution.
 ``callproc`` and ``nextset`` raise ``NotSupportedError``.
 
 Scalar parameters: ``None``, bool, signed 64-bit int, float, str, bytes-like,
-date, time, and datetime. Values are bound using JDBC setters, never SQL
-interpolation. Naive datetimes are treated as UTC; aware datetimes are
-normalized to UTC. JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME
-may lose fractional precision through ``java.sql.Time``; timezone-aware time
-parameters are unsupported. SQL decimal results and parameters use
-``decimal.Decimal`` with exact precision; non-finite decimal parameters are
-rejected. Protocol-only values without a DB-API scalar representation (for
-example ARRAY, REF, URL and row-id parameters) and stream/LOB input parameters
-are explicitly unsupported.
+date, time, and datetime. Readable binary streams returning bytes and text
+streams returning str are also accepted as input parameters; ``read(0)`` must
+return bytes-like data or str so the stream type can be identified. The client
+consumes but does not close streams, reading in bounded 64 KiB chunks before
+transmitting the complete value as a typed JDBC binary-stream or
+character-reader parameter. Values are bound using JDBC setters, never SQL
+interpolation.
+Naive datetimes are treated as UTC; aware datetimes are normalized to UTC.
+JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME may lose fractional
+precision through ``java.sql.Time``; timezone-aware time parameters are
+unsupported. SQL decimal results and parameters use ``decimal.Decimal`` with
+exact precision; non-finite decimal parameters are rejected. Protocol-only
+values without a DB-API scalar representation (for example ARRAY, REF, URL and
+row-id parameters), direct LOB-handle objects, and stream-valued query results
+are not exposed.
 The DB-API date/time/timestamp constructors, ``*FromTicks`` and ``Binary`` are
 available.
 
@@ -177,16 +189,17 @@ prefer short-lived connection contexts rather than leaving connections idle.
 
 All query rows are buffered in memory during ``execute``. The normal query
 path consumes the complete ``executeQuery`` stream, including every block;
-the JDBC fallback pages results with ``fetchNextRows``. LOBs are materialized
-in memory, including CLOB hydration through the LOB RPCs. Streaming LOB APIs,
-scrollable cursors and stored procedures are unsupported. XA lifecycle methods
-are available with ``xa=True``. Configured endpoints are health-checked for
-new connections and a bound session stays on its selected server; an
-unavailable bound server is surfaced rather than silently rerouted.
-After a CLOB is hydrated, follow-on writes use reflective JDBC setters to
-avoid a server-side LOB registry cast failure; binary parameters on that same
-connection are rejected explicitly. Use a fresh connection for binary writes
-only when the transaction and session semantics allow it.
+the JDBC fallback pages results with ``fetchNextRows``. LOB results are
+materialized in memory, including CLOB hydration through ``readLob``; output
+stream objects are not exposed. Scrollable cursors and stored procedures are
+unsupported. XA lifecycle methods are available with ``xa=True``. Configured
+endpoints are health-checked for new connections and a bound session stays on
+its selected server; an unavailable bound server is surfaced rather than
+silently rerouted.
+After a CLOB is hydrated, follow-on scalar writes use reflective JDBC setters
+to avoid a server-side LOB registry cast failure; binary scalar parameters on
+that same connection are rejected explicitly. LOB stream inputs continue to
+use the typed update path.
 
 Transport is plaintext by default. To use TLS, provide CA bytes with
 ``root_certificates``; mutual TLS additionally requires both

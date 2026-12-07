@@ -78,6 +78,17 @@ class UnitTests(unittest.TestCase):
             with self.subTest(timeout=timeout), self.assertRaises(ojp.InterfaceError):
                 ojp.connect("jdbc:h2:mem:x", timeout=timeout)
 
+    def test_session_affinity_rejects_unconfigured_target(self):
+        connection = Connection.__new__(Connection)
+        connection._stubs = {"first:1059": object(), "second:1059": object()}
+        connection._endpoint = "first:1059"
+        session = pb.SessionInfo(
+            sessionUUID="sticky-session",
+            targetServer="unconfigured:1059",
+        )
+        with self.assertRaisesRegex(ojp.OperationalError, "unconfigured OJP endpoint"):
+            connection._route_endpoint(session)
+
     def test_errors_preserve_sql_details(self):
         for state, expected in [("23505", ojp.IntegrityError), ("22003", ojp.DataError),
                                 ("42000", ojp.ProgrammingError), ("08001", ojp.OperationalError),

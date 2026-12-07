@@ -230,7 +230,11 @@ class Connection:
 
     def _route_endpoint(self, session=None):
         target = session.targetServer if session is not None else ""
-        if target in self._stubs:
+        if target:
+            if target not in self._stubs:
+                raise OperationalError(
+                    f"session is bound to unconfigured OJP endpoint {target!r}"
+                )
             return target
         return self._endpoint
 

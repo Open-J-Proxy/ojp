@@ -14,7 +14,9 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from ._proto import StatementService_pb2 as pb
 from ._proto import StatementService_pb2_grpc as rpc
 from ._values import decode, decode_column, parameter
-from .errors import InterfaceError, OperationalError, ProgrammingError, NotSupportedError, from_rpc
+from .errors import (
+    DataError, InterfaceError, OperationalError, ProgrammingError, NotSupportedError, from_rpc,
+)
 
 _CLIENT_UUID = str(uuid.uuid4())
 _ENDPOINT = re.compile(r"(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]):([0-9]+)\Z")
@@ -23,6 +25,7 @@ _SCALAR_TYPES = {0, 1, 12, -1, -15, -9, -16, -2, -3, -4, -7, 16, -6, 5, 4, -5,
 _UPDATE_WORDS = {"INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"}
 _ISOLATION_LEVELS = {1, 2, 4, 8}
 _CLOB_PREFIX = "OJP_CLOB_PREFIX:"
+_LOB_CHUNK_SIZE = 64 * 1024
 _ENDPOINT_INDEX = 0
 _ENDPOINT_LOCK = threading.Lock()
 
@@ -329,6 +332,39 @@ class Connection:
         except UnicodeDecodeError as error:
             raise OperationalError("server returned invalid UTF-8 CLOB data") from error
 
+    def _create_stream_parameter(self, stream):
+        sample = stream.read(0)
+        if isinstance(sample, str):
+            is_text = True
+        elif isinstance(sample, (bytes, bytearray, memoryview)):
+            is_text = False
+        else:
+            raise NotSupportedError(
+                "readable SQL parameters must return str or bytes from read(0)"
+            )
+
+        def chunks():
+            while True:
+                data = stream.read(_LOB_CHUNK_SIZE)
+                if is_text and not isinstance(data, str):
+                    raise DataError("text LOB streams must return str")
+                if not is_text and not isinstance(data, (bytes, bytearray, memoryview)):
+                    raise DataError("binary LOB streams must return bytes")
+                if not data:
+                    return
+                for offset in range(0, len(data), _LOB_CHUNK_SIZE):
+                    yield data[offset:offset + _LOB_CHUNK_SIZE]
+
+        try:
+            if is_text:
+                value = "".join(chunks())
+                value.encode("utf-8")
+                return "CharacterReader", [pb.ParameterValue(string_value=value)]
+            value = b"".join(bytes(chunk) for chunk in chunks())
+            return "BinaryStream", [pb.ParameterValue(bytes_value=value)]
+        except UnicodeEncodeError as error:
+            raise DataError("text LOB stream contains invalid Unicode") from error
+
     def _begin(self):
         if self._is_xa:
             return
@@ -606,7 +642,10 @@ class Cursor:
             parameters = ()
         if not isinstance(parameters, Sequence) or isinstance(parameters, (str, bytes, bytearray, memoryview)):
             raise ProgrammingError("qmark parameters must be a sequence of scalar values")
-        bindings = [parameter(value) for value in parameters]
+        bindings = [
+            None if callable(getattr(value, "read", None)) else parameter(value)
+            for value in parameters
+        ]
         connection = self.connection
         connection._begin()
         statement_uuid = ""
@@ -627,17 +666,35 @@ class Cursor:
                 raise OperationalError("server returned an invalid prepared statement")
             if decode(response.values[0]) != len(bindings):
                 raise ProgrammingError("parameter count does not match SQL placeholders")
-            typed_parameters = [
-                pb.ParameterProto(
-                    index=index,
-                    type=pb.PT_BIG_DECIMAL if setter == "BigDecimal" else getattr(pb, "PT_" + setter.upper()),
-                    values=values,
-                )
-                for index, (setter, values) in enumerate(bindings, 1)
-            ]
             route = _sql_route(operation)
-            if connection._has_hydrated_clob and route == "update":
+            has_stream_inputs = any(binding is None for binding in bindings)
+            if route is None and has_stream_inputs:
+                raise NotSupportedError(
+                    "stream parameters require a recognized query or update statement"
+                )
+            if connection._has_hydrated_clob and route == "update" and not has_stream_inputs:
                 route = None
+            for index, binding in enumerate(bindings):
+                if binding is None:
+                    bindings[index] = connection._create_stream_parameter(parameters[index])
+            typed_parameters = []
+            for index, (setter, values) in enumerate(bindings, 1):
+                parameter_type = {
+                    "BigDecimal": pb.PT_BIG_DECIMAL,
+                    "BinaryStream": pb.PT_BINARY_STREAM,
+                    "CharacterReader": pb.PT_CHARACTER_READER,
+                }.get(setter, getattr(pb, "PT_" + setter.upper(), None))
+                if parameter_type is None:
+                    raise NotSupportedError(f"unsupported typed parameter setter: {setter}")
+                typed_parameters.append(pb.ParameterProto(
+                    index=index,
+                    type=parameter_type,
+                    values=values,
+                ))
+            has_stream_bindings = any(
+                setter in ("Blob", "Clob", "BinaryStream", "CharacterReader")
+                for setter, _ in bindings
+            )
             request = pb.StatementRequest(
                 session=connection._session,
                 sql=operation,
@@ -753,7 +810,7 @@ class Cursor:
                         self._buffer_generated_keys(generated_result_uuid)
                 return self
             if route == "update_result":
-                if connection._has_hydrated_clob and bindings:
+                if connection._has_hydrated_clob and bindings and not has_stream_bindings:
                     for index, (setter, values) in enumerate(bindings, 1):
                         if setter == "Bytes":
                             raise NotSupportedError(

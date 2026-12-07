@@ -38,10 +38,11 @@ without missing or duplicated rows, fetch methods and end-of-results behavior,
 plus result-set cleanup and early cursor invalidation. L4 coverage on all eight
 databases verifies manual-commit visibility, commit and rollback outcomes,
 rollback-on-close, connection-context commit/rollback, isolation changes,
-nested savepoint rollback and release behavior, and rejection of savepoints
-from another connection or a completed transaction. Oracle does not support
-JDBC savepoint release; the integration test verifies that the failure leaves
-the savepoint usable until transaction completion.
+autocommit visibility, named and unnamed savepoint rollback, nested partial
+rollback and release behavior, and rejection of savepoints from another
+connection or a completed transaction. Oracle does not support JDBC savepoint
+release; the integration test verifies that the failure leaves the savepoint
+usable until transaction completion.
 
 Installation
 ------------

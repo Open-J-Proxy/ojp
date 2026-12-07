@@ -146,6 +146,7 @@ class Connection:
         self._is_xa = xa
         self._has_hydrated_clob = False
         self._transaction = False
+        self._transaction_generation = 0
         self._timeout = timeout
         self._cursors = weakref.WeakSet()
         self._endpoints = tuple(endpoint)
@@ -351,12 +352,14 @@ class Connection:
         if self._transaction:
             self._invoke("commitTransaction", self._session)
             self._transaction = False
+            self._transaction_generation += 1
 
     def rollback(self) -> None:
         self._check()
         if self._transaction:
             self._invoke("rollbackTransaction", self._session)
             self._transaction = False
+            self._transaction_generation += 1
 
     @property
     def is_xa(self) -> bool:
@@ -477,6 +480,7 @@ class Connection:
         self._check()
         if name is not None and not isinstance(name, str):
             raise ProgrammingError("savepoint name must be a string or None")
+        self._begin()
         response = self._call(
             pb.RES_CONNECTION, "", pb.CALL_SET, "Savepoint",
             [] if name is None else [pb.ParameterValue(string_value=name)],
@@ -486,7 +490,7 @@ class Connection:
         identifier = decode(response.values[0])
         if not isinstance(identifier, str) or not identifier:
             raise OperationalError("server returned an invalid savepoint identifier")
-        return Savepoint(self, identifier)
+        return Savepoint(self, identifier, self._transaction_generation)
 
     def rollback_to(self, savepoint: "Savepoint") -> None:
         self._check_savepoint(savepoint)
@@ -508,6 +512,8 @@ class Connection:
             raise ProgrammingError("savepoint belongs to a different connection")
         if savepoint._released:
             raise ProgrammingError("savepoint has already been released")
+        if savepoint._transaction_generation != self._transaction_generation:
+            raise ProgrammingError("savepoint is no longer valid")
 
     def close(self) -> None:
         """Idempotent; roll back outstanding work, terminate the session, close the channel."""
@@ -997,9 +1003,10 @@ class Cursor:
 class Savepoint:
     """A savepoint handle associated with one connection."""
 
-    def __init__(self, connection: Connection, identifier: str):
+    def __init__(self, connection: Connection, identifier: str, transaction_generation: int):
         self._connection = connection
         self._identifier = identifier
+        self._transaction_generation = transaction_generation
         self._released = False
 
 

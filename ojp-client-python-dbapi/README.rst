@@ -17,12 +17,12 @@ one is claimed.
 |---|---:|
 | H2 | L4 |
 | PostgreSQL | L4 |
-| MySQL | L3 |
-| MariaDB | L3 |
-| Oracle | L3 |
-| SQL Server | L3 |
-| DB2 | L3 |
-| CockroachDB | L3 |
+| MySQL | L4 |
+| MariaDB | L4 |
+| Oracle | L4 |
+| SQL Server | L4 |
+| DB2 | L4 |
+| CockroachDB | L4 |
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
@@ -35,8 +35,13 @@ PostgreSQL/CockroachDB, MySQL/MariaDB, Oracle, SQL Server and DB2 type behavior.
 L3 coverage on all eight databases verifies empty-result metadata, ordered
 multi-block results through both the streaming and ``fetchNextRows`` paths
 without missing or duplicated rows, fetch methods and end-of-results behavior,
-plus result-set cleanup and early cursor invalidation.
-H2 and PostgreSQL also retain their L4 transaction and savepoint coverage.
+plus result-set cleanup and early cursor invalidation. L4 coverage on all eight
+databases verifies manual-commit visibility, commit and rollback outcomes,
+rollback-on-close, connection-context commit/rollback, isolation changes,
+nested savepoint rollback and release behavior, and rejection of savepoints
+from another connection or a completed transaction. Oracle does not support
+JDBC savepoint release; the integration test verifies that the failure leaves
+the savepoint usable until transaction completion.
 
 Installation
 ------------

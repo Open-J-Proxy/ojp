@@ -484,34 +484,158 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchone(), ("generated",))
 
     @for_each_connection
-    def test_typed_parameters_transactions_and_savepoints(self):
+    def test_l2_typed_parameters_precision_and_dates(self):
         with self.table() as table:
-            with self.connect() as writer, self.connect(autocommit=True) as observer:
-                writer.set_transaction_isolation(2)
-                self.assertEqual(writer.get_transaction_isolation(), 2)
-                with writer.cursor() as cursor:
+            with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
+                cursor.execute(
+                    f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
+                    (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
+                )
+                self.assertEqual(cursor.rowcount, 1)
+                cursor.execute(f"SELECT id, label, amount, created FROM {table}")
+                self.assertEqual(cursor.fetchall(), [
+                    (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
+                ])
+
+    @for_each_connection
+    def test_l4_commit_rollback_and_close_visibility(self):
+        with self.table() as table, self.connect() as writer, self.connect(autocommit=True) as observer:
+            def rows():
+                with observer.cursor() as cursor:
+                    cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                    return cursor.fetchall()
+
+            with writer.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "before"))
+                self.assertEqual(cursor.rowcount, 1)
+                self.assertEqual(rows(), [], "uncommitted inserts must not be visible to another connection")
+
+                writer.commit()
+                self.assertEqual(rows(), [(1, "before")], "commit must make the insert visible")
+
+                cursor.execute(f"UPDATE {table} SET label=? WHERE id=?", ("rolled back", 1))
+                self.assertEqual(cursor.rowcount, 1)
+                self.assertEqual(rows(), [(1, "before")], "uncommitted updates must remain isolated")
+                writer.rollback()
+                self.assertEqual(rows(), [(1, "before")], "rollback must restore the committed value")
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "closed"))
+                self.assertEqual(cursor.rowcount, 1)
+
+            writer.close()
+            self.assertEqual(rows(), [(1, "before")], "closing must roll back pending changes")
+
+    @for_each_connection
+    def test_l4_connection_context_commits_and_rolls_back(self):
+        with self.table() as table, self.connect(autocommit=True) as observer:
+            def rows():
+                with observer.cursor() as cursor:
+                    cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                    return cursor.fetchall()
+
+            with self.connect() as connection, connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "context commit"))
+                self.assertEqual(cursor.rowcount, 1)
+            self.assertTrue(connection.closed)
+            self.assertEqual(rows(), [(1, "context commit")])
+
+            with self.assertRaisesRegex(ValueError, "context rollback"):
+                with self.connect() as connection, connection.cursor() as cursor:
                     cursor.execute(
-                        f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
-                        (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
+                        f"INSERT INTO {table} (id, label) VALUES (?, ?)",
+                        (2, "context rollback"),
                     )
                     self.assertEqual(cursor.rowcount, 1)
-                    with observer.cursor() as read:
-                        read.execute(f"SELECT COUNT(*) FROM {table}")
-                        self.assertEqual(read.fetchone(), (0,))
-                    writer.commit()
-                    cursor.execute(f"SELECT COUNT(*) FROM {table}")
-                    savepoint = writer.savepoint("python_savepoint")
-                    cursor.execute(
-                        f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
-                        (2, "rolled back", Decimal("1.00000"), date(2026, 1, 3)),
-                    )
-                    writer.rollback_to(savepoint)
-                    writer.release_savepoint(savepoint)
-                    cursor.execute(f"SELECT id, label, amount, created FROM {table}")
-                    self.assertEqual(cursor.fetchall(), [
-                        (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
-                    ])
-                writer.rollback()
+                    raise ValueError("context rollback")
+            self.assertTrue(connection.closed)
+            self.assertEqual(rows(), [(1, "context commit")])
+
+    @for_each_connection
+    def test_l4_transaction_isolation_round_trip(self):
+        with self.connect() as connection:
+            original = connection.get_transaction_isolation()
+            self.assertIn(original, (1, 2, 4, 8))
+            requested = 4 if original == 2 else 2
+            try:
+                connection.set_transaction_isolation(requested)
+                self.assertEqual(connection.get_transaction_isolation(), requested)
+            finally:
+                connection.set_transaction_isolation(original)
+            self.assertEqual(connection.get_transaction_isolation(), original)
+
+    @for_each_connection
+    def test_l4_nested_savepoints_partially_rollback_and_release(self):
+        with self.table() as table, self.connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "before"))
+                self.assertEqual(cursor.rowcount, 1)
+                first = connection.savepoint("python_first")
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "middle"))
+                self.assertEqual(cursor.rowcount, 1)
+                second = connection.savepoint("python_second")
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (3, "after"))
+                self.assertEqual(cursor.rowcount, 1)
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [
+                    (1, "before"), (2, "middle"), (3, "after"),
+                ])
+
+                connection.rollback_to(second)
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [
+                    (1, "before"), (2, "middle"),
+                ], "rollback to the later savepoint must preserve earlier work")
+
+                connection.rollback_to(first)
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [
+                    (1, "before"),
+                ], "rollback to the earlier savepoint must undo all later work")
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (4, "release"))
+                self.assertEqual(cursor.rowcount, 1)
+                releasable = connection.savepoint("python_release")
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (5, "released"))
+                self.assertEqual(cursor.rowcount, 1)
+
+                if self.database == "oracle":
+                    with self.assertRaises(ojp.Error):
+                        connection.release_savepoint(releasable)
+                    connection.rollback_to(releasable)
+                    cursor.execute(f"SELECT id FROM {table} ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(1,), (4,)])
+                else:
+                    connection.release_savepoint(releasable)
+                    with self.assertRaises(ojp.ProgrammingError):
+                        connection.rollback_to(releasable)
+                    cursor.execute(f"SELECT id FROM {table} ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(1,), (4,), (5,)])
+                connection.commit()
+
+    @for_each_connection
+    def test_l4_savepoints_reject_foreign_and_completed_transactions(self):
+        with self.table() as table, self.connect() as connection, self.connect() as other:
+            with connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "first"))
+                savepoint = connection.savepoint("python_expiring")
+                with self.assertRaises(ojp.ProgrammingError):
+                    other.rollback_to(savepoint)
+
+                connection.commit()
+                with self.assertRaises(ojp.ProgrammingError):
+                    connection.rollback_to(savepoint)
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "rolled back"))
+                rolled_back = connection.savepoint("python_rollback")
+                connection.rollback()
+                with self.assertRaises(ojp.ProgrammingError):
+                    connection.rollback_to(rolled_back)
+
+            with self.connect(autocommit=True) as observer, observer.cursor() as cursor:
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [(1, "first")])
 
     @for_each_connection
     def test_l3_streamed_result_pagination_metadata_and_cleanup(self):

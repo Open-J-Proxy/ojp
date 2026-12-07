@@ -13,6 +13,7 @@ import uuid
 
 import grpc
 import ojp
+from ojp.dbapi import pb
 from tests.database_fixtures import for_each_connection, load_connections
 
 
@@ -87,13 +88,21 @@ class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterc
     def __init__(self):
         self.methods = set()
         self.terminated_sessions = []
+        self.closed_resources = []
 
     def intercept_unary_unary(self, continuation, details, request):
         method = details.method.rsplit("/", 1)[-1]
         self.methods.add(method)
         if method == "terminateSession":
             self.terminated_sessions.append(request.sessionUUID)
-        return continuation(details, request)
+        response = continuation(details, request)
+        if method == "callResource":
+            target = request.target
+            if target.callType == pb.CALL_CLOSE:
+                self.closed_resources.append((request.resourceType, request.resourceUUID))
+            if target.nextCall.callType == pb.CALL_CLOSE:
+                self.closed_resources.append((request.resourceType, request.resourceUUID))
+        return response
 
     def intercept_unary_stream(self, continuation, details, request):
         self.methods.add(details.method.rsplit("/", 1)[-1])
@@ -505,24 +514,87 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 writer.rollback()
 
     @for_each_connection
-    def test_pagination_empty_metadata_and_early_cursor_close(self):
-        with self.table() as table, self.connect(autocommit=True) as connection:
-            with connection.cursor() as cursor:
-                cursor.executemany(
-                    f"INSERT INTO {table} (id, label) VALUES (?, ?)",
-                    [(index, str(index)) for index in range(1, 206)],
-                )
-                self.assertEqual(cursor.rowcount, 205)
-                cursor.execute(f"SELECT id FROM {table} WHERE id < 0")
-                self.assertEqual(cursor.rowcount, 0)
-                self.assertEqual(len(cursor.description), 1)
-                self.assertEqual(cursor.fetchall(), [])
-                cursor.execute(f"SELECT id FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchone(), (1,))
-                cursor.close()
-            with connection.cursor() as cursor:
-                cursor.execute(f"SELECT id FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchall(), [(index,) for index in range(1, 206)])
+    def test_l3_streamed_result_pagination_metadata_and_cleanup(self):
+        recorder = RPCRecorder()
+        original_insecure_channel = grpc.insecure_channel
+        original_secure_channel = grpc.secure_channel
+
+        def insecure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_insecure_channel(*args, **kwargs), recorder)
+
+        def secure_channel_factory(*args, **kwargs):
+            return grpc.intercept_channel(original_secure_channel(*args, **kwargs), recorder)
+
+        with self.table() as table:
+            with patch("ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory), patch(
+                "ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory,
+            ):
+                with self.connect(autocommit=True) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.executemany(
+                            f"INSERT INTO {table} (id, label) VALUES (?, ?)",
+                            [(index, str(index)) for index in range(1, 206)],
+                        )
+                        self.assertEqual(cursor.rowcount, 205)
+
+                        cursor.execute(f"SELECT id, label FROM {table} WHERE id < 0")
+                        self.assertEqual(cursor.rowcount, 0)
+                        self.assertEqual(
+                            tuple(column[0].upper() for column in cursor.description),
+                            ("ID", "LABEL"),
+                        )
+                        self.assertTrue(all(len(column) == 7 for column in cursor.description))
+                        self.assertIsNone(cursor.fetchone())
+                        self.assertEqual(cursor.fetchmany(), [])
+                        self.assertEqual(cursor.fetchall(), [])
+
+                        cursor.execute(f"SELECT id, label FROM {table} WHERE id=205")
+                        self.assertEqual(cursor.rowcount, 1)
+                        self.assertEqual(cursor.fetchone(), (205, "205"))
+                        self.assertIsNone(cursor.fetchone())
+
+                        cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                        self.assertEqual(cursor.rowcount, 205)
+                        self.assertEqual(cursor.fetchone(), (1, "1"))
+                        self.assertEqual(
+                            cursor.fetchmany(100),
+                            [(index, str(index)) for index in range(2, 102)],
+                        )
+                        self.assertEqual(
+                            cursor.fetchall(),
+                            [(index, str(index)) for index in range(102, 206)],
+                        )
+                        self.assertIsNone(cursor.fetchone())
+                        self.assertEqual(cursor.fetchmany(), [])
+
+                        early = connection.cursor()
+                        early.execute(f"SELECT id FROM {table} ORDER BY id")
+                        self.assertEqual(early.fetchone(), (1,))
+                        early.close()
+                        with self.assertRaises(ojp.InterfaceError):
+                            early.fetchone()
+
+                        cursor.execute(
+                            f"WITH selected_rows AS (SELECT id, label FROM {table}) "
+                            "SELECT id, label FROM selected_rows ORDER BY id",
+                        )
+                        self.assertEqual(cursor.rowcount, 205)
+                        self.assertEqual(
+                            cursor.fetchmany(100),
+                            [(index, str(index)) for index in range(1, 101)],
+                        )
+                        self.assertEqual(
+                            cursor.fetchall(),
+                            [(index, str(index)) for index in range(101, 206)],
+                        )
+                        self.assertIsNone(cursor.fetchone())
+
+            self.assertIn("executeQuery", recorder.methods)
+            self.assertIn("fetchNextRows", recorder.methods)
+            self.assertTrue(
+                any(resource_type == pb.RES_RESULT_SET for resource_type, _ in recorder.closed_resources),
+                "completed and early-closed query results must be closed on the server",
+            )
 
     @for_each_connection
     def test_large_binary_and_unicode_text_values(self):

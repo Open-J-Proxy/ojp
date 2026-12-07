@@ -9,7 +9,7 @@ import grpc
 import ojp
 from ojp._proto import StatementService_pb2 as pb
 from ojp._values import parameter, decode, decode_column
-from ojp.dbapi import _configuration, _sql_route, Connection, Cursor
+from ojp.dbapi import _configuration, _sql_route, Connection, Cursor, Savepoint
 from ojp.errors import from_rpc
 
 
@@ -223,6 +223,29 @@ class UnitTests(unittest.TestCase):
                 Connection.set_transaction_isolation(connection, level)
         with self.assertRaises(ValueError):
             ojp.Xid(1, b"x" * 65)
+
+    def test_savepoints_are_invalidated_after_commit_and_rollback(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._transaction = True
+        connection._transaction_generation = 0
+        connection._session = pb.SessionInfo()
+        connection._invoke = Mock()
+        committed = Savepoint(connection, "committed", 0)
+
+        connection.commit()
+
+        self.assertEqual(connection._transaction_generation, 1)
+        with self.assertRaisesRegex(ojp.ProgrammingError, "no longer valid"):
+            connection._check_savepoint(committed)
+
+        connection._transaction = True
+        rolled_back = Savepoint(connection, "rolled-back", 1)
+        connection.rollback()
+
+        self.assertEqual(connection._transaction_generation, 2)
+        with self.assertRaisesRegex(ojp.ProgrammingError, "no longer valid"):
+            connection._check_savepoint(rolled_back)
 
     def test_generated_bindings_use_private_module_names(self):
         session = pb.SessionInfo(connHash="pool", clientUUID="client")

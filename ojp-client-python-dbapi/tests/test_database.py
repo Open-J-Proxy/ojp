@@ -593,6 +593,25 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertEqual(read.fetchall(), [(1, "before")])
 
     @for_each_connection
+    def test_l4_savepoint_can_start_the_first_transaction_operation(self):
+        with self.table() as table, self.connect() as connection, self.connect(autocommit=True) as observer:
+            savepoint = connection.savepoint("python_first_operation")
+            with connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "rolled back"))
+                self.assertEqual(cursor.rowcount, 1)
+                connection.rollback_to(savepoint)
+                cursor.execute(f"SELECT id, label FROM {table}")
+                self.assertEqual(cursor.fetchall(), [])
+
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "committed"))
+                self.assertEqual(cursor.rowcount, 1)
+                connection.commit()
+
+            with observer.cursor() as read:
+                read.execute(f"SELECT id, label FROM {table}")
+                self.assertEqual(read.fetchall(), [(2, "committed")])
+
+    @for_each_connection
     def test_l4_nested_savepoints_partially_rollback_and_release(self):
         with self.table() as table, self.connect() as connection:
             with connection.cursor() as cursor:

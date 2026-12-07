@@ -11,7 +11,7 @@ Tested implementation levels
 ----------------------------
 
 Reported levels are cumulative: every lower level must pass before a higher
-one is claimed.
+one is claimed. 
 
 | Database | Achieved level |
 |---|---:|

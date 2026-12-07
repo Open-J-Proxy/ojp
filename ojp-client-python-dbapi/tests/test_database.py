@@ -209,6 +209,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             yield recorders
 
     def assert_endpoint_routing(self, recorders, session_uuid, target):
+        self.assertTrue(session_uuid, "session affinity must be established before routing")
         calls = [
             (endpoint, call)
             for endpoint, recorder in recorders.items()
@@ -219,6 +220,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
         for endpoint, (_, _, request_target) in calls:
             self.assertEqual(endpoint, target, "sticky session RPCs must use the bound OJP server")
             self.assertEqual(request_target, target, "sticky RPCs must carry the bound targetServer")
+        self.assertEqual(
+            sum(call[0] == "terminateSession" for _, call in calls),
+            1,
+            "closing a sticky connection must terminate its bound server session exactly once",
+        )
 
     def scalar_query(self):
         if self.database == "oracle":
@@ -1058,7 +1064,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             ])
 
     @for_each_connection
-    def test_multinode_health_selection_and_session_affinity(self):
+    def test_l6_multinode_health_selection_and_session_affinity(self):
         endpoints = tuple(self.endpoint.split(","))
         if len(endpoints) < 2:
             self.skipTest("configure at least two OJP endpoints")
@@ -1078,6 +1084,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                         cursor.execute(f"INSERT INTO {table} VALUES (42, 'affinity')")
                         endpoint = connection._route_endpoint(connection._session)
                         session_uuid = connection._session.sessionUUID
+                        self.assertTrue(session_uuid)
                         cursor.execute(f"SELECT id, label FROM {table}")
                         self.assertEqual(cursor.fetchall(), [(42, "affinity")])
                         self.assertEqual(connection._route_endpoint(connection._session), endpoint)
@@ -1098,6 +1105,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 with self.l6_temporary_table(cursor) as table:
                     target = connection._route_endpoint(connection._session)
                     session_uuid = connection._session.sessionUUID
+                    self.assertTrue(session_uuid)
                     cursor.execute(f"INSERT INTO {table} VALUES (?, ?)", (1, "committed"))
                     self.assertEqual(cursor.rowcount, 1)
                     connection.commit()
@@ -1110,6 +1118,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     self.assertEqual(cursor.fetchall(), [(1, "committed")])
                     self.assertEqual(connection._session.sessionUUID, session_uuid)
                     self.assertEqual(connection._route_endpoint(connection._session), target)
+            self.assertTrue(connection.closed)
         self.assert_endpoint_routing(recorders, session_uuid, target)
 
     @for_each_connection
@@ -1144,6 +1153,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 if original_stub is not None:
                     connection._stubs[target] = original_stub
                 connection.close()
+            self.assertTrue(connection.closed)
         self.assert_endpoint_routing(recorders, session_uuid, target)
 
     @for_each_connection

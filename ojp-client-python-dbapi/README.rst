@@ -59,7 +59,8 @@ tables, and DB2 declared global temporary tables.
 L7 coverage on all eight databases verifies health-probed endpoint selection,
 least-active balancing with round-robin tie-breaking, cluster-health
 propagation, and initialization of the same pool identity on every healthy
-server. Non-XA connections reuse the process-wide ``connHash`` cache; a
+server. When probed health changes, the client refreshes pool state on healthy
+servers. Non-XA connections reuse the process-wide ``connHash`` cache; a
 stateless ``NOT_FOUND`` triggers one pool reconnect and one safe operation
 retry. Sticky sessions are never moved or retried on another endpoint.
 

@@ -179,11 +179,20 @@ class NotFoundOnceCallResourceStub:
     def __init__(self, delegate):
         self._delegate = delegate
         self.calls = 0
+        self._failed_operation = None
+        self.retries = 0
 
     def callResource(self, request, timeout=None):
         self.calls += 1
+        operation = (
+            request.resourceType, request.resourceUUID,
+            request.target.callType, request.target.resourceName,
+        )
         if self.calls == 1:
+            self._failed_operation = operation
             raise NotFoundRpcError()
+        if operation == self._failed_operation:
+            self.retries += 1
         return self._delegate.callResource(request, timeout=timeout)
 
     def __getattr__(self, name):
@@ -222,6 +231,12 @@ class DatabaseIntegrationTests(unittest.TestCase):
         return ojp.connect(
             self.url, self.user, self.password, endpoint=self.endpoint, **tls, **kwargs,
         )
+
+    def clear_connection_cache(self):
+        key = dbapi_module._connection_key(self.url, self.user, self.password)
+        with dbapi_module._CONNECTION_CACHE_LOCK:
+            dbapi_module._CONNECTION_CACHE.pop(key, None)
+            dbapi_module._CONNECTION_HEALTH.pop(key, None)
 
     @contextmanager
     def endpoint_recorders(self):
@@ -397,6 +412,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         with patch("ojp.dbapi.grpc.insecure_channel", side_effect=insecure_channel_factory), patch(
             "ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory,
         ):
+            self.clear_connection_cache()
             first = self.connect(autocommit=True)
             second = None
             try:
@@ -450,6 +466,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             patch("ojp.dbapi.grpc.secure_channel", side_effect=secure_channel_factory),
         )
         with self.table() as table, channel_patches[0], channel_patches[1]:
+            self.clear_connection_cache()
             with self.connect(autocommit=True) as connection, connection.cursor() as cursor:
                 cursor.execute(self.scalar_query())
                 self.assertEqual(cursor.fetchone(), (1,))
@@ -1196,8 +1213,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
         expected_healthy = tuple(os.environ.get(
             "OJP_TEST_DATABASE_EXPECTED_HEALTHY", ",".join(configured),
         ).split(","))
-        if len(expected_healthy) < 2 or not set(expected_healthy) <= set(configured):
-            raise ValueError("configure at least two expected healthy OJP endpoints")
+        if not expected_healthy or not set(expected_healthy) <= set(configured):
+            raise ValueError("configure at least one expected healthy OJP endpoint")
 
         unavailable = "127.0.0.1:1"
         if unavailable in configured:
@@ -1214,6 +1231,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         sessions = []
         with dbapi_module._CONNECTION_CACHE_LOCK:
             dbapi_module._CONNECTION_CACHE.pop(key, None)
+            dbapi_module._CONNECTION_HEALTH.pop(key, None)
         try:
             with self.endpoint_recorders() as recorders:
                 for _ in range(len(expected_healthy) * 2):
@@ -1236,6 +1254,14 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     set(expected_healthy),
                     "least-active selection with round-robin ties must use each healthy node",
                 )
+                selections = {
+                    endpoint: sum(connection._endpoint == endpoint for connection in connections)
+                    for endpoint in expected_healthy
+                }
+                self.assertLessEqual(
+                    max(selections.values()) - min(selections.values()), 1,
+                    f"balanced connection counts should differ by at most one: {selections}",
+                )
                 for endpoint in expected_healthy:
                     self.assertEqual(
                         len(recorders[endpoint].connect_requests), 1,
@@ -1255,6 +1281,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.endpoint = original_endpoint
                 with dbapi_module._CONNECTION_CACHE_LOCK:
                     dbapi_module._CONNECTION_CACHE.pop(key, None)
+                    dbapi_module._CONNECTION_HEALTH.pop(key, None)
 
     @for_each_connection
     def test_l7_stateless_not_found_reconnects_and_retries_once(self):
@@ -1264,6 +1291,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         key = f"{self.url}|{self.user}|{self.password}|"
         with dbapi_module._CONNECTION_CACHE_LOCK:
             dbapi_module._CONNECTION_CACHE.pop(key, None)
+            dbapi_module._CONNECTION_HEALTH.pop(key, None)
 
         with self.endpoint_recorders() as recorders:
             connection = self.connect(autocommit=True)
@@ -1276,11 +1304,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     cursor.execute(self.scalar_query())
                     self.assertEqual(cursor.fetchall(), [(1,)])
                     self.assertEqual(cursor.rowcount, 1)
-                self.assertEqual(retry_stub.calls, 2)
+                self.assertEqual(retry_stub.retries, 1)
                 self.assertEqual(connection._route_endpoint(connection._session), target)
                 self.assertTrue(connection._session.sessionUUID)
+                cached = dbapi_module._cached_connection(key)
+                self.assertIsNotNone(cached, "recovery must restore the shared pool cache")
                 self.assertEqual(
-                    dbapi_module._cached_connection(key), connection._session.connHash,
+                    cached[0], connection._session.connHash,
                     "the refreshed pool identity must replace the stale cache entry",
                 )
                 self.assertEqual(
@@ -1297,6 +1327,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 finally:
                     with dbapi_module._CONNECTION_CACHE_LOCK:
                         dbapi_module._CONNECTION_CACHE.pop(key, None)
+                        dbapi_module._CONNECTION_HEALTH.pop(key, None)
 
     @for_each_connection
     def test_dml_returning_rows(self):

@@ -30,6 +30,7 @@ _ENDPOINT_INDEX = 0
 _ENDPOINT_LOCK = threading.Lock()
 _ENDPOINT_LOAD = {}
 _CONNECTION_CACHE = {}
+_CONNECTION_HEALTH = {}
 _CONNECTION_CACHE_LOCK = threading.Lock()
 _POOL_RETRY_METHODS = {"executeUpdate", "executeQuery", "callResource", "startTransaction"}
 
@@ -38,14 +39,18 @@ def _connection_key(dsn, user, password, datasource_name=""):
     return f"{dsn}|{user}|{password}|{datasource_name}"
 
 
-def _cache_connection(key, session):
+def _cache_connection(key, session, cluster_health):
     with _CONNECTION_CACHE_LOCK:
         _CONNECTION_CACHE[key] = session.connHash
+        _CONNECTION_HEALTH[key] = cluster_health
 
 
 def _cached_connection(key):
     with _CONNECTION_CACHE_LOCK:
-        return _CONNECTION_CACHE.get(key)
+        conn_hash = _CONNECTION_CACHE.get(key)
+        if conn_hash is None:
+            return None
+        return conn_hash, _CONNECTION_HEALTH.get(key, "")
 
 
 def _invalidate_connection(conn_hash):
@@ -53,6 +58,7 @@ def _invalidate_connection(conn_hash):
         for key, cached_hash in list(_CONNECTION_CACHE.items()):
             if cached_hash == conn_hash:
                 del _CONNECTION_CACHE[key]
+                _CONNECTION_HEALTH.pop(key, None)
 
 
 def _parse_endpoints(endpoint: str) -> tuple[str, ...]:
@@ -216,20 +222,26 @@ class Connection:
             setattr(details, "password", password)
             self._details = details
             self._connection_key = _connection_key(dsn, user, password)
-            cached_hash = None if xa else _cached_connection(self._connection_key)
+            cached = None if xa else _cached_connection(self._connection_key)
             if xa:
                 self._invoke("connect", details)
-            elif cached_hash:
-                self._session = pb.SessionInfo(
-                    connHash=cached_hash, clientUUID=_CLIENT_UUID,
-                    clusterHealth=cluster_health,
-                )
+            elif cached:
+                cached_hash, cached_health = cached
+                if cached_health != cluster_health:
+                    self._connect_cluster(details)
+                else:
+                    self._session = pb.SessionInfo(
+                        connHash=cached_hash, clientUUID=_CLIENT_UUID,
+                        clusterHealth=cluster_health,
+                    )
             else:
                 self._connect_cluster(details)
             if not self._session.connHash:
                 raise OperationalError("server returned an empty connection identifier")
             if not xa:
-                _cache_connection(self._connection_key, self._session)
+                _cache_connection(
+                    self._connection_key, self._session, self._cluster_health(),
+                )
         except BaseException:
             self._release_endpoint()
             for channel in self._channels.values():
@@ -407,7 +419,7 @@ class Connection:
             raise from_rpc(error) from error
         self._apply_response(response, endpoint)
         if self._session.connHash:
-            _cache_connection(self._connection_key, self._session)
+            _cache_connection(self._connection_key, self._session, self._cluster_health())
 
     @staticmethod
     def _can_reconnect(session):
@@ -902,7 +914,9 @@ class Cursor:
                     receive(stream, endpoint)
                 except grpc.RpcError as error:
                     if (error.code() != grpc.StatusCode.NOT_FOUND or buffered or
-                            not connection._can_reconnect(request.session) or connection._is_xa):
+                            not connection._can_reconnect(request.session) or
+                            connection._session.sessionUUID or connection._session.targetServer or
+                            connection._is_xa):
                         raise from_rpc(error) from error
                     connection._recover_pool(endpoint, request)
                     try:

@@ -14,6 +14,7 @@ import uuid
 
 import grpc
 import ojp
+import ojp.dbapi as dbapi_module
 
 
 class RPCRecorder(grpc.UnaryUnaryClientInterceptor, grpc.UnaryStreamClientInterceptor):
@@ -50,6 +51,14 @@ class H2IntegrationTests(unittest.TestCase):
     @classmethod
     def open(cls, case, **kwargs):
         return ojp.connect(*case, endpoint=cls.endpoint, **kwargs)
+
+    @classmethod
+    def clear_connection_cache(cls, case):
+        dsn, _ = dbapi_module._configuration(case[0], cls.endpoint)
+        key = dbapi_module._connection_key(dsn, case[1], case[2])
+        with dbapi_module._CONNECTION_CACHE_LOCK:
+            dbapi_module._CONNECTION_CACHE.pop(key, None)
+            dbapi_module._CONNECTION_HEALTH.pop(key, None)
 
     @contextmanager
     def table(self, case, columns="id INTEGER PRIMARY KEY, item_value VARCHAR(100)"):
@@ -204,6 +213,7 @@ class H2IntegrationTests(unittest.TestCase):
                 return grpc.intercept_channel(original_channel(*args, **kwargs), recorder)
 
             with self.subTest(case=index), patch("ojp.dbapi.grpc.insecure_channel", side_effect=channel_factory):
+                self.clear_connection_cache(case)
                 with self.table(case) as (table, connection):
                     with connection.cursor() as cursor:
                         cursor.execute(f"INSERT INTO {table} VALUES (?,?)", (1, "RPCs"))

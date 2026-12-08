@@ -13,8 +13,8 @@ import ojp.dbapi as dbapi_module
 from ojp._proto import StatementService_pb2 as pb
 from ojp._values import parameter, decode, decode_column
 from ojp.dbapi import (
-    _CONNECTION_CACHE, _CONNECTION_CACHE_LOCK, _ENDPOINT_LOAD,
-    _configuration, _sql_route, Connection, Cursor, Savepoint, _cache_connection,
+    _CONNECTION_CACHE, _CONNECTION_CACHE_LOCK, _CONNECTION_HEALTH, _ENDPOINT_LOAD,
+    _configuration, _connection_key, _sql_route, Connection, Cursor, Savepoint, _cache_connection,
     _cached_connection, _invalidate_connection,
 )
 from ojp.errors import from_rpc
@@ -234,12 +234,47 @@ class UnitTests(unittest.TestCase):
         with _CONNECTION_CACHE_LOCK:
             _CONNECTION_CACHE.pop("cache-one", None)
             _CONNECTION_CACHE.pop("cache-two", None)
-        _cache_connection("cache-one", session)
-        _cache_connection("cache-two", session)
-        self.assertEqual(_cached_connection("cache-one"), "cached-hash")
+            _CONNECTION_HEALTH.pop("cache-one", None)
+            _CONNECTION_HEALTH.pop("cache-two", None)
+        _cache_connection("cache-one", session, "first:1059(UP)")
+        _cache_connection("cache-two", session, "first:1059(UP)")
+        self.assertEqual(_cached_connection("cache-one"), ("cached-hash", "first:1059(UP)"))
         _invalidate_connection("cached-hash")
         self.assertIsNone(_cached_connection("cache-one"))
         self.assertIsNone(_cached_connection("cache-two"))
+
+    def test_changed_cluster_health_reinitializes_cached_server_pools(self):
+        endpoints = ("first:1059", "second:1059")
+        dsn, user, password = "jdbc:h2:mem:health-cache", "sa", ""
+        key = _connection_key(dsn, user, password)
+        _cache_connection(key, pb.SessionInfo(connHash="shared-hash"), "first:1059(UP)")
+        channels = {endpoint: Mock() for endpoint in endpoints}
+        stubs = {endpoint: Mock() for endpoint in endpoints}
+        channel_to_stub = {
+            channels[endpoint]: stubs[endpoint] for endpoint in endpoints
+        }
+        for stub in stubs.values():
+            stub.connect.return_value = pb.SessionInfo(connHash="shared-hash")
+            stub.terminateSession.return_value = pb.SessionTerminationStatus(terminated=True)
+        try:
+            with patch.object(Connection, "_probe_endpoints", return_value=endpoints), patch(
+                "ojp.dbapi.grpc.insecure_channel",
+                side_effect=lambda endpoint, **kwargs: channels[endpoint],
+            ), patch.object(
+                dbapi_module.rpc, "StatementServiceStub",
+                side_effect=lambda channel: channel_to_stub[channel],
+            ):
+                connection = Connection(
+                    dsn, user, password, endpoints, 1, True,
+                )
+                self.assertEqual(connection._session.connHash, "shared-hash")
+                for endpoint, stub in stubs.items():
+                    stub.connect.assert_called_once()
+                    request = stub.connect.call_args.args[0]
+                    self.assertEqual(request.clusterHealth, "first:1059(UP);second:1059(UP)")
+                connection.close()
+        finally:
+            _invalidate_connection("shared-hash")
 
     def test_stateless_not_found_reconnects_and_retries_once(self):
         stub = Mock()

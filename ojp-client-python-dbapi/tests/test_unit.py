@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import grpc
+from grpc_health.v1 import health_pb2
 
 import ojp
 import ojp.dbapi as dbapi_module
@@ -147,6 +148,87 @@ class UnitTests(unittest.TestCase):
             self.assertEqual(Connection._select_endpoint(endpoints), "third:1059")
             self.assertEqual(Connection._select_endpoint(endpoints), "second:1059")
 
+    def test_endpoint_assignment_tracks_and_releases_active_connection_load(self):
+        connection = Connection.__new__(Connection)
+        connection._endpoint = "first:1059"
+        connection._endpoint_load_acquired = True
+        connection._stubs = {"first:1059": object(), "second:1059": object()}
+        connection._channels = {"first:1059": object(), "second:1059": object()}
+        with patch.dict(_ENDPOINT_LOAD, {"first:1059": 1}, clear=True):
+            connection._set_endpoint("second:1059")
+            self.assertEqual(_ENDPOINT_LOAD["first:1059"], 0)
+            self.assertEqual(_ENDPOINT_LOAD["second:1059"], 1)
+            connection._release_endpoint()
+            self.assertEqual(_ENDPOINT_LOAD["second:1059"], 0)
+            self.assertFalse(connection._endpoint_load_acquired)
+
+    def test_cluster_health_reports_all_healthy_and_down_nodes(self):
+        connection = Connection.__new__(Connection)
+        connection._endpoints = ("first:1059", "second:1059", "third:1059")
+        connection._healthy_endpoints = connection._endpoints
+        self.assertEqual(
+            connection._cluster_health(),
+            "first:1059(UP);second:1059(UP);third:1059(UP)",
+        )
+        connection._healthy_endpoints = ("first:1059", "third:1059")
+        self.assertEqual(
+            connection._cluster_health(),
+            "first:1059(UP);second:1059(DOWN);third:1059(UP)",
+        )
+        connection._healthy_endpoints = ()
+        self.assertEqual(
+            connection._cluster_health(),
+            "first:1059(DOWN);second:1059(DOWN);third:1059(DOWN)",
+        )
+
+    def test_health_probe_detects_node_recovery(self):
+        connection = Connection.__new__(Connection)
+        first_channel, second_channel = object(), object()
+        connection._channels = {"first:1059": first_channel, "second:1059": second_channel}
+        connection._timeout = 1
+        first = Mock()
+        second = Mock()
+        first.Check.return_value = Mock(status=health_pb2.HealthCheckResponse.SERVING)
+        second.Check.side_effect = [
+            NotFoundRPCError(),
+            Mock(status=health_pb2.HealthCheckResponse.SERVING),
+        ]
+        stubs = {first_channel: first, second_channel: second}
+        with patch.object(dbapi_module.health_pb2_grpc, "HealthStub",
+                          side_effect=lambda channel: stubs[channel]):
+            connection._healthy_endpoints = connection._probe_endpoints()
+            self.assertEqual(connection._healthy_endpoints, ("first:1059",))
+            connection._healthy_endpoints = connection._probe_endpoints()
+        self.assertEqual(connection._healthy_endpoints, ("first:1059", "second:1059"))
+        self.assertEqual(second.Check.call_count, 2)
+
+    def test_connect_initializes_each_healthy_server_with_same_pool_identity(self):
+        first = Mock()
+        second = Mock()
+        first.connect.return_value = pb.SessionInfo(connHash="shared-hash")
+        second.connect.return_value = pb.SessionInfo(connHash="shared-hash")
+        connection = Connection.__new__(Connection)
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._healthy_endpoints = connection._endpoints
+        connection._endpoint = "first:1059"
+        connection._endpoint_load_acquired = False
+        connection._stubs = {"first:1059": first, "second:1059": second}
+        connection._channels = {"first:1059": object(), "second:1059": object()}
+        connection._session = pb.SessionInfo()
+        connection._timeout = 1
+        details = pb.ConnectionDetails(
+            url="jdbc:h2:mem:cluster", serverEndpoints=connection._endpoints,
+        )
+        connection._connect_cluster(details)
+        self.assertEqual(connection._session.connHash, "shared-hash")
+        for stub in (first, second):
+            stub.connect.assert_called_once()
+            request = stub.connect.call_args.args[0]
+            self.assertEqual(request.serverEndpoints, ["first:1059", "second:1059"])
+            self.assertEqual(
+                request.clusterHealth, "first:1059(UP);second:1059(UP)",
+            )
+
     def test_conn_hash_cache_reuses_identity_and_invalidates_all_matching_keys(self):
         session = pb.SessionInfo(connHash="cached-hash")
         with _CONNECTION_CACHE_LOCK:
@@ -182,6 +264,26 @@ class UnitTests(unittest.TestCase):
             response = connection._invoke("executeUpdate", request)
         self.assertEqual(response.int_value, 1)
         self.assertEqual(request.session.connHash, "fresh-hash")
+        reconnect.assert_called_once_with("first:1059")
+        self.assertEqual(stub.executeUpdate.call_count, 2)
+
+    def test_not_found_retry_is_bounded_to_one_operation_retry(self):
+        stub = Mock()
+        stub.executeUpdate.side_effect = [NotFoundRPCError(), NotFoundRPCError()]
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(connHash="stale-hash")
+        connection._stubs = {"first:1059": stub}
+        connection._channels = {"first:1059": object()}
+        connection._endpoints = ("first:1059",)
+        connection._endpoint = "first:1059"
+        with patch.object(connection, "_reconnect", side_effect=lambda endpoint: connection._session.CopyFrom(
+                pb.SessionInfo(connHash="fresh-hash"))) as reconnect:
+            with self.assertRaises(ojp.OperationalError):
+                connection._invoke("executeUpdate", pb.StatementRequest(
+                    session=connection._session, sql="UPDATE t SET value = 1",
+                ))
         reconnect.assert_called_once_with("first:1059")
         self.assertEqual(stub.executeUpdate.call_count, 2)
 

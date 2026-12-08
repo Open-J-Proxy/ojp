@@ -14,6 +14,7 @@ import uuid
 
 import grpc
 import ojp
+import ojp.dbapi as dbapi_module
 from ojp.dbapi import pb
 from tests.database_fixtures import for_each_connection, load_connections
 
@@ -126,9 +127,14 @@ class EndpointRPCRecorder(
 ):
     def __init__(self):
         self.calls = []
+        self.connect_requests = []
 
     def _record(self, details, request):
         method = details.method.rsplit("/", 1)[-1]
+        if method == "connect":
+            self.connect_requests.append((
+                request.clusterHealth, tuple(request.serverEndpoints),
+            ))
         session = request if isinstance(request, pb.SessionInfo) else getattr(request, "session", None)
         if method in {"connect", "startTransaction", "commitTransaction", "rollbackTransaction",
                       "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession"}:
@@ -156,6 +162,32 @@ class UnavailableRpcError(grpc.RpcError):
 
     def trailing_metadata(self):
         return ()
+
+
+class NotFoundRpcError(grpc.RpcError):
+    def code(self):
+        return grpc.StatusCode.NOT_FOUND
+
+    def details(self):
+        return "simulated stale connection pool"
+
+    def trailing_metadata(self):
+        return ()
+
+
+class NotFoundOnceCallResourceStub:
+    def __init__(self, delegate):
+        self._delegate = delegate
+        self.calls = 0
+
+    def callResource(self, request, timeout=None):
+        self.calls += 1
+        if self.calls == 1:
+            raise NotFoundRpcError()
+        return self._delegate.callResource(request, timeout=timeout)
+
+    def __getattr__(self, name):
+        return getattr(self._delegate, name)
 
 
 class UnavailableQueryStub:
@@ -1155,6 +1187,116 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.close()
             self.assertTrue(connection.closed)
         self.assert_endpoint_routing(recorders, session_uuid, target)
+
+    @for_each_connection
+    def test_l7_health_balancing_cluster_propagation_and_conn_hash_cache(self):
+        configured = tuple(self.endpoint.split(","))
+        if len(configured) < 2:
+            self.skipTest("configure at least two OJP endpoints")
+        expected_healthy = tuple(os.environ.get(
+            "OJP_TEST_DATABASE_EXPECTED_HEALTHY", ",".join(configured),
+        ).split(","))
+        if len(expected_healthy) < 2 or not set(expected_healthy) <= set(configured):
+            raise ValueError("configure at least two expected healthy OJP endpoints")
+
+        unavailable = "127.0.0.1:1"
+        if unavailable in configured:
+            raise ValueError("the health-probe endpoint must not duplicate a configured endpoint")
+        endpoints = (unavailable, *configured)
+        expected_health = ";".join(
+            f"{endpoint}({'UP' if endpoint in expected_healthy else 'DOWN'})"
+            for endpoint in endpoints
+        )
+        key = f"{self.url}|{self.user}|{self.password}|"
+        original_endpoint = self.endpoint
+        self.endpoint = ",".join(endpoints)
+        connections = []
+        sessions = []
+        with dbapi_module._CONNECTION_CACHE_LOCK:
+            dbapi_module._CONNECTION_CACHE.pop(key, None)
+        try:
+            with self.endpoint_recorders() as recorders:
+                for _ in range(len(expected_healthy) * 2):
+                    connection = self.connect(autocommit=True)
+                    connections.append(connection)
+                    self.assertEqual(set(connection._healthy_endpoints), set(expected_healthy))
+                    self.assertEqual(connection._session.connHash, connections[0]._session.connHash)
+                    with connection.cursor() as cursor:
+                        cursor.execute(self.scalar_query())
+                        self.assertEqual(cursor.fetchall(), [(1,)])
+                    target = connection._route_endpoint(connection._session)
+                    session_uuid = connection._session.sessionUUID
+                    self.assertTrue(session_uuid)
+                    self.assertEqual(connection._session.targetServer, target)
+                    self.assertIn(target, expected_healthy)
+                    sessions.append((session_uuid, target))
+
+                self.assertEqual(
+                    {connection._endpoint for connection in connections},
+                    set(expected_healthy),
+                    "least-active selection with round-robin ties must use each healthy node",
+                )
+                for endpoint in expected_healthy:
+                    self.assertEqual(
+                        len(recorders[endpoint].connect_requests), 1,
+                        "the first cache miss must initialize each healthy server pool",
+                    )
+                    for cluster_health, server_endpoints in recorders[endpoint].connect_requests:
+                        self.assertEqual(server_endpoints, endpoints)
+                        self.assertEqual(cluster_health, expected_health)
+                self.assertEqual(recorders[unavailable].connect_requests, [])
+                for session_uuid, target in sessions:
+                    self.assert_endpoint_routing(recorders, session_uuid, target)
+        finally:
+            try:
+                for connection in connections:
+                    connection.close()
+            finally:
+                self.endpoint = original_endpoint
+                with dbapi_module._CONNECTION_CACHE_LOCK:
+                    dbapi_module._CONNECTION_CACHE.pop(key, None)
+
+    @for_each_connection
+    def test_l7_stateless_not_found_reconnects_and_retries_once(self):
+        endpoints = tuple(self.endpoint.split(","))
+        if len(endpoints) < 2:
+            self.skipTest("configure at least two OJP endpoints")
+        key = f"{self.url}|{self.user}|{self.password}|"
+        with dbapi_module._CONNECTION_CACHE_LOCK:
+            dbapi_module._CONNECTION_CACHE.pop(key, None)
+
+        with self.endpoint_recorders() as recorders:
+            connection = self.connect(autocommit=True)
+            target = connection._endpoint
+            original_stub = connection._stubs[target]
+            retry_stub = NotFoundOnceCallResourceStub(original_stub)
+            connection._stubs[target] = retry_stub
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(self.scalar_query())
+                    self.assertEqual(cursor.fetchall(), [(1,)])
+                    self.assertEqual(cursor.rowcount, 1)
+                self.assertEqual(retry_stub.calls, 2)
+                self.assertEqual(connection._route_endpoint(connection._session), target)
+                self.assertTrue(connection._session.sessionUUID)
+                self.assertEqual(
+                    dbapi_module._cached_connection(key), connection._session.connHash,
+                    "the refreshed pool identity must replace the stale cache entry",
+                )
+                self.assertEqual(
+                    len(recorders[target].connect_requests), 2,
+                    "a stale pool must be reconnected once before retrying the operation",
+                )
+                self.assert_endpoint_routing(
+                    recorders, connection._session.sessionUUID, target,
+                )
+            finally:
+                try:
+                    connection._stubs[target] = original_stub
+                    connection.close()
+                finally:
+                    with dbapi_module._CONNECTION_CACHE_LOCK:
+                        dbapi_module._CONNECTION_CACHE.pop(key, None)
 
     @for_each_connection
     def test_dml_returning_rows(self):

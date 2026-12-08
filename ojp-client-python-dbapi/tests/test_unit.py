@@ -123,6 +123,46 @@ class UnitTests(unittest.TestCase):
         first.executeQuery.assert_called_once_with(request, timeout=1)
         second.executeQuery.assert_not_called()
 
+    def test_session_without_server_target_is_bound_to_responding_endpoint(self):
+        first = Mock()
+        second = Mock()
+        first.startTransaction.return_value = pb.SessionInfo(
+            connHash="pool", sessionUUID="sticky-session",
+        )
+        first.callResource.return_value = pb.CallResourceResponse(session=pb.SessionInfo(
+            connHash="pool", sessionUUID="sticky-session",
+        ))
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(connHash="pool")
+        connection._stubs = {"first:1059": first, "second:1059": second}
+        connection._channels = {"first:1059": object(), "second:1059": object()}
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._endpoint = "first:1059"
+
+        connection._invoke("startTransaction", connection._session)
+        self.assertEqual(connection._session.targetServer, "first:1059")
+        request = pb.CallResourceRequest(session=connection._session)
+        connection._invoke("callResource", request)
+        self.assertEqual(request.session.targetServer, "first:1059")
+        self.assertEqual(connection._session.targetServer, "first:1059")
+        first.callResource.assert_called_once_with(request, timeout=1)
+        second.callResource.assert_not_called()
+
+        connection._apply_response(pb.SessionInfo(
+            connHash="pool", sessionUUID="sticky-session",
+        ), "second:1059")
+        self.assertEqual(connection._session.targetServer, "first:1059")
+        connection._apply_response(pb.SessionInfo(
+            connHash="pool", sessionUUID="new-session",
+        ), "second:1059")
+        self.assertEqual(connection._session.targetServer, "second:1059")
+        connection._apply_response(pb.SessionInfo(
+            connHash="pool", sessionUUID="new-session", targetServer="first:1059",
+        ), "second:1059")
+        self.assertEqual(connection._session.targetServer, "first:1059")
+
     def test_errors_preserve_sql_details(self):
         for state, expected in [("23505", ojp.IntegrityError), ("22003", ojp.DataError),
                                 ("42000", ojp.ProgrammingError), ("08001", ojp.OperationalError),

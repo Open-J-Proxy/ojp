@@ -130,8 +130,8 @@ class EndpointRPCRecorder(
     def _record(self, details, request):
         method = details.method.rsplit("/", 1)[-1]
         session = request if isinstance(request, pb.SessionInfo) else getattr(request, "session", None)
-        if method in {"connect", "startTransaction", "executeQuery", "executeUpdate",
-                      "fetchNextRows", "callResource", "terminateSession"}:
+        if method in {"connect", "startTransaction", "commitTransaction", "rollbackTransaction",
+                      "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession"}:
             self.calls.append((
                 method,
                 session.sessionUUID if session is not None else "",

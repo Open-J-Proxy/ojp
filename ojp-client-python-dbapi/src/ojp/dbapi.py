@@ -280,11 +280,18 @@ class Connection:
         self._apply_response(response, endpoint)
 
     def _apply_response(self, response, endpoint=None):
+        previous_session = self._session.sessionUUID
+        previous_target = self._session.targetServer
         if isinstance(response, pb.SessionInfo):
             self._session.CopyFrom(response)
         elif hasattr(response, "session") and response.HasField("session"):
             self._session.CopyFrom(response.session)
         stubs = getattr(self, "_stubs", {})
+        if self._session.sessionUUID and not self._session.targetServer:
+            if self._session.sessionUUID == previous_session and previous_target:
+                self._session.targetServer = previous_target
+            elif endpoint in stubs:
+                self._session.targetServer = endpoint
         target = self._session.targetServer
         if target:
             if target not in stubs:

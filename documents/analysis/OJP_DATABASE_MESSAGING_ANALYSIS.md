@@ -153,7 +153,7 @@ messaging API.
 | Database | Candidate for OJP | What it means |
 |---|---|---|
 | PostgreSQL | `LISTEN` / `NOTIFY` | The server sends an asynchronous event to all currently listening sessions on a channel. pgJDBC exposes `PGConnection.getNotifications(timeoutMillis)`, which can block until a notification arrives. This is a pushed wake-up, not a durable per-recipient queue. |
-| Oracle | Advanced Queuing (AQ) asynchronous notification | Oracle JDBC supports registration and an `AQNotificationListener` callback when a message is enqueued. AQ queues and consumers are vendor-specific; notification and durable dequeue are separate concerns. |
+| Oracle | Continuous Query Notification (CQN) or Advanced Queuing (AQ) | Oracle JDBC can call a listener on a registered table/query change or on an AQ enqueue. CQN can wake table consumers; AQ queues and consumers are vendor-specific, and notification and durable dequeue are separate concerns. |
 | SQL Server | Service Broker queue and `WAITFOR (RECEIVE ...)` | A pending receive can return when a queue message arrives. This is a long-lived request, not an unsolicited JDBC callback. Service Broker is a separate, database-specific queue design rather than a portable table-notification API. |
 | MySQL / MariaDB | Binary-log change-data capture (CDC), or table polling | A binlog reader can stream committed changes, but is a replication/CDC integration, not a standard JDBC notification or queue. It needs extra components or a specialized client and operational setup. No comparable ordinary JDBC notification is established here. |
 | DB2 | IBM Data Replication CDC or table polling | IBM's separate replication product can capture changes and deliver them to targets including message queues. Support depends on the DB2 platform, product and deployment; this is not an ordinary JDBC notification. |
@@ -210,12 +210,15 @@ saves frequent empty queries, not connections or all database work.
 Reconnection, notification storms, scan latency and database failover still
 affect delivery.
 
-Oracle AQ is worth a separate prototype where Oracle is the coordination
-database: register an asynchronous listener, then dequeue and acknowledge
-using an explicitly configured queue/consumer and recovery policy. Do not
-assume the callback itself is a durable acknowledgement. Oracle notification
-registration and callback networking must work in the deployment. SQL
-Server Service Broker can similarly provide queued delivery with a blocking
+Oracle CQN is another candidate for waking consumers of a delivery table:
+register the relevant query and rescan pending rows after change callbacks,
+with reconciliation for missed events. Oracle JDBC uses a listener socket
+and dedicated notification channel, so database-to-client network access,
+registration privileges and lifecycle need verification. Alternatively,
+prototype Oracle AQ with an asynchronous listener, then dequeue and
+acknowledge using an explicitly configured queue/consumer and recovery
+policy. Do not assume either callback is a durable acknowledgement. SQL
+Server Service Broker can provide queued delivery with a blocking
 receive, but would need an explicit per-recipient fan-out and transactional
 receive/retry design. A rolled-back `RECEIVE` returns messages to the queue;
 repeated rollbacks can disable it through poison-message detection. In both
@@ -226,7 +229,8 @@ Sources:
 - PostgreSQL [LISTEN](https://www.postgresql.org/docs/current/sql-listen.html),
   [NOTIFY](https://www.postgresql.org/docs/current/sql-notify.html) and
   [pgJDBC notification API](https://jdbc.postgresql.org/documentation/publicapi/org/postgresql/PGConnection.html).
-- Oracle [JDBC Advanced Queuing and asynchronous notifications](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/advanced-queuing.html).
+- Oracle [Continuous Query Notification](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/continuos-query-notification.html)
+  and [JDBC Advanced Queuing](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/advanced-queuing.html).
 - Microsoft [Service Broker](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-service-broker?view=sql-server-ver17)
   [`WAITFOR`](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/waitfor-transact-sql?view=sql-server-ver17),
   [`RECEIVE`](https://learn.microsoft.com/en-us/sql/t-sql/statements/receive-transact-sql?view=sql-server-ver17)

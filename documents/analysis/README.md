@@ -97,6 +97,20 @@ late sessions, or losing prepared XA recovery state. This is analysis only.
 
 ---
 
+### Database as an OJP Node Messaging Channel
+
+**Question:** Can OJP nodes exchange messages through a shared relational database?
+
+**Quick Answer:** An opt-in database transport could store a message and a
+separate delivery per recipient, allowing nodes to communicate without
+connected application clients or direct node-to-node connections. It adds
+database load and a shared dependency, and needs explicit delivery,
+membership, expiry, security, and recovery rules.
+
+**Document:** [OJP_DATABASE_MESSAGING_ANALYSIS.md](./OJP_DATABASE_MESSAGING_ANALYSIS.md)
+
+---
+
 ### 🆕 Generic OJP Messaging Protocol (server-to-server and server-to-client)
 
 **Question:** How should OJP servers exchange messages with each other (e.g.

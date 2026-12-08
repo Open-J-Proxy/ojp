@@ -105,7 +105,9 @@ late sessions, or losing prepared XA recovery state. This is analysis only.
 separate delivery per recipient, allowing nodes to communicate without
 connected application clients or direct node-to-node connections. It adds
 database load and a shared dependency, and needs explicit delivery,
-membership, expiry, security, and recovery rules.
+membership, expiry, security, and recovery rules. The baseline polls; some
+databases offer push notifications or blocking queue receives. PostgreSQL
+notifications could wake consumers while durable rows retain deliveries.
 
 **Document:** [OJP_DATABASE_MESSAGING_ANALYSIS.md](./OJP_DATABASE_MESSAGING_ANALYSIS.md)
 

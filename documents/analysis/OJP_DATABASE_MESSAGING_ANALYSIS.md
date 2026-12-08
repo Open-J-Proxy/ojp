@@ -8,10 +8,13 @@ connections to each other?
 
 **Yes, as an optional server-to-server transport.** Each node would connect
 directly to the same configured relational database, write messages there,
-and regularly check for messages addressed to it. This can work even when no
-application clients are connected and does not require direct connections
-between OJP nodes. It does, however, add database connections, traffic,
-configuration, and a shared dependency.
+and regularly check for messages addressed to it. **That baseline is
+pull-based.** Some databases can also push notifications or unblock a waiting
+receive when a message arrives; these vendor-specific options can reduce
+idle polling and latency. This can work even when no application clients are
+connected and does not require direct connections between OJP nodes. It does,
+however, add database connections, traffic, configuration, and a shared
+dependency.
 
 Start with a small proof of concept for low-volume, non-critical notifications.
 Do not treat the table as a drop-in replacement for the existing messaging
@@ -137,6 +140,101 @@ but its loss and expiry behavior must be explicit.
   messages. Use database time for expiry and lease decisions, and define
   how maintenance and failover affect them.
 
+## Can the database push messages?
+
+**Yes, depending on the database and driver.** A database can send an
+asynchronous notification to a connected client, or it can return a pending
+blocking receive as soon as a queued message arrives. The latter is a
+client-initiated wait, not an unsolicited push, but it can also avoid a
+short-interval polling loop. A Java callback, a server-pushed protocol event
+and a blocking JDBC call are different things; none is a portable JDBC
+messaging API.
+
+| Database | Candidate for OJP | What it means |
+|---|---|---|
+| PostgreSQL | `LISTEN` / `NOTIFY` | The server sends an asynchronous event to all currently listening sessions on a channel. pgJDBC exposes `PGConnection.getNotifications(timeoutMillis)`, which can block until a notification arrives. This is a pushed wake-up, not a durable per-recipient queue. |
+| Oracle | Advanced Queuing (AQ) asynchronous notification | Oracle JDBC supports registration and an `AQNotificationListener` callback when a message is enqueued. AQ queues and consumers are vendor-specific; notification and durable dequeue are separate concerns. |
+| SQL Server | Service Broker queue and `WAITFOR (RECEIVE ...)` | A pending receive can return when a queue message arrives. This is a long-lived request, not an unsolicited JDBC callback. Service Broker is a separate, database-specific queue design rather than a portable table-notification API. |
+| MySQL / MariaDB | Binary-log change-data capture (CDC), or table polling | A binlog reader can stream committed changes, but is a replication/CDC integration, not a standard JDBC notification or queue. It needs extra components or a specialized client and operational setup. No comparable ordinary JDBC notification is established here. |
+| DB2 | IBM Data Replication CDC or table polling | IBM's separate replication product can capture changes and deliver them to targets including message queues. Support depends on the DB2 platform, product and deployment; this is not an ordinary JDBC notification. |
+| H2 | Table polling for the portable baseline | No comparable server-to-JDBC-client push facility has been established here; do not assume an in-process trigger is a remote client notification. |
+
+These are candidates, not a claim that OJP supports or has tested any of
+them. Vendor version, edition, managed-service configuration, driver and
+network compatibility must be checked before promising support. CDC is a
+change stream, not automatically a recipient queue: per-node offsets,
+retention, filtering, replay and duplicate handling need their own design.
+
+### Recommended experiment: PostgreSQL wake-up plus durable table
+
+Keep the message and per-recipient delivery rows as the source of truth.
+In the **same transaction** that inserts those rows, the publisher sends
+`NOTIFY` on a configured channel, then commits. PostgreSQL sends the
+notification after commit; a rollback sends none. B and C each maintain a
+dedicated, direct database session, execute and commit `LISTEN`, and use
+pgJDBC's blocking notification read. On a wake-up each drains its own
+pending delivery rows in bounded batches and acknowledges successful
+handling as described above. A shared channel can wake nodes with no work;
+the authoritative recipient filter is still the delivery table. Put no
+sensitive data in the notification payload: a fixed wake-up token is enough.
+
+```text
+A -- transaction: insert message + B/C deliveries + NOTIFY --> database
+B <-- pushed wake-up over listening session ------------------- database
+C <-- pushed wake-up over listening session ------------------- database
+B and C -- query, handle and acknowledge their own rows ----> database
+```
+
+On startup and every reconnect, **commit `LISTEN` first**, then scan pending
+rows in a new transaction, and continue reading wake-ups. This follows
+PostgreSQL's documented initial-listen race guidance: overlapping wake-ups
+and scans may repeat work, which the delivery protocol must tolerate.
+Keep reading notifications while a worker drains rows, or use a
+race-safe coalesced wake-up mechanism so a notification arriving between
+the last scan and going to sleep is not lost. Also run a slower periodic
+reconciliation scan, including after listener failures, to recover from
+missed wake-ups and detect a broken listener. Do not rely on notification
+count or order as message count or delivery order.
+
+`NOTIFY` is not replayed for an offline listener and can coalesce identical
+notifications within a transaction. Its payload is normally less than
+8,000 bytes, and long listener transactions can delay delivery and hold up
+notification-queue cleanup; a full queue can make notifying transactions fail
+at commit. A transaction that executes `NOTIFY` cannot be prepared for
+two-phase commit. Keep the listener out of long transactions, monitor
+listener health and queue usage, and handle publication failures. pgJDBC's
+blocking read occupies that connection while waiting, so use a separate
+connection for the table work. Notifications are visible to database users,
+and must not be trusted as proof of sender identity or authorization. This
+saves frequent empty queries, not connections or all database work.
+Reconnection, notification storms, scan latency and database failover still
+affect delivery.
+
+Oracle AQ is worth a separate prototype where Oracle is the coordination
+database: register an asynchronous listener, then dequeue and acknowledge
+using an explicitly configured queue/consumer and recovery policy. Do not
+assume the callback itself is a durable acknowledgement. Oracle notification
+registration and callback networking must work in the deployment. SQL
+Server Service Broker can similarly provide queued delivery with a blocking
+receive, but would need an explicit per-recipient fan-out and transactional
+receive/retry design. A rolled-back `RECEIVE` returns messages to the queue;
+repeated rollbacks can disable it through poison-message detection. In both
+cases, prove restart, duplicate and membership semantics rather than assuming
+they match the table model.
+
+Sources:
+- PostgreSQL [LISTEN](https://www.postgresql.org/docs/current/sql-listen.html),
+  [NOTIFY](https://www.postgresql.org/docs/current/sql-notify.html) and
+  [pgJDBC notification API](https://jdbc.postgresql.org/documentation/publicapi/org/postgresql/PGConnection.html).
+- Oracle [JDBC Advanced Queuing and asynchronous notifications](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/advanced-queuing.html).
+- Microsoft [Service Broker](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-service-broker?view=sql-server-ver17)
+  [`WAITFOR`](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/waitfor-transact-sql?view=sql-server-ver17),
+  [`RECEIVE`](https://learn.microsoft.com/en-us/sql/t-sql/statements/receive-transact-sql?view=sql-server-ver17)
+  and [poison-message handling](https://learn.microsoft.com/en-us/sql/database-engine/service-broker/removing-poison-messages?view=sql-server-ver17).
+- MySQL [replication threads](https://dev.mysql.com/doc/refman/8.0/en/replication-threads.html)
+  and MariaDB [binlog network stream](https://mariadb.com/docs/server/reference/clientserver-protocol/replication-protocol/3-binlog-network-stream).
+- IBM [CDC Replication overview](https://www.ibm.com/docs/en/idr/11.4.0?topic=replication-administering-management-console).
+
 ## Comparison with existing proposals
 
 | | Client relay | Direct mesh | Database channel |
@@ -145,7 +243,7 @@ but its loss and expiry behavior must be explicit.
 | Needs connected application clients | Yes, to bridge nodes | No | No |
 | Shared dependency | Bridging clients and their paths | Peer network paths | One authoritative database and its network paths |
 | Retain messages through a publisher crash | Existing proposal: no | Existing proposal: no | Possible after a successful durable commit, within retention |
-| Main cost | Relay traffic and client coverage | Peer connections and credentials | Polling, writes, storage, connections and DBA operations |
+| Main cost | Relay traffic and client coverage | Peer connections and credentials | Polling or vendor-specific listeners, writes, storage, connections and DBA operations |
 
 Unlike the existing zero-new-connection default, this option needs
 additional database connections and configuration. It is not automatically
@@ -212,10 +310,9 @@ database, but is still an additional service to operate.
 - **Portability:** OJP supports several JDBC databases. Transaction isolation,
   locking, binary types, upserts and time functions differ. Do not assume
   one vendor's SQL works everywhere. Start with one tested database and
-  explicitly document support; add dialects only with integration tests.
-  Vendor notifications such as PostgreSQL `LISTEN/NOTIFY` could later wake
-  pollers, but the table remains the source of truth because notifications
-  can be missed.
+  explicitly document support; add dialects and notification adapters only
+  with integration tests. Where wake-ups can be missed, the durable table
+  remains the source of truth.
 
 ## Suggested implementation and validation
 
@@ -235,6 +332,13 @@ database, but is still an additional service to operate.
    with relay and mesh before expanding to other topics.
 5. Evaluate consensus or strict budget enforcement separately, only after
    defining and testing their own safety, fencing and failure requirements.
+6. For a PostgreSQL push-assisted prototype, compare idle queries and
+   p95/p99 latency with polling at the same reconciliation interval. Test
+   commit versus rollback, listen/scan and scan/sleep races, coalesced
+   wake-ups, listener disconnect and restart, failover, notification queue
+   pressure, and catch-up after missed notifications. Count the dedicated
+   listener connections. Test other vendor adapters against their own queue
+   and notification semantics before claiming support.
 
 Open decisions include whether membership is static or leased, how long an
 offline node retains deliveries, which first database and isolation level

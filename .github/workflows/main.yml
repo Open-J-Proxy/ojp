@@ -949,7 +949,7 @@ jobs:
             sleep 1
           done
           python -m unittest \
-            tests.test_database.DatabaseIntegrationTests.test_multinode_health_selection_and_session_affinity \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
             -v
 
       - name: Verify Python client detects recovered PostgreSQL mTLS node
@@ -987,7 +987,7 @@ jobs:
           cd ojp-client-python-dbapi
           OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
             python -m unittest \
-            tests.test_database.DatabaseIntegrationTests.test_multinode_health_selection_and_session_affinity \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
             -v
 
       - name: Stop test services

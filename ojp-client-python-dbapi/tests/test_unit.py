@@ -8,9 +8,14 @@ from unittest.mock import Mock, patch
 import grpc
 
 import ojp
+import ojp.dbapi as dbapi_module
 from ojp._proto import StatementService_pb2 as pb
 from ojp._values import parameter, decode, decode_column
-from ojp.dbapi import _configuration, _sql_route, Connection, Cursor, Savepoint
+from ojp.dbapi import (
+    _CONNECTION_CACHE, _CONNECTION_CACHE_LOCK, _ENDPOINT_LOAD,
+    _configuration, _sql_route, Connection, Cursor, Savepoint, _cache_connection,
+    _cached_connection, _invalidate_connection,
+)
 from ojp.errors import from_rpc
 
 
@@ -39,6 +44,17 @@ class UnavailableRPCError(grpc.RpcError):
 
     def details(self):
         return "server unavailable"
+
+    def trailing_metadata(self):
+        return ()
+
+
+class NotFoundRPCError(grpc.RpcError):
+    def code(self):
+        return grpc.StatusCode.NOT_FOUND
+
+    def details(self):
+        return "pool not found"
 
     def trailing_metadata(self):
         return ()
@@ -122,6 +138,74 @@ class UnitTests(unittest.TestCase):
             connection._invoke("executeQuery", request)
         first.executeQuery.assert_called_once_with(request, timeout=1)
         second.executeQuery.assert_not_called()
+
+    def test_endpoint_selection_prefers_lowest_load_and_round_robins_ties(self):
+        endpoints = ("first:1059", "second:1059", "third:1059")
+        with patch.dict(_ENDPOINT_LOAD, {"first:1059": 2, "second:1059": 0, "third:1059": 0},
+                        clear=True), patch.object(dbapi_module, "_ENDPOINT_INDEX", 0):
+            self.assertEqual(Connection._select_endpoint(endpoints), "second:1059")
+            self.assertEqual(Connection._select_endpoint(endpoints), "third:1059")
+            self.assertEqual(Connection._select_endpoint(endpoints), "second:1059")
+
+    def test_conn_hash_cache_reuses_identity_and_invalidates_all_matching_keys(self):
+        session = pb.SessionInfo(connHash="cached-hash")
+        with _CONNECTION_CACHE_LOCK:
+            _CONNECTION_CACHE.pop("cache-one", None)
+            _CONNECTION_CACHE.pop("cache-two", None)
+        _cache_connection("cache-one", session)
+        _cache_connection("cache-two", session)
+        self.assertEqual(_cached_connection("cache-one"), "cached-hash")
+        _invalidate_connection("cached-hash")
+        self.assertIsNone(_cached_connection("cache-one"))
+        self.assertIsNone(_cached_connection("cache-two"))
+
+    def test_stateless_not_found_reconnects_and_retries_once(self):
+        stub = Mock()
+        stub.executeUpdate.side_effect = [
+            NotFoundRPCError(), pb.OpResult(int_value=1),
+        ]
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(connHash="stale-hash")
+        connection._stubs = {"first:1059": stub}
+        connection._channels = {"first:1059": object()}
+        connection._endpoints = ("first:1059",)
+        connection._endpoint = "first:1059"
+        connection._connection_key = "jdbc:h2:mem:stale||"
+        new_session = pb.SessionInfo(connHash="fresh-hash", clientUUID="client")
+        with patch.object(connection, "_reconnect", side_effect=lambda endpoint: connection._session.CopyFrom(
+                new_session)) as reconnect:
+            request = pb.StatementRequest(
+                session=connection._session, sql="UPDATE t SET value = 1",
+            )
+            response = connection._invoke("executeUpdate", request)
+        self.assertEqual(response.int_value, 1)
+        self.assertEqual(request.session.connHash, "fresh-hash")
+        reconnect.assert_called_once_with("first:1059")
+        self.assertEqual(stub.executeUpdate.call_count, 2)
+
+    def test_sticky_not_found_is_not_reconnected_or_retried(self):
+        stub = Mock()
+        stub.executeQuery.side_effect = NotFoundRPCError()
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(
+            connHash="pool", sessionUUID="sticky", targetServer="first:1059",
+        )
+        connection._stubs = {"first:1059": stub, "second:1059": Mock()}
+        connection._channels = {"first:1059": object(), "second:1059": object()}
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._endpoint = "first:1059"
+        with patch.object(connection, "_reconnect") as reconnect:
+            with self.assertRaises(ojp.OperationalError):
+                connection._invoke("executeQuery", pb.StatementRequest(
+                    session=connection._session, sql="SELECT 1",
+                ))
+        reconnect.assert_not_called()
+        stub.executeQuery.assert_called_once()
+        connection._stubs["second:1059"].executeQuery.assert_not_called()
 
     def test_session_without_server_target_is_bound_to_responding_endpoint(self):
         first = Mock()

@@ -1898,6 +1898,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             connection = self.connect(xa=True)
             session_uuid = connection._session.sessionUUID
             target_server = connection._session.targetServer
+            recovery_connection = None
             prepared = False
             resolved = False
             try:
@@ -1907,21 +1908,27 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertEqual(connection.xa_prepare(xid), 0, "a write transaction must prepare")
                 prepared = True
 
-                recovered = connection.xa_recover(0x01000000)
+                recovery = connection
+                if self.database == "db2":
+                    recovery_connection = self.connect(xa=True, endpoint=target_server)
+                    recovery = recovery_connection
+                recovered = recovery.xa_recover(0x01000000)
                 self.assertIn(xid, recovered, "a prepared XID must appear in the recovery scan")
-                connection.xa_recover(0x00800000)
+                recovery.xa_recover(0x00800000)
                 connection.xa_commit(xid)
                 resolved = True
                 self.assertEqual(self.xa_row_count(table, 1), 1, "two-phase commit must persist the row")
                 self.assertNotIn(
-                    xid, connection.xa_recover(0x01000000),
+                    xid, recovery.xa_recover(0x01000000),
                     "a committed XID must no longer appear in recovery",
                 )
-                connection.xa_recover(0x00800000)
+                recovery.xa_recover(0x00800000)
             finally:
                 if prepared and not resolved:
                     connection.xa_rollback(xid)
                 connection.close()
+                if recovery_connection is not None:
+                    recovery_connection.close()
 
             self.assert_endpoint_routing(recorders, session_uuid, target_server)
             xa_calls = [
@@ -1930,8 +1937,22 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 for call in recorder.calls
                 if call[1] == session_uuid
             ]
-            for method in ("xaStart", "xaEnd", "xaPrepare", "xaRecover", "xaCommit"):
+            for method in ("xaStart", "xaEnd", "xaPrepare", "xaCommit"):
                 self.assertIn(method, xa_calls, f"{method} must use the bound XA session")
+            recovery_session = (
+                connection._session if recovery_connection is None else recovery_connection._session
+            )
+            recovery_calls = [
+                call[0]
+                for recorder in recorders.values()
+                for call in recorder.calls
+                if call[1] == recovery_session.sessionUUID
+            ]
+            self.assertIn("xaRecover", recovery_calls, "recovery scans must use the bound XA session")
+            if recovery_connection is not None:
+                self.assert_endpoint_routing(
+                    recorders, recovery_session.sessionUUID, recovery_session.targetServer,
+                )
 
     @for_each_connection
     def test_l9_xa_rollback_discards_writes(self):

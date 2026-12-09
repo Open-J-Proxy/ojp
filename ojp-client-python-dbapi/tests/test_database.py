@@ -148,7 +148,9 @@ class EndpointRPCRecorder(
             else getattr(request, "sessionUUID", "")
         )
         if method in {"connect", "startTransaction", "commitTransaction", "rollbackTransaction",
-                      "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession"}:
+                      "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession",
+                      "xaStart", "xaEnd", "xaPrepare", "xaCommit", "xaRollback", "xaRecover",
+                      "xaForget", "xaSetTransactionTimeout", "xaGetTransactionTimeout"}:
             self.calls.append((
                 method,
                 session_uuid,
@@ -1843,33 +1845,167 @@ class DatabaseIntegrationTests(unittest.TestCase):
         self.assertIn("executeUpdate", recorder.methods)
         self.assertIn("fetchNextRows", recorder.methods)
 
-    @unittest.skipUnless(
-        os.environ.get("OJP_TEST_DATABASE_XA", "").lower() == "true",
-        "set OJP_TEST_DATABASE_XA=true when the backend supports XA",
-    )
+    def assert_xa_enabled(self):
+        if os.environ.get("OJP_TEST_DATABASE_XA", "").lower() != "true":
+            self.skipTest("set OJP_TEST_DATABASE_XA=true to run XA integration tests")
+        if self.database == "cockroachdb":
+            self.skipTest("CockroachDB does not support XA")
+
+    @staticmethod
+    def xa_xid(label):
+        return ojp.Xid(11, f"python-{label}-{uuid.uuid4().hex}".encode(), b"branch")
+
+    def xa_insert(self, connection, table, row_id, label):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"INSERT INTO {table} (id, label) VALUES (?, ?)",
+                (row_id, label),
+            )
+        self.assertEqual(cursor.rowcount, 1, "XA insert must affect exactly one row")
+
+    def xa_row_count(self, table, row_id):
+        with self.connect(autocommit=True) as observer, observer.cursor() as cursor:
+            cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE id=?", (row_id,))
+            return cursor.fetchone()[0]
+
     @for_each_connection
-    def test_xa_commit_recovery_and_resource_manager(self):
-        with self.table() as table:
-            xid = ojp.Xid(11, b"python-database-" + uuid.uuid4().bytes[:8], b"branch")
-            with self.connect(xa=True) as connection:
-                self.assertTrue(connection.xa_is_same_rm(connection))
+    def test_l9_xa_connection_and_resource_manager_identity(self):
+        self.assert_xa_enabled()
+        connection = self.connect(xa=True)
+        other_connection = None
+        try:
+            self.assertTrue(connection.is_xa)
+            self.assertFalse(connection.autocommit, "XA connections must use manual transaction control")
+            self.assertTrue(connection.xa_is_same_rm(connection))
+
+            other_connection = self.connect(xa=True, endpoint=connection._session.targetServer)
+            same_rm = connection.xa_is_same_rm(other_connection)
+            self.assertIsInstance(same_rm, bool)
+            if self.database == "h2":
+                self.assertFalse(same_rm, "independent H2 XA sessions have distinct resource identities")
+            elif self.database == "db2":
+                self.assertTrue(same_rm, "DB2 XA sessions for the same database share a resource manager")
+        finally:
+            connection.close()
+            if other_connection is not None:
+                other_connection.close()
+
+    @for_each_connection
+    def test_l9_xa_two_phase_commit_recovery_and_session_affinity(self):
+        self.assert_xa_enabled()
+        with self.table() as table, self.endpoint_recorders() as recorders:
+            xid = self.xa_xid("two-phase")
+            connection = self.connect(xa=True)
+            session_uuid = connection._session.sessionUUID
+            target_server = connection._session.targetServer
+            prepared = False
+            resolved = False
+            try:
                 connection.xa_start(xid)
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
-                        (1, "xa", Decimal("9.99000"), date(2026, 1, 4)),
-                    )
+                self.xa_insert(connection, table, 1, "two-phase-commit")
                 connection.xa_end(xid, 0x04000000)
-                result = connection.xa_prepare(xid)
-                self.assertIn(result, (0, 3))
+                self.assertEqual(connection.xa_prepare(xid), 0, "a write transaction must prepare")
+                prepared = True
+
                 recovered = connection.xa_recover(0x01000000)
-                self.assertIn(xid, recovered)
+                self.assertIn(xid, recovered, "a prepared XID must appear in the recovery scan")
                 connection.xa_recover(0x00800000)
-                if result == 0:
-                    connection.xa_commit(xid)
-            with self.connect(autocommit=True) as observer, observer.cursor() as cursor:
-                cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE id=1")
-                self.assertEqual(cursor.fetchone(), (1,))
+                connection.xa_commit(xid)
+                resolved = True
+                self.assertEqual(self.xa_row_count(table, 1), 1, "two-phase commit must persist the row")
+                self.assertNotIn(
+                    xid, connection.xa_recover(0x01000000),
+                    "a committed XID must no longer appear in recovery",
+                )
+                connection.xa_recover(0x00800000)
+            finally:
+                if prepared and not resolved:
+                    connection.xa_rollback(xid)
+                connection.close()
+
+            self.assert_endpoint_routing(recorders, session_uuid, target_server)
+            xa_calls = [
+                call[0]
+                for recorder in recorders.values()
+                for call in recorder.calls
+                if call[1] == session_uuid
+            ]
+            for method in ("xaStart", "xaEnd", "xaPrepare", "xaRecover", "xaCommit"):
+                self.assertIn(method, xa_calls, f"{method} must use the bound XA session")
+
+    @for_each_connection
+    def test_l9_xa_rollback_discards_writes(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            xid = self.xa_xid("rollback")
+            connection = self.connect(xa=True)
+            try:
+                connection.xa_start(xid)
+                self.xa_insert(connection, table, 2, "rolled-back")
+                connection.xa_end(xid, 0x04000000)
+                connection.xa_rollback(xid)
+            finally:
+                connection.close()
+            self.assertEqual(self.xa_row_count(table, 2), 0, "XA rollback must discard its writes")
+
+    @for_each_connection
+    def test_l9_xa_one_phase_commit_persists_writes(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            xid = self.xa_xid("one-phase")
+            connection = self.connect(xa=True)
+            try:
+                connection.xa_start(xid)
+                self.xa_insert(connection, table, 3, "one-phase-commit")
+                connection.xa_end(xid, 0x04000000)
+                connection.xa_commit(xid, one_phase=True)
+                try:
+                    connection.xa_forget(xid)
+                except ojp.OperationalError as error:
+                    self.assertTrue(str(error), "unsupported XA forget must report its server error")
+            finally:
+                connection.close()
+            self.assertEqual(self.xa_row_count(table, 3), 1, "one-phase commit must persist the row")
+
+    @for_each_connection
+    def test_l9_xa_transaction_timeout_contract(self):
+        self.assert_xa_enabled()
+        connection = self.connect(xa=True)
+        try:
+            accepted = connection.xa_set_transaction_timeout(120)
+            timeout = connection.xa_get_transaction_timeout()
+            self.assertGreaterEqual(timeout, 0, "XA timeout must be non-negative")
+            if accepted:
+                self.assertEqual(timeout, 120, "an accepted timeout must be reported by the resource")
+
+            reset = connection.xa_set_transaction_timeout(0)
+            if reset:
+                self.assertEqual(connection.xa_get_transaction_timeout(), 0)
+        finally:
+            connection.close()
+
+    @for_each_connection
+    def test_l9_xa_transport_failure_is_not_replayed(self):
+        self.assert_xa_enabled()
+        with self.endpoint_recorders() as recorders:
+            connection = self.connect(xa=True)
+            try:
+                session_uuid = connection._session.sessionUUID
+                endpoint = connection._session.targetServer
+                recorders[endpoint].faults["xaStart"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                with self.assertRaises(ojp.OperationalError):
+                    connection.xa_start(self.xa_xid("transport-failure"))
+                self.assertEqual(
+                    sum(
+                        call[0] == "xaStart" and call[1] == session_uuid
+                        for recorder in recorders.values()
+                        for call in recorder.calls
+                    ),
+                    1,
+                    "a failed XA start must not be replayed on this or another OJP endpoint",
+                )
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":

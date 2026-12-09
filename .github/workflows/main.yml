@@ -678,11 +678,29 @@ jobs:
           OJP_TEST_H2: 'true'
           OJP_TEST_H2_ADDR: localhost:1059
           OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee /tmp/ojp-client-python-dbapi-tests.log
+
+      - name: Run Python H2 multinode tests
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
         run: |
           set -o pipefail
-          python -m unittest discover -s tests -v 2>&1 | tee /tmp/ojp-client-python-dbapi-tests.log
+          python -m unittest \
+            tests.test_h2.H2MultinodeIntegrationTests \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            tests.test_database.DatabaseIntegrationTests.test_l6_temporary_session_state_survives_commit_and_rollback \
+            tests.test_database.DatabaseIntegrationTests.test_l6_unavailable_bound_server_is_not_retried_on_another_endpoint \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            tests.test_database.DatabaseIntegrationTests.test_l7_stateless_not_found_reconnects_and_retries_once \
+            -v 2>&1 | tee -a /tmp/ojp-client-python-dbapi-tests.log
 
       - name: Verify Python client selects a healthy node after failure
         working-directory: ojp-client-python-dbapi
@@ -690,6 +708,9 @@ jobs:
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
           OJP_TEST_H2_EXPECTED_HEALTHY: localhost:1060
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1060
         run: |
           kill "$(cat /tmp/ojp-client-python-dbapi-server.pid)"
           for i in $(seq 1 30); do
@@ -699,11 +720,17 @@ jobs:
             sleep 1
           done
           python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
 
       - name: Verify Python client detects recovered OJP node
         env:
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
         run: |
           jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
             ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
@@ -726,6 +753,9 @@ jobs:
             OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
             OJP_TEST_H2_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
             python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
 
       - name: Stop OJP server
         if: always()
@@ -937,6 +967,7 @@ jobs:
         env:
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10592
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
           OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
           OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
@@ -951,10 +982,14 @@ jobs:
           python -m unittest \
             tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
             -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
 
       - name: Verify Python client detects recovered PostgreSQL mTLS node
         env:
           OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
           OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
           OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
           OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
@@ -988,6 +1023,10 @@ jobs:
           OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
             python -m unittest \
             tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            -v
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
+            python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
             -v
 
       - name: Stop test services

@@ -450,15 +450,35 @@ class H2MultinodeIntegrationTests(unittest.TestCase):
                     connections.append(connection)
                     self.assertEqual(set(connection._healthy_endpoints), set(expected_healthy))
                     with connection.cursor() as cursor:
-                        cursor.execute("CREATE LOCAL TEMPORARY TABLE affinity_test (affinity_value INT)")
-                        cursor.execute("INSERT INTO affinity_test VALUES (42)")
+                        table = "PY_AFFINITY_" + uuid.uuid4().hex.upper()
+                        cursor.execute(f"CREATE LOCAL TEMPORARY TABLE {table} (affinity_value INT)")
+                        cursor.execute(f"INSERT INTO {table} VALUES (42)")
                         target = connection._endpoint
                         self.assertIn(target, self.endpoints)
                         selected.add(target)
-                        cursor.execute("SELECT affinity_value FROM affinity_test")
+                        cursor.execute(f"SELECT affinity_value FROM {table}")
                         self.assertEqual(cursor.fetchall(), [(42,)])
                         self.assertEqual(connection._endpoint, target)
+                        cursor.execute(f"DROP TABLE {table}")
                 self.assertEqual(selected, set(expected_healthy))
+                if dsn.startswith("jdbc:h2:mem:") and len(expected_healthy) > 1:
+                    by_endpoint = {connection._endpoint: connection for connection in connections}
+                    table = "PY_MULTINODE_" + uuid.uuid4().hex.upper()
+                    created = []
+                    try:
+                        for value, connection in enumerate(by_endpoint.values(), 1):
+                            with connection.cursor() as cursor:
+                                cursor.execute(f"CREATE TABLE {table} (affinity_value INT)")
+                                created.append(connection)
+                                cursor.execute(f"INSERT INTO {table} VALUES (?)", (value,))
+                        for value, connection in enumerate(by_endpoint.values(), 1):
+                            with connection.cursor() as cursor:
+                                cursor.execute(f"SELECT affinity_value FROM {table}")
+                                self.assertEqual(cursor.fetchall(), [(value,)])
+                    finally:
+                        for connection in created:
+                            with connection.cursor() as cursor:
+                                cursor.execute(f"DROP TABLE {table}")
             finally:
                 for connection in connections:
                     connection.close()

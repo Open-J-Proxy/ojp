@@ -1279,6 +1279,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
                         self.assertEqual(server_endpoints, endpoints)
                         self.assertEqual(cluster_health, expected_health)
                 self.assertEqual(recorders[unavailable].connect_requests, [])
+                for connection in connections:
+                    connection.close()
                 for session_uuid, target in sessions:
                     self.assert_endpoint_routing(recorders, session_uuid, target)
         finally:
@@ -1325,8 +1327,10 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     len(recorders[target].connect_requests), 2,
                     "a stale pool must be reconnected once before retrying the operation",
                 )
+                session_uuid = connection._session.sessionUUID
+                connection.close()
                 self.assert_endpoint_routing(
-                    recorders, connection._session.sessionUUID, target,
+                    recorders, session_uuid, target,
                 )
             finally:
                 try:

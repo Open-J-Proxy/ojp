@@ -351,8 +351,9 @@ errors are surfaced, not reclassified or retried.
 
 The two-node H2 tests require two OJP servers and read
 ``tests/resources/h2_multinode.csv`` (override with
-``OJP_TEST_H2_MULTINODE_CSV``). The ``{directory}`` URL placeholder is replaced
-with a temporary directory shared by both local servers::
+``OJP_TEST_H2_MULTINODE_CSV``). The default in-memory database is independent
+on each OJP server. For custom fixtures, the ``{directory}`` URL placeholder
+is replaced with a temporary directory accessible to both local servers::
 
     OJP_TEST_H2_MULTINODE=true \
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
@@ -385,7 +386,7 @@ Run the cumulative L1-L7 database suite, including the dialect-specific type,
 statement, generated-key, supported DML-returning and result-set protocol
 scenarios, session-affinity checks, endpoint health/balancing, pool-cache reuse
 and stateless stale-pool recovery, against the same CSV rows and two healthy
-OJP endpoints with::
+OJP endpoints connected to the same backend database with::
 
     OJP_TEST_DATABASE_ENDPOINT=localhost:1059,localhost:1060 \
     OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
@@ -393,7 +394,9 @@ OJP endpoints with::
       python -m unittest tests.test_database.DatabaseIntegrationTests -v
 
 For H2 alone, ``tests/resources/h2_database.csv`` provides three connection
-rows for this suite. ``tests/resources/h2.csv`` remains the three-column
+rows for this suite. Its in-memory databases are independent per OJP server,
+so run the full suite with one endpoint; run the L6/L7 multinode scenarios
+separately with both endpoints. ``tests/resources/h2.csv`` remains the three-column
 fixture for ``test_h2.py``. PostgreSQL CI creates a four-column CSV at runtime
 and reuses it for the database and mTLS suites. Set
 ``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default

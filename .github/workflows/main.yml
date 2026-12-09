@@ -672,41 +672,35 @@ jobs:
           cat /tmp/ojp-client-python-dbapi-server-1060.log
           exit 1
 
-      - name: Create shared H2 connection CSV for L7 tests
-        run: |
-          python - <<'PY'
-          import csv
-          import os
-          from pathlib import Path
-
-          path = Path(os.environ["RUNNER_TEMP"]) / "ojp-python-h2-l7.csv"
-          database = Path(os.environ["RUNNER_TEMP"]) / "ojp-python-h2-l7"
-          with path.open("w", newline="") as fixture:
-              csv.writer(fixture).writerows([
-                  ["h2", f"jdbc:h2:file:{database}-a;AUTO_SERVER=TRUE", "sa", ""],
-                  [
-                      "h2",
-                      f"jdbc:ojp[localhost:1059]_h2:file:{database}-b;AUTO_SERVER=TRUE",
-                      "sa",
-                      "",
-                  ],
-                  ["h2", f"jdbc:h2:file:{database},quoted;AUTO_SERVER=TRUE", "sa", ""],
-              ])
-          PY
-
       - name: Run all Python unit and H2 integration tests
         working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_H2: 'true'
           OJP_TEST_H2_ADDR: localhost:1059
-          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-h2-l7.csv
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee /tmp/ojp-client-python-dbapi-tests.log
+
+      - name: Run Python H2 multinode tests
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
           OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
         run: |
           set -o pipefail
-          python -m unittest discover -s tests -v 2>&1 | tee /tmp/ojp-client-python-dbapi-tests.log
+          python -m unittest \
+            tests.test_h2.H2MultinodeIntegrationTests \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            tests.test_database.DatabaseIntegrationTests.test_l6_temporary_session_state_survives_commit_and_rollback \
+            tests.test_database.DatabaseIntegrationTests.test_l6_unavailable_bound_server_is_not_retried_on_another_endpoint \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            tests.test_database.DatabaseIntegrationTests.test_l7_stateless_not_found_reconnects_and_retries_once \
+            -v 2>&1 | tee -a /tmp/ojp-client-python-dbapi-tests.log
 
       - name: Verify Python client selects a healthy node after failure
         working-directory: ojp-client-python-dbapi
@@ -714,7 +708,7 @@ jobs:
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
           OJP_TEST_H2_EXPECTED_HEALTHY: localhost:1060
-          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-h2-l7.csv
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
           OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1060
         run: |
@@ -734,7 +728,7 @@ jobs:
         env:
           OJP_TEST_H2_MULTINODE: 'true'
           OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
-          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-h2-l7.csv
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
           OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
         run: |
@@ -759,9 +753,9 @@ jobs:
             OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
             OJP_TEST_H2_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
             python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
-            python -m unittest \
-              tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
-              -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
 
       - name: Stop OJP server
         if: always()

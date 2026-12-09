@@ -194,6 +194,35 @@ class UnitTests(unittest.TestCase):
         first.executeQuery.assert_called_once_with(request, timeout=1)
         second.executeQuery.assert_not_called()
 
+    def test_xa_start_requires_xa_connection_and_is_not_replayed(self):
+        non_xa = Connection.__new__(Connection)
+        non_xa._closed = False
+        non_xa._is_xa = False
+        with self.assertRaisesRegex(ojp.ProgrammingError, "xa=True"):
+            non_xa.xa_start(ojp.Xid(1, b"unit-xid"))
+
+        first = Mock()
+        first.xaStart.side_effect = UnavailableRPCError()
+        second = Mock()
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._is_xa = True
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(
+            sessionUUID="xa-session",
+            targetServer="first:1059",
+        )
+        connection._stubs = {"first:1059": first, "second:1059": second}
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._endpoint = "first:1059"
+        connection._mark_unhealthy = Mock()
+
+        with self.assertRaises(ojp.OperationalError):
+            connection.xa_start(ojp.Xid(1, b"unit-xid"))
+
+        first.xaStart.assert_called_once()
+        second.xaStart.assert_not_called()
+
     def test_endpoint_selection_prefers_lowest_load_and_round_robins_ties(self):
         endpoints = ("first:1059", "second:1059", "third:1059")
         with patch.dict(_ENDPOINT_LOAD, {"first:1059": 2, "second:1059": 0, "third:1059": 0},

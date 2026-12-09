@@ -1968,6 +1968,29 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.assertEqual(self.xa_row_count(table, 3), 1, "one-phase commit must persist the row")
 
     @for_each_connection
+    def test_l9_xa_sequential_transactions_reuse_session(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            connection = self.connect(xa=True)
+            try:
+                committed_xid = self.xa_xid("sequential-commit")
+                connection.xa_start(committed_xid)
+                self.xa_insert(connection, table, 4, "sequential-commit")
+                connection.xa_end(committed_xid, 0x04000000)
+                connection.xa_commit(committed_xid, one_phase=True)
+
+                rolled_back_xid = self.xa_xid("sequential-rollback")
+                connection.xa_start(rolled_back_xid)
+                self.xa_insert(connection, table, 5, "sequential-rollback")
+                connection.xa_end(rolled_back_xid, 0x04000000)
+                connection.xa_rollback(rolled_back_xid)
+            finally:
+                connection.close()
+
+            self.assertEqual(self.xa_row_count(table, 4), 1, "the first XA branch must remain committed")
+            self.assertEqual(self.xa_row_count(table, 5), 0, "the second XA branch must remain rolled back")
+
+    @for_each_connection
     def test_l9_xa_transaction_timeout_contract(self):
         self.assert_xa_enabled()
         connection = self.connect(xa=True)

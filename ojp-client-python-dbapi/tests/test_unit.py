@@ -2,6 +2,8 @@ import datetime
 from decimal import Decimal
 import io
 import pickle
+from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import Mock, patch
 
@@ -10,6 +12,7 @@ from grpc_health.v1 import health_pb2
 
 import ojp
 import ojp.dbapi as dbapi_module
+from ojp import _admission
 from ojp._proto import StatementService_pb2 as pb
 from ojp._values import parameter, decode, decode_column
 from ojp.dbapi import (
@@ -62,6 +65,57 @@ class NotFoundRPCError(grpc.RpcError):
 
 
 class UnitTests(unittest.TestCase):
+    def test_admission_is_shared_across_workers_and_released_after_failure(self):
+        session = pb.SessionInfo(
+            connHash="unit-admission-shared", maxAdmission=2, clientCount=2,
+        )
+        _admission.update(session)
+
+        def contend(mode, in_transaction=False):
+            with _admission.admit(session.connHash, mode, in_transaction):
+                return "ran"
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with self.assertRaisesRegex(ValueError, "work failed"), _admission.admit(
+                session.connHash, "reactive", False,
+            ):
+                with self.assertRaisesRegex(ojp.OperationalError, "admission limit") as error:
+                    worker.submit(contend, "combined").result(timeout=1)
+                self.assertEqual(error.exception.grpc_status, grpc.StatusCode.RESOURCE_EXHAUSTED)
+                self.assertEqual(worker.submit(contend, "reactive", True).result(timeout=1), "ran")
+                self.assertEqual(worker.submit(contend, "off").result(timeout=1), "ran")
+                raise ValueError("work failed")
+            self.assertEqual(worker.submit(contend, "reactive").result(timeout=1), "ran")
+
+    def test_admission_applies_fair_share_headroom_and_gradual_recovery(self):
+        session = pb.SessionInfo(
+            connHash="unit-admission-aimd", maxAdmission=10, clientCount=3,
+            clusterHealth="first:1059(UP);second:1059(UP);third:1059(DOWN)", observedPeak=2,
+        )
+
+        def assert_limit(mode, value):
+            with ExitStack() as requests:
+                for _ in range(value):
+                    requests.enter_context(_admission.admit(session.connHash, mode, False))
+                with self.assertRaises(ojp.OperationalError):
+                    with _admission.admit(session.connHash, mode, False):
+                        self.fail("a saturated budget must reject immediately")
+
+        _admission.update(session)
+        assert_limit("proactive", 7)
+        assert_limit("reactive", 1)
+        assert_limit("combined", 1)
+        session.observedPeak = 0
+        _admission.update(session)
+        assert_limit("reactive", 2)
+        assert_limit("combined", 2)
+        _admission.update(session)
+        assert_limit("reactive", 3)
+        session.observedPeak = 1
+        _admission.update(session)
+        assert_limit("reactive", 1)
+        assert_limit("combined", 1)
+
     def test_dbapi_contract_and_types(self):
         self.assertEqual((ojp.apilevel, ojp.threadsafety, ojp.paramstyle), ("2.0", 1, "qmark"))
         self.assertTrue(issubclass(ojp.IntegrityError, ojp.DatabaseError))
@@ -322,6 +376,30 @@ class UnitTests(unittest.TestCase):
         reconnect.assert_called_once_with("first:1059")
         self.assertEqual(stub.executeUpdate.call_count, 2)
 
+    def test_failover_budget_counts_distinct_alternates(self):
+        endpoints = tuple(f"retry-{index}:1059" for index in range(4))
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(connHash="unit-failover-budget")
+        connection._stubs = {endpoint: Mock() for endpoint in endpoints}
+        connection._endpoints = endpoints
+        connection._healthy_endpoints = endpoints
+        connection._endpoint = endpoints[0]
+        connection._load_balancing = "round-robin"
+        connection._retry_attempts = 2
+        connection._retry_delay = 0
+        for endpoint in endpoints[:3]:
+            connection._stubs[endpoint].executeUpdate.side_effect = UnavailableRPCError()
+
+        with self.assertRaises(ojp.OperationalError) as error:
+            connection._invoke("executeUpdate", pb.StatementRequest(session=connection._session))
+        self.assertEqual(error.exception.grpc_status, grpc.StatusCode.UNAVAILABLE)
+        self.assertEqual(
+            [connection._stubs[endpoint].executeUpdate.call_count for endpoint in endpoints],
+            [1, 1, 1, 0],
+        )
+
     def test_sticky_not_found_is_not_reconnected_or_retried(self):
         stub = Mock()
         stub.executeQuery.side_effect = NotFoundRPCError()
@@ -444,6 +522,14 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(setter, expected_setter)
                 self.assertEqual(values[0].WhichOneof("value"), expected_field)
 
+    def test_big_integer_wire_values_preserve_unsigned_jdbc_keys(self):
+        value = pb.ParameterValue()
+        value.biginteger_value.value = "18446744073709551615"
+        self.assertEqual(decode(value), 2**64 - 1)
+        value.biginteger_value.value = "18_446"
+        with self.assertRaisesRegex(ojp.OperationalError, "invalid BigInteger"):
+            decode(value)
+
     def test_binary_streams_are_read_in_bounded_chunks_without_closing(self):
         connection = Connection.__new__(Connection)
 
@@ -520,7 +606,7 @@ class UnitTests(unittest.TestCase):
             connection._create_stream_parameter(MixedStream())
 
     def test_cursor_encodes_readable_parameters_as_typed_streams(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(
@@ -549,7 +635,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(request.parameters[2].values[0].bytes_value, b"third")
 
     def test_generated_key_option_uses_the_statement_protocol_property(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(
@@ -578,7 +664,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(request.parameters[0].values[0].int_value, 7)
 
     def test_result_producing_dml_uses_update_rpc_and_fetches_its_result(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(

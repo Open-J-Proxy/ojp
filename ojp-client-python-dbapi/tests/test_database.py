@@ -433,6 +433,9 @@ class DatabaseIntegrationTests(unittest.TestCase):
             table = name
             create = f"CREATE TEMPORARY TABLE {table} (id INTEGER, label VARCHAR(100))"
         if self.database == "cockroachdb":
+            if not cursor.connection.autocommit:
+                # CockroachDB requires serializable isolation for transactional DDL.
+                cursor.connection.set_transaction_isolation(8)
             cursor.execute("SET experimental_enable_temp_tables = true")
         cursor.execute(create)
         try:
@@ -852,12 +855,15 @@ class DatabaseIntegrationTests(unittest.TestCase):
     def test_l4_savepoint_can_start_the_first_transaction_operation(self):
         with self.table() as table, self.connect() as connection, self.connect(autocommit=True) as observer:
             savepoint = connection.savepoint("python_first_operation")
+            self.assertTrue(connection._session.transactionInfo.transactionUUID)
             with connection.cursor() as cursor:
                 cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "rolled back"))
                 self.assertEqual(cursor.rowcount, 1)
                 connection.rollback_to(savepoint)
-                cursor.execute(f"SELECT id, label FROM {table}")
-                self.assertEqual(cursor.fetchall(), [])
+                connection.commit()
+                with observer.cursor() as read:
+                    read.execute(f"SELECT id, label FROM {table}")
+                    self.assertEqual(read.fetchall(), [])
 
                 cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "committed"))
                 self.assertEqual(cursor.rowcount, 1)

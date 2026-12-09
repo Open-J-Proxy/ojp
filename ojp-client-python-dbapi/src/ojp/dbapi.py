@@ -1,6 +1,6 @@
 """Synchronous DB-API implementation using server-side JDBC execution dispatch."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import logging
 import math
 import re
@@ -18,7 +18,8 @@ from ._proto import StatementService_pb2 as pb
 from ._proto import StatementService_pb2_grpc as rpc
 from ._values import decode, decode_column, parameter
 from .errors import (
-    DataError, InterfaceError, OperationalError, ProgrammingError, NotSupportedError, from_rpc,
+    SQL_ERROR_TRAILER, DataError, InterfaceError, OperationalError, ProgrammingError,
+    NotSupportedError, from_rpc,
 )
 
 _CLIENT_UUID = str(uuid.uuid4())
@@ -30,23 +31,28 @@ _ISOLATION_LEVELS = {1, 2, 4, 8}
 _CLOB_PREFIX = "OJP_CLOB_PREFIX:"
 _LOB_CHUNK_SIZE = 64 * 1024
 _ENDPOINT_INDEX = 0
-_ENDPOINT_LOCK = threading.Lock()
+_ENDPOINT_LOCK = threading.RLock()
 _ENDPOINT_LOAD = {}
+_ROUND_ROBIN_INDEX = {}
 _CONNECTION_CACHE = {}
 _CONNECTION_HEALTH = {}
 _CONNECTION_CACHE_LOCK = threading.Lock()
 _POOL_RETRY_METHODS = {"executeUpdate", "executeQuery", "callResource", "startTransaction"}
 _LOG = logging.getLogger(__name__)
-_SQL_ERROR_TRAILER = "com.openjproxy.grpc.sqlerrorresponse-bin"
 
 
 def _transport_failure(error):
-    if any(key == _SQL_ERROR_TRAILER for key, _ in error.trailing_metadata() or ()):
+    if any(key == SQL_ERROR_TRAILER for key, _ in error.trailing_metadata() or ()):
+        return False
+    message = (error.details() or "").lower()
+    if "session" in message and any(fragment in message for fragment in (
+        "has no associated server", "binding was lost", "may have expired", "were invalidated",
+    )):
         return False
     status = error.code()
     return status in (
         grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.INTERNAL,
-    ) or (status == grpc.StatusCode.UNKNOWN and "connection" in (error.details() or "").lower())
+    ) or (status == grpc.StatusCode.UNKNOWN and "connection" in message)
 
 
 def _connection_key(dsn, user, password, datasource_name=""):
@@ -161,7 +167,8 @@ def connect(dsn: str, user: str = "", password: str = "", *,
             load_balancing: str = "least-connections",
             retry_attempts: int = 3, retry_delay: float = 0.1,
             health_check_interval: float = 1.0,
-            throttle_mode: str = "reactive") -> "Connection":
+            throttle_mode: str = "reactive",
+            connection_properties: Mapping[str, str] | None = None) -> "Connection":
     """Connect to OJP; manual commit is the default."""
     dsn, endpoint = _configuration(dsn, endpoint)
     if not isinstance(user, str) or not isinstance(password, str):
@@ -193,11 +200,18 @@ def connect(dsn: str, user: str = "", password: str = "", *,
             raise InterfaceError(f"invalid {name}: expected a finite duration in seconds")
     if throttle_mode not in _admission.MODES:
         raise InterfaceError("throttle_mode must be off, proactive, reactive or combined")
+    if connection_properties is not None and (
+        not isinstance(connection_properties, Mapping)
+        or any(not isinstance(key, str) or not key or not isinstance(value, str)
+               for key, value in connection_properties.items())
+    ):
+        raise InterfaceError("connection_properties must map nonempty strings to strings")
     endpoints = _parse_endpoints(endpoint)
     return Connection(
         dsn, user, password, endpoints, float(timeout), autocommit, xa,
         root_certificates, client_certificate, client_key, load_balancing,
         retry_attempts, retry_delay, health_check_interval, throttle_mode,
+        tuple(sorted((connection_properties or {}).items())),
     )
 
 
@@ -207,7 +221,7 @@ class Connection:
     def __init__(self, dsn, user, password, endpoint, timeout, autocommit, xa=False,
                  root_certificates=None, client_certificate=None, client_key=None,
                  load_balancing="least-connections", retry_attempts=3, retry_delay=0.1,
-                 health_check_interval=1.0, throttle_mode="reactive"):
+                 health_check_interval=1.0, throttle_mode="reactive", connection_properties=()):
         self._closed = False
         self._autocommit = autocommit
         self._is_xa = xa
@@ -220,6 +234,7 @@ class Connection:
         self._retry_delay = retry_delay
         self._health_check_interval = health_check_interval
         self._throttle_mode = throttle_mode
+        self._statement_admission = None
         self._health_lock = threading.Lock()
         self._health_generation = 0
         self._recovery_generation = 0
@@ -238,6 +253,8 @@ class Connection:
         options = [
             ("grpc.max_receive_message_length", 16 * 1024 * 1024),
             ("grpc.max_send_message_length", 16 * 1024 * 1024),
+            ("grpc.enable_retries", 0),
+            ("grpc.max_reconnect_backoff_ms", 1000),
         ]
         credentials = None
         if root_certificates is not None or client_certificate is not None:
@@ -256,19 +273,21 @@ class Connection:
             self._stubs[server_endpoint] = rpc.StatementServiceStub(channel)
         self._healthy_endpoints = self._probe_endpoints()
         candidates = self._healthy_endpoints or self._endpoints
-        self._set_endpoint(self._choose_endpoint(candidates), acquire=True)
-        self._channel = self._channels[self._endpoint]
-        self._stub = self._stubs[self._endpoint]
+        with _ENDPOINT_LOCK:
+            self._set_endpoint(self._choose_endpoint(candidates), acquire=True)
         self._session = pb.SessionInfo()
         try:
             cluster_health = self._cluster_health()
             details = pb.ConnectionDetails(
                 url=dsn, user=user, clientUUID=_CLIENT_UUID,
                 serverEndpoints=self._endpoints, clusterHealth=cluster_health, isXA=xa,
+                properties=[pb.PropertyEntry(key=key, string_value=value)
+                            for key, value in connection_properties],
             )
             setattr(details, "password", password)
             self._details = details
-            self._connection_key = _connection_key(dsn, user, password)
+            datasource_name = dict(connection_properties).get("ojp.datasource.name", "")
+            self._connection_key = _connection_key(dsn, user, password, datasource_name)
             cached = None if xa else _cached_connection(self._connection_key)
             if xa:
                 self._invoke("connect", details)
@@ -306,26 +325,34 @@ class Connection:
             raise
 
     @staticmethod
-    def _select_endpoint(candidates, *, least_connections=True):
+    def _select_endpoint(candidates):
         global _ENDPOINT_INDEX
         candidates = tuple(candidates)
         if not candidates:
             raise OperationalError("no OJP endpoints are available")
         with _ENDPOINT_LOCK:
-            if least_connections:
-                least_load = min(_ENDPOINT_LOAD.get(endpoint, 0) for endpoint in candidates)
-                candidates = tuple(
-                    endpoint for endpoint in candidates
-                    if _ENDPOINT_LOAD.get(endpoint, 0) == least_load
-                )
+            least_load = min(_ENDPOINT_LOAD.get(endpoint, 0) for endpoint in candidates)
+            candidates = tuple(
+                endpoint for endpoint in candidates
+                if _ENDPOINT_LOAD.get(endpoint, 0) == least_load
+            )
             selected = candidates[_ENDPOINT_INDEX % len(candidates)]
             _ENDPOINT_INDEX += 1
             return selected
 
     def _choose_endpoint(self, candidates):
-        return self._select_endpoint(
-            candidates, least_connections=getattr(self, "_load_balancing", "") != "round-robin",
-        )
+        if getattr(self, "_load_balancing", "") != "round-robin":
+            return self._select_endpoint(candidates)
+        candidates = set(candidates)
+        with _ENDPOINT_LOCK:
+            index = _ROUND_ROBIN_INDEX.get(self._endpoints, 0)
+            for offset in range(len(self._endpoints)):
+                position = (index + offset) % len(self._endpoints)
+                endpoint = self._endpoints[position]
+                if endpoint in candidates:
+                    _ROUND_ROBIN_INDEX[self._endpoints] = (position + 1) % len(self._endpoints)
+                    return endpoint
+        raise OperationalError("no OJP endpoints are available")
 
     def _set_endpoint(self, endpoint, *, acquire=False):
         previous = getattr(self, "_endpoint", None)
@@ -336,9 +363,6 @@ class Connection:
                 _ENDPOINT_LOAD[endpoint] = _ENDPOINT_LOAD.get(endpoint, 0) + 1
             self._endpoint_load_acquired = True
         self._endpoint = endpoint
-        if endpoint in getattr(self, "_stubs", {}):
-            self._stub = self._stubs[endpoint]
-            self._channel = self._channels[endpoint]
 
     def _release_endpoint(self):
         if not getattr(self, "_endpoint_load_acquired", False):
@@ -379,13 +403,14 @@ class Connection:
                 self._healthy_endpoints = (*self._healthy_endpoints, endpoint)
             if not response.connHash:
                 raise OperationalError("server returned an empty connection identifier")
-            _admission.update(response)
             if successful_hash is not None and response.connHash != successful_hash:
                 raise OperationalError("OJP endpoints returned different connection identifiers")
             successful_hash = response.connHash
             if primary is None:
                 primary = response
                 primary_endpoint = endpoint
+            else:
+                _admission.update(response, details.clusterHealth)
         if primary is None:
             if last_error is not None:
                 raise from_rpc(last_error) from last_error
@@ -396,6 +421,8 @@ class Connection:
         request = health_pb2.HealthCheckRequest(service="")
         healthy = []
         for endpoint, channel in self._channels.items():
+            if hasattr(self, "_health_stop") and self._health_stop.is_set():
+                break
             try:
                 response = health_pb2_grpc.HealthStub(channel).Check(
                     request, timeout=min(self._timeout, 1.0),
@@ -433,9 +460,7 @@ class Connection:
             del connection
 
     def _health_connect(self, endpoint, health):
-        details = pb.ConnectionDetails()
-        details.CopyFrom(self._details)
-        details.clusterHealth = health
+        details = self._details_for_health(health)
         try:
             response = self._stubs[endpoint].connect(details, timeout=min(self._timeout, 1.0))
         except grpc.RpcError as error:
@@ -444,8 +469,14 @@ class Connection:
         if response.connHash != self._pool_hash:
             _LOG.warning("OJP pool health update returned an unexpected identity on %s", endpoint)
             return False
-        _admission.update(response)
+        _admission.update(response, health)
         return True
+
+    def _details_for_health(self, health):
+        details = pb.ConnectionDetails()
+        details.CopyFrom(self._details)
+        details.clusterHealth = health
+        return details
 
     def _refresh_health(self):
         with self._health_lock:
@@ -482,7 +513,6 @@ class Connection:
             if not self._health_connect(endpoint, health):
                 with self._health_lock:
                     self._health_dirty = True
-                return
 
     @property
     def closed(self) -> bool:
@@ -506,9 +536,6 @@ class Connection:
                 )
             return target
         return self._endpoint
-
-    def _stub_for_session(self, session=None):
-        return self._stubs[self._route_endpoint(session)]
 
     def _invoke(self, method, request):
         self._check()
@@ -540,6 +567,11 @@ class Connection:
                 f"OJP session is bound to unavailable endpoint {endpoint}",
                 grpc_status=grpc.StatusCode.UNAVAILABLE,
             )
+        if failover and method != "connect" and not healthy:
+            raise OperationalError(
+                "no healthy OJP endpoints are available",
+                grpc_status=grpc.StatusCode.UNAVAILABLE,
+            )
         generation = getattr(self, "_recovery_generation", 0)
         if failover and healthy and (
             endpoint not in healthy or generation != getattr(self, "_last_selection_generation", 0)
@@ -553,7 +585,8 @@ class Connection:
             if session is not None and hasattr(self, "_healthy_endpoints"):
                 session.clusterHealth = self._cluster_health()
             try:
-                if method in ("executeQuery", "executeUpdate"):
+                if (method in ("executeQuery", "executeUpdate") and
+                        session.connHash != getattr(self, "_statement_admission", None)):
                     with _admission.admit(
                         session.connHash, getattr(self, "_throttle_mode", "reactive"),
                         not getattr(self, "_autocommit", True),
@@ -564,8 +597,12 @@ class Connection:
                 if (error.code() == grpc.StatusCode.NOT_FOUND and failover
                         and method in _POOL_RETRY_METHODS and not started() and not pool_retried):
                     pool_retried = True
-                    self._recover_pool(endpoint, request)
-                    continue
+                    try:
+                        self._recover_pool(endpoint, request)
+                    except grpc.RpcError as reconnect_error:
+                        error = reconnect_error
+                    else:
+                        continue
                 transport = _transport_failure(error)
                 if transport:
                     self._mark_unhealthy(endpoint, error)
@@ -593,11 +630,8 @@ class Connection:
     def _reconnect(self, endpoint: str) -> None:
         if self._is_xa:
             raise NotSupportedError("XA sessions cannot be recreated on another endpoint")
-        self._details.clusterHealth = self._cluster_health()
-        try:
-            response = self._stubs[endpoint].connect(self._details, timeout=self._timeout)
-        except grpc.RpcError as error:
-            raise from_rpc(error) from error
+        details = self._details_for_health(self._cluster_health())
+        response = self._stubs[endpoint].connect(details, timeout=self._timeout)
         if not response.connHash:
             raise OperationalError("server returned an empty connection identifier")
         self._apply_response(response, endpoint)
@@ -630,7 +664,8 @@ class Connection:
         else:
             response = None
         if response is not None:
-            _admission.update(self._session)
+            health = self._cluster_health() if hasattr(self, "_healthy_endpoints") else ""
+            _admission.update(self._session, health)
         stubs = getattr(self, "_stubs", {})
         if self._session.sessionUUID and not self._session.targetServer:
             if self._session.sessionUUID == previous_session and previous_target:
@@ -678,13 +713,17 @@ class Connection:
             length=length,
         )
         chunks = []
-        try:
-            endpoint = self._route_endpoint(self._session)
-            for block in self._stub_for_session(self._session).readLob(request, timeout=self._timeout):
-                self._apply_response(block, endpoint)
-                chunks.append(block.data)
-        except grpc.RpcError as error:
-            raise from_rpc(error) from error
+
+        def read(endpoint):
+            stream = self._stubs[endpoint].readLob(request, timeout=self._timeout)
+            try:
+                for block in stream:
+                    self._apply_response(block, endpoint)
+                    chunks.append(block.data)
+            finally:
+                stream.cancel()
+
+        self._execute_rpc("readLob", request, request.lobReference.session, read)
         try:
             return b"".join(chunks).decode("utf-8")
         except UnicodeDecodeError as error:
@@ -930,10 +969,10 @@ class Connection:
             self._health_wakeup.set()
             for cursor in list(self._cursors):
                 cursor._invalidate()
-            for channel in self._channels.values():
-                channel.close()
             if self._health_thread is not None:
                 self._health_thread.join()
+            for channel in self._channels.values():
+                channel.close()
             self._release_endpoint()
         if failure is not None:
             raise failure
@@ -1009,6 +1048,17 @@ class Cursor:
             None if callable(getattr(value, "read", None)) else parameter(value)
             for value in parameters
         ]
+        connection = self.connection
+        conn_hash = connection._session.connHash
+        with _admission.admit(conn_hash, connection._throttle_mode, not connection.autocommit):
+            previous = connection._statement_admission
+            connection._statement_admission = conn_hash
+            try:
+                return self._execute(operation, parameters, bindings, return_generated_keys)
+            finally:
+                connection._statement_admission = previous
+
+    def _execute(self, operation, parameters, bindings, return_generated_keys):
         connection = self.connection
         connection._begin()
         statement_uuid = ""

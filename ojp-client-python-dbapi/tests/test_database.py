@@ -1,6 +1,6 @@
 """Real-server tests for H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import csv
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import time as clock
 import unittest
 from unittest.mock import patch
 import uuid
@@ -15,8 +16,10 @@ import uuid
 import grpc
 import ojp
 import ojp.dbapi as dbapi_module
+from ojp import _admission
 from ojp.dbapi import pb
 from tests.database_fixtures import for_each_connection, load_connections
+from tests.l8_servers import Server
 
 
 class DatabaseFixtureTests(unittest.TestCase):
@@ -128,6 +131,7 @@ class EndpointRPCRecorder(
     def __init__(self):
         self.calls = []
         self.connect_requests = []
+        self.faults = {}
 
     def _record(self, details, request):
         method = details.method.rsplit("/", 1)[-1]
@@ -150,11 +154,37 @@ class EndpointRPCRecorder(
 
     def intercept_unary_unary(self, continuation, details, request):
         self._record(details, request)
+        fault = self.faults.get(details.method.rsplit("/", 1)[-1])
+        if fault is not None:
+            fault()
         return continuation(details, request)
 
     def intercept_unary_stream(self, continuation, details, request):
         self._record(details, request)
+        fault = self.faults.get(details.method.rsplit("/", 1)[-1])
+        if fault is not None:
+            fault()
         return continuation(details, request)
+
+
+class InjectedRPCError(grpc.RpcError):
+    def __init__(self, status):
+        self.status = status
+
+    def code(self):
+        return self.status
+
+    def details(self):
+        return "injected OJP RPC failure"
+
+    def trailing_metadata(self):
+        return ()
+
+
+def fail_with(status):
+    def fail():
+        raise InjectedRPCError(status)
+    return fail
 
 
 class UnavailableRpcError(grpc.RpcError):
@@ -233,7 +263,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
         if client_key:
             tls["client_key"] = Path(client_key).read_bytes()
         return ojp.connect(
-            self.url, self.user, self.password, endpoint=self.endpoint, **tls, **kwargs,
+            self.url, self.user, self.password,
+            endpoint=kwargs.pop("endpoint", self.endpoint), **tls, **kwargs,
         )
 
     def clear_connection_cache(self):
@@ -1340,6 +1371,404 @@ class DatabaseIntegrationTests(unittest.TestCase):
                     with dbapi_module._CONNECTION_CACHE_LOCK:
                         dbapi_module._CONNECTION_CACHE.pop(key, None)
                         dbapi_module._CONNECTION_HEALTH.pop(key, None)
+
+    def l8_cluster(self):
+        endpoints = tuple(self.endpoint.split(","))
+        if len(endpoints) < 2 or set(endpoints) != set(os.environ.get(
+            "OJP_TEST_DATABASE_EXPECTED_HEALTHY", self.endpoint,
+        ).split(",")):
+            self.skipTest("configure two healthy OJP endpoints")
+        return endpoints
+
+    def assert_scalar(self, connection):
+        with connection.cursor() as cursor:
+            cursor.execute(self.scalar_query())
+            self.assertEqual(cursor.fetchall(), [(1,)])
+            self.assertEqual(cursor.rowcount, 1)
+
+    def wait_for(self, predicate, message, timeout=12):
+        deadline = clock.monotonic() + timeout
+        while clock.monotonic() < deadline:
+            if predicate():
+                return
+            clock.sleep(0.025)
+        self.fail(message)
+
+    @for_each_connection
+    def test_l8_stateless_failover_once_then_consistent_queries(self):
+        self.l8_cluster()
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, retry_attempts=1, retry_delay=0,
+        )) as connection:
+            failed = connection._endpoint
+            primary = recorders[failed]
+            primary.faults["callResource"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            primary.faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            self.assert_scalar(connection)
+            survivor = connection._endpoint
+            self.assertNotEqual(survivor, failed)
+            self.assertEqual([call[0] for call in primary.calls].count("callResource"), 1)
+            self.assertFalse(any(call[0] == "executeQuery" for call in primary.calls))
+            for _ in range(4):
+                self.assert_scalar(connection)
+            self.assertNotIn(failed, connection._healthy_endpoints)
+            self.assertIn(survivor, connection._healthy_endpoints)
+            self.wait_for(
+                lambda: any(f"{failed}(DOWN)" in health for health, _ in recorders[survivor].connect_requests),
+                "surviving OJP server did not receive the DOWN transition",
+            )
+
+    @for_each_connection
+    def test_l8_retry_zero_does_not_send_operation_to_another_server(self):
+        self.l8_cluster()
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, retry_attempts=0, retry_delay=0,
+        )) as connection:
+            failed = connection._endpoint
+            recorders[failed].faults["callResource"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            recorders[failed].faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            with connection.cursor() as cursor, self.assertRaises(ojp.OperationalError) as error:
+                cursor.execute(self.scalar_query())
+            self.assertEqual(error.exception.grpc_status, grpc.StatusCode.UNAVAILABLE)
+            for endpoint, recorder in recorders.items():
+                calls = [call for call in recorder.calls if call[0] == "callResource"]
+                self.assertEqual(len(calls), int(endpoint == failed))
+            self.assertNotIn(failed, connection._healthy_endpoints)
+            self.assert_scalar(connection)  # A new operation can select the survivor.
+
+    @for_each_connection
+    def test_l8_transaction_can_start_on_survivor_and_commit(self):
+        self.l8_cluster()
+        with self.table() as table, self.endpoint_recorders() as recorders, closing(self.connect(
+            retry_attempts=1, retry_delay=0,
+        )) as connection:
+            failed = connection._endpoint
+            recorders[failed].faults["startTransaction"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            recorders[failed].faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            with connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "committed"))
+                self.assertEqual(cursor.rowcount, 1)
+                connection.commit()
+                cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                self.assertEqual(cursor.fetchall(), [(1, "committed")])
+            self.assertNotEqual(connection._endpoint, failed)
+            self.assertFalse(any(
+                method == "executeUpdate" or method == "commitTransaction"
+                for method, _, _ in recorders[failed].calls
+            ))
+
+    @for_each_connection
+    def test_l8_active_transaction_is_not_replayed_after_transport_error(self):
+        endpoints = self.l8_cluster()
+        with self.table() as table, self.endpoint_recorders() as recorders, closing(self.connect(
+            retry_delay=0, health_check_interval=0.1,
+        )) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (1, "rolled back"))
+                failed = connection._endpoint
+                session_uuid = connection._session.sessionUUID
+                self.assertTrue(session_uuid)
+                primary = recorders[failed]
+                primary.faults["executeUpdate"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                primary.faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                try:
+                    with self.assertRaises(ojp.OperationalError) as error:
+                        cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (2, "never sent"))
+                    self.assertEqual(error.exception.grpc_status, grpc.StatusCode.UNAVAILABLE)
+                    with self.assertRaisesRegex(ojp.OperationalError, "bound to unavailable"):
+                        connection.commit()
+                    self.assertEqual(connection._endpoint, failed)
+                    for endpoint in set(endpoints) - {failed}:
+                        self.assertFalse(any(call[1] == session_uuid for call in recorders[endpoint].calls))
+                finally:
+                    primary.faults.clear()
+                    self.wait_for(lambda: failed in connection._healthy_endpoints, "endpoint did not recover")
+                    connection.rollback()
+                cursor.execute(f"SELECT id, label FROM {table}")
+                self.assertEqual(cursor.fetchall(), [])
+
+    @for_each_connection
+    def test_l8_sql_error_does_not_remove_healthy_endpoint(self):
+        endpoints = self.l8_cluster()
+        with self.endpoint_recorders() as recorders, closing(self.connect(autocommit=True)) as connection:
+            target = connection._endpoint
+            with connection.cursor() as cursor, self.assertRaises(ojp.DatabaseError) as error:
+                cursor.execute("THIS IS NOT VALID SQL")
+            self.assertEqual(error.exception.grpc_status, grpc.StatusCode.INTERNAL)
+            self.assertEqual(set(connection._healthy_endpoints), set(endpoints))
+            self.assert_scalar(connection)
+            self.assertEqual(connection._endpoint, target)
+            self.assertFalse(any(
+                method in ("callResource", "executeQuery", "executeUpdate")
+                for endpoint, recorder in recorders.items() if endpoint != target
+                for method, _, _ in recorder.calls
+            ))
+
+    @for_each_connection
+    def test_l8_exhaustion_and_cancellation_are_not_failover_signals(self):
+        endpoints = self.l8_cluster()
+        for status in (grpc.StatusCode.RESOURCE_EXHAUSTED, grpc.StatusCode.CANCELLED):
+            with self.subTest(status=status), self.endpoint_recorders() as recorders, closing(
+                self.connect(autocommit=True, retry_delay=0, throttle_mode="off"),
+            ) as connection:
+                target = connection._endpoint
+                recorder = recorders[target]
+                recorder.faults["callResource"] = fail_with(status)
+                with connection.cursor() as cursor, self.assertRaises(ojp.OperationalError) as error:
+                    cursor.execute(self.scalar_query())
+                self.assertEqual(error.exception.grpc_status, status)
+                self.assertEqual(connection._endpoint, target)
+                self.assertEqual(set(connection._healthy_endpoints), set(endpoints))
+                self.assertEqual([call[0] for call in recorder.calls].count("callResource"), 1)
+                self.assertFalse(any(
+                    method == "callResource"
+                    for endpoint in set(endpoints) - {target}
+                    for method, _, _ in recorders[endpoint].calls
+                ))
+                recorder.faults.clear()
+                self.assert_scalar(connection)
+
+    @for_each_connection
+    def test_l8_real_pool_exhaustion_stays_on_target_and_recovers_after_close(self):
+        endpoints = self.l8_cluster()
+        options = {
+            "load_balancing": "round-robin", "retry_delay": 0, "timeout": 10,
+            "throttle_mode": "off",
+            "connection_properties": {
+                "ojp.datasource.name": f"python_l8_admission_{uuid.uuid4().hex[:8]}",
+                "ojp.connection.pool.maximumPoolSize": str(len(endpoints)),
+                "ojp.connection.pool.minimumIdle": "0",
+                "ojp.connection.pool.connectionTimeout": "700",
+            },
+        }
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, **options,
+        )) as client:
+            target = client._endpoint
+            with ExitStack() as resources:
+                holders = [
+                    resources.enter_context(closing(self.connect(**options)))
+                    for _ in endpoints
+                ]
+                self.assertEqual({holder._endpoint for holder in holders}, set(endpoints))
+                for holder in holders:
+                    self.assert_scalar(holder)
+                    self.assertTrue(holder._session.transactionInfo.transactionUUID)
+                before = {endpoint: len(recorder.calls) for endpoint, recorder in recorders.items()}
+                with client.cursor() as cursor, self.assertRaisesRegex(
+                    ojp.OperationalError, r"(?i)admission.*timeout|pool.*exhausted",
+                ):
+                    cursor.execute(self.scalar_query())
+                self.assertEqual(client._endpoint, target)
+                self.assertEqual(set(client._healthy_endpoints), set(endpoints))
+                self.assertEqual(
+                    [call[0] for call in recorders[target].calls[before[target]:]],
+                    ["callResource"],
+                )
+                for endpoint in set(endpoints) - {target}:
+                    self.assertEqual(len(recorders[endpoint].calls), before[endpoint])
+            self.assert_scalar(client)
+            self.assertEqual(client._endpoint, target)
+
+    @for_each_connection
+    def test_l8_query_stream_retries_before_first_block_only(self):
+        endpoints = self.l8_cluster()
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, retry_delay=0,
+        )) as connection:
+            failed = connection._endpoint
+            recorders[failed].faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            recorders[failed].faults["executeQuery"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            request = pb.StatementRequest(session=connection._session, sql=self.scalar_query())
+            blocks = []
+
+            def receive(stream, endpoint):
+                for block in stream:
+                    connection._apply_response(block, endpoint)
+                    blocks.append(block)
+                    raise InjectedRPCError(grpc.StatusCode.UNAVAILABLE)
+
+            with self.assertRaises(ojp.OperationalError) as error:
+                connection._query(request, receive, lambda: bool(blocks))
+            self.assertEqual(error.exception.grpc_status, grpc.StatusCode.UNAVAILABLE)
+            self.assertEqual(len(blocks), 1)
+            self.assertTrue(blocks[0].query_result.resultSetUUID)
+            self.assertEqual(len(blocks[0].query_result.rows), 1)
+            self.assertNotEqual(connection._endpoint, failed)
+            for endpoint in endpoints:
+                self.assertEqual([call[0] for call in recorders[endpoint].calls].count("executeQuery"), 1)
+
+    @for_each_connection
+    def test_l8_stateless_update_retries_once_and_persists_one_row(self):
+        endpoints = self.l8_cluster()
+        with self.table() as table:
+            with self.endpoint_recorders() as recorders, closing(self.connect(
+                autocommit=True, retry_delay=0,
+            )) as client:
+                failed = client._endpoint
+                recorders[failed].faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                recorders[failed].faults["executeUpdate"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                response = client._invoke("executeUpdate", pb.StatementRequest(
+                    session=client._session, sql=f"INSERT INTO {table} (id, label) VALUES (1, 'once')",
+                ))
+                self.assertEqual(response.WhichOneof("result"), "int_value")
+                self.assertEqual(response.int_value, 1)
+                self.assertNotEqual(client._endpoint, failed)
+                for endpoint in endpoints:
+                    self.assertEqual([call[0] for call in recorders[endpoint].calls].count("executeUpdate"), 1)
+
+            for endpoint in endpoints:
+                with closing(self.connect(endpoint=endpoint, autocommit=True)) as reader, reader.cursor() as cursor:
+                    cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(1, "once")])
+
+    @for_each_connection
+    def test_l8_client_admission_rejects_before_checkout_without_affecting_transactions(self):
+        endpoints = self.l8_cluster()
+        options = {
+            "load_balancing": "round-robin",
+            "connection_properties": {
+                "ojp.datasource.name": f"python_l8_throttle_{uuid.uuid4().hex[:8]}",
+                "ojp.connection.pool.maximumPoolSize": str(len(endpoints)),
+                "ojp.connection.pool.minimumIdle": "0",
+            },
+        }
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, **options,
+        )) as client, closing(self.connect(**options)) as transaction:
+            self.assertEqual(client._session.connHash, transaction._session.connHash)
+            self.assertEqual(client._session.maxAdmission, 1)
+            target = client._endpoint
+            with _admission.admit(client._session.connHash, "reactive", False):
+                with client.cursor() as cursor, self.assertRaisesRegex(ojp.OperationalError, "admission limit"):
+                    cursor.execute(self.scalar_query())
+                self.assertFalse(client._session.sessionUUID)
+                self.assertFalse(any(method == "callResource" for method, _, _ in recorders[target].calls))
+                self.assert_scalar(transaction)
+            self.assert_scalar(client)
+            self.assertEqual(set(client._healthy_endpoints), set(endpoints))
+
+    @for_each_connection
+    def test_l8_recovered_server_pool_is_warmed_before_reuse_and_redistribution(self):
+        endpoints = self.l8_cluster()
+        with self.endpoint_recorders() as recorders, closing(self.connect(
+            autocommit=True, health_check_interval=0.1, retry_delay=0,
+        )) as connection:
+            failed = connection._endpoint
+            primary = recorders[failed]
+            primary.faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            self.wait_for(lambda: failed not in connection._healthy_endpoints, "probe missed outage")
+            primary.faults["connect"] = fail_with(grpc.StatusCode.RESOURCE_EXHAUSTED)
+            primary.faults.pop("Check")
+            calls_before = len(primary.connect_requests)
+            self.wait_for(
+                lambda: len(primary.connect_requests) > calls_before,
+                "probe did not attempt pool initialization",
+            )
+            self.assertNotIn(failed, connection._healthy_endpoints)
+            after_failed_warmup = {
+                endpoint: len(recorder.connect_requests) for endpoint, recorder in recorders.items()
+            }
+            primary.faults.pop("connect")
+            self.wait_for(lambda: failed in connection._healthy_endpoints, "recovered pool never became ready")
+            self.wait_for(
+                lambda: all(any(health.count("(UP)") == len(endpoints)
+                                for health, _ in r.connect_requests[after_failed_warmup[endpoint]:])
+                            for endpoint, r in recorders.items()),
+                "not all nodes received an UP topology",
+            )
+            self.assertTrue(any(
+                f"{failed}(DOWN)" in health
+                for health, _ in primary.connect_requests[after_failed_warmup[failed]:]
+            ), "the recovering node must be initialized before it is advertised as UP")
+            self.assert_scalar(connection)
+
+        with ExitStack() as clients:
+            selected = []
+            for _ in range(len(endpoints) * 3):
+                client = clients.enter_context(closing(self.connect(
+                    autocommit=True, load_balancing="round-robin",
+                )))
+                self.assert_scalar(client)
+                selected.append(client._endpoint)
+            self.assertEqual(set(selected), set(endpoints))
+            self.assertEqual(selected[:len(endpoints)] * 3, selected)
+
+    @for_each_connection
+    def test_l8_repeated_batches_queries_and_transactions_after_recovery(self):
+        self.l8_cluster()
+        with self.table() as table, self.endpoint_recorders() as recorders, closing(self.connect(
+            health_check_interval=0.1, retry_delay=0,
+        )) as connection:
+            target = connection._endpoint
+            primary = recorders[target]
+            primary.faults["Check"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+            self.wait_for(lambda: target not in connection._healthy_endpoints, "probe missed outage")
+            primary.faults.clear()
+            self.wait_for(lambda: target in connection._healthy_endpoints, "probe missed recovery")
+            rows = [(i, f"row {i}") for i in range(1, 6)]
+            with connection.cursor() as cursor:
+                cursor.executemany(f"INSERT INTO {table} (id, label) VALUES (?, ?)", rows)
+                self.assertEqual(cursor.rowcount, len(rows))
+                connection.commit()
+                cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (99, "rolled back"))
+                self.assertEqual(cursor.rowcount, 1)
+                connection.rollback()
+                start = clock.monotonic()
+                for _ in range(10):
+                    cursor.execute(f"SELECT id, label FROM {table} ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), rows)
+                self.assertLess((clock.monotonic() - start) / 10, 1.0)
+
+    @for_each_connection
+    def test_l8_real_server_restart_and_sticky_session_loss(self):
+        jar = os.environ.get("OJP_TEST_DATABASE_L8_SERVER_JAR")
+        drivers = os.environ.get("OJP_TEST_DATABASE_L8_SERVER_LIBS")
+        if not jar or not drivers:
+            self.skipTest("configure the OJP JAR and JDBC driver directory for process restart")
+        options = {"autocommit": True, "load_balancing": "round-robin", "retry_delay": 0,
+                   "health_check_interval": 0.5, "timeout": 5}
+        with Server(jar, drivers) as first, Server(jar, drivers) as second, self.endpoint_recorders() as recorders:
+            options["endpoint"] = f"{first.endpoint},{second.endpoint}"
+            with closing(self.connect(**options)) as stateless:
+                with closing(self.connect(**options)) as alternate:
+                    self.assertNotEqual(stateless._endpoint, alternate._endpoint)
+                sticky = self.connect(**options)
+                try:
+                    self.assert_scalar(sticky)
+                    failed = stateless._endpoint
+                    self.assertEqual(sticky._endpoint, failed)
+                    session_uuid = sticky._session.sessionUUID
+                    self.assertTrue(session_uuid)
+                    node = first if failed == first.endpoint else second
+                    primary = recorders[failed]
+                    primary.faults["callResource"] = node.stop
+                    self.assert_scalar(stateless)
+                    survivor = stateless._endpoint
+                    self.assertNotEqual(survivor, failed)
+                    self.assertEqual(set(stateless._healthy_endpoints), {survivor})
+                    self.assertTrue(any(method == "callResource" and not session
+                                        for method, session, _ in primary.calls))
+                    with sticky.cursor() as cursor, self.assertRaises(ojp.OperationalError) as error:
+                        cursor.execute(self.scalar_query())
+                    self.assertEqual(error.exception.grpc_status, grpc.StatusCode.UNAVAILABLE)
+                    self.assertFalse(any(call[1] == session_uuid for call in recorders[survivor].calls))
+                    with self.assertRaises(ojp.OperationalError):
+                        sticky.close()
+                    self.assertTrue(sticky.closed)
+                    node.start()
+                    primary.faults.clear()
+                    self.wait_for(lambda: failed in stateless._healthy_endpoints, "restarted node did not recover")
+                    self.assert_scalar(stateless)
+                    self.assertEqual(stateless._endpoint, survivor, "recovery must not move a sticky session")
+                    selected = set()
+                    for _ in range(4):
+                        with closing(self.connect(**options)) as fresh:
+                            self.assert_scalar(fresh)
+                            selected.add(fresh._endpoint)
+                    self.assertEqual(selected, {failed, survivor})
+                finally:
+                    sticky.close()
 
     @for_each_connection
     def test_dml_returning_rows(self):

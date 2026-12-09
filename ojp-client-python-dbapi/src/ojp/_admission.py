@@ -18,10 +18,10 @@ class _Budget:
         self.in_flight = 0
         self.lock = threading.Lock()
 
-    def update(self, session):
+    def update(self, session, cluster_health):
         clients = max(1, session.clientCount)
         nodes = max(1, sum(
-            part.endswith("(UP)") for part in session.clusterHealth.split(";")
+            part.endswith("(UP)") for part in (session.clusterHealth or cluster_health).split(";")
         ))
 
         def limit(signal):
@@ -44,9 +44,9 @@ def _budget(conn_hash):
         return _pools[conn_hash]
 
 
-def update(session):
+def update(session, cluster_health=""):
     if session.connHash and session.maxAdmission > 0:
-        _budget(session.connHash).update(session)
+        _budget(session.connHash).update(session, cluster_health)
 
 
 @contextmanager

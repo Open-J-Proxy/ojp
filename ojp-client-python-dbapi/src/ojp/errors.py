@@ -5,6 +5,8 @@ from google.protobuf.message import DecodeError
 
 from ._proto import StatementService_pb2 as pb
 
+SQL_ERROR_TRAILER = "com.openjproxy.grpc.sqlerrorresponse-bin"
+
 
 class Warning(Exception):
     """Database warning."""
@@ -55,7 +57,7 @@ class NotSupportedError(DatabaseError):
 
 def from_rpc(error: grpc.RpcError) -> Error:
     for key, value in error.trailing_metadata() or ():
-        if key != "com.openjproxy.grpc.sqlerrorresponse-bin":
+        if key != SQL_ERROR_TRAILER:
             continue
         try:
             detail = pb.SqlErrorResponse.FromString(value)

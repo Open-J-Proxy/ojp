@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import time as clock
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 import grpc
@@ -87,6 +87,26 @@ class DatabaseFixtureTests(unittest.TestCase):
         Scenario("test_scenario").run(result)
         self.assertEqual(visited, ["second"])
         self.assertEqual(len(result.skipped), 1)
+
+    def test_xa_insert_checks_rowcount_before_closing_cursor(self):
+        test = DatabaseIntegrationTests("test_l9_xa_rollback_discards_writes")
+        for rowcount in (1, 0):
+            with self.subTest(rowcount=rowcount):
+                connection = Mock()
+                connection._cursors = set()
+                cursor = dbapi_module.Cursor(connection)
+                connection.cursor.return_value = cursor
+
+                def execute(*args):
+                    cursor.rowcount = rowcount
+
+                with patch.object(cursor, "execute", side_effect=execute):
+                    if rowcount == 1:
+                        test.xa_insert(connection, "test_table", 1, "test")
+                    else:
+                        with self.assertRaises(AssertionError):
+                            test.xa_insert(connection, "test_table", 1, "test")
+                self.assertTrue(cursor.closed)
 
 
 class RPCRecorder(
@@ -1861,7 +1881,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 f"INSERT INTO {table} (id, label) VALUES (?, ?)",
                 (row_id, label),
             )
-        self.assertEqual(cursor.rowcount, 1, "XA insert must affect exactly one row")
+            self.assertEqual(cursor.rowcount, 1, "XA insert must affect exactly one row")
 
     def xa_row_count(self, table, row_id):
         with self.connect(autocommit=True) as observer, observer.cursor() as cursor:

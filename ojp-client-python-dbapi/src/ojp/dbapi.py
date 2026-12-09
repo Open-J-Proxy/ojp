@@ -182,6 +182,8 @@ def connect(dsn: str, user: str = "", password: str = "", *,
         raise InterfaceError("autocommit must be a bool")
     if not isinstance(xa, bool):
         raise InterfaceError("xa must be a bool")
+    if xa and autocommit:
+        raise InterfaceError("XA connections cannot use autocommit")
     if root_certificates is not None and not isinstance(root_certificates, bytes):
         raise InterfaceError("root_certificates must be bytes or None")
     if (client_certificate is None) != (client_key is None):

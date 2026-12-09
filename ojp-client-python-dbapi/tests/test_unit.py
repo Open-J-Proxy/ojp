@@ -195,6 +195,9 @@ class UnitTests(unittest.TestCase):
         second.executeQuery.assert_not_called()
 
     def test_xa_start_requires_xa_connection_and_is_not_replayed(self):
+        with self.assertRaisesRegex(ojp.InterfaceError, "cannot use autocommit"):
+            ojp.connect("jdbc:h2:mem:unit", xa=True, autocommit=True)
+
         non_xa = Connection.__new__(Connection)
         non_xa._closed = False
         non_xa._is_xa = False

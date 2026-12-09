@@ -29,6 +29,9 @@ _SCALAR_TYPES = {0, 1, 12, -1, -15, -9, -16, -2, -3, -4, -7, 16, -6, 5, 4, -5,
 _UPDATE_WORDS = {"INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"}
 _ISOLATION_LEVELS = {1, 2, 4, 8}
 _CLOB_PREFIX = "OJP_CLOB_PREFIX:"
+_MYSQL_TEXT_TYPES = {"TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT"}
+_ROW_BY_ROW = "RESULT_SET_ROW_BY_ROW_MODE"
+_LAST_BLOCK = "RESULT_SET_LAST_BLOCK"
 _LOB_CHUNK_SIZE = 64 * 1024
 _ENDPOINT_INDEX = 0
 _ENDPOINT_LOCK = threading.RLock()
@@ -1068,17 +1071,6 @@ class Cursor:
         streamed_query = False
         failed = False
         try:
-            # Creation plus an innocuous getter avoids executing SQL merely to classify it.
-            response = connection._call(
-                pb.RES_PREPARED_STATEMENT, "", pb.CALL_GET, "ParameterMetaData",
-                next_call=pb.TargetCall(callType=pb.CALL_GET, resourceName="ParameterCount"),
-                properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_SQL_KEY", string_value=operation)],
-            )
-            statement_uuid = response.resourceUUID
-            if not statement_uuid or len(response.values) != 1:
-                raise OperationalError("server returned an invalid prepared statement")
-            if decode(response.values[0]) != len(bindings):
-                raise ProgrammingError("parameter count does not match SQL placeholders")
             route = _sql_route(operation)
             has_stream_inputs = any(binding is None for binding in bindings)
             if route is None and has_stream_inputs:
@@ -1087,6 +1079,34 @@ class Cursor:
                 )
             if connection._has_hydrated_clob and route == "update" and not has_stream_inputs:
                 route = None
+            sqlserver = connection._details.url.startswith("jdbc:sqlserver:")
+            null_parameters = [
+                index for index, binding in enumerate(bindings, 1)
+                if binding is not None and binding[0] == "Null"
+            ] if sqlserver else []
+            # SQL Server's parameter discovery cannot describe local temporary tables.
+            if not sqlserver or route is None or null_parameters:
+                response = connection._call(
+                    pb.RES_PREPARED_STATEMENT, "", pb.CALL_GET, "ParameterMetaData",
+                    next_call=pb.TargetCall(callType=pb.CALL_GET, resourceName="ParameterCount"),
+                    properties=[pb.PropertyEntry(key="PREPARED_STATEMENT_SQL_KEY", string_value=operation)],
+                )
+                statement_uuid = response.resourceUUID
+                if not statement_uuid or len(response.values) != 1:
+                    raise OperationalError("server returned an invalid prepared statement")
+                if decode(response.values[0]) != len(bindings):
+                    raise ProgrammingError("parameter count does not match SQL placeholders")
+            for index in null_parameters:
+                sql_type = connection._scalar(
+                    pb.RES_PREPARED_STATEMENT, statement_uuid, pb.CALL_GET, "ParameterMetaData",
+                    next_call=pb.TargetCall(
+                        callType=pb.CALL_GET, resourceName="ParameterType",
+                        params=[pb.ParameterValue(int_value=index)],
+                    ),
+                )
+                if type(sql_type) is not int:
+                    raise OperationalError("server returned an invalid JDBC parameter type")
+                bindings[index - 1] = ("Null", [pb.ParameterValue(int_value=sql_type)])
             for index, binding in enumerate(bindings):
                 if binding is None:
                     bindings[index] = connection._create_stream_parameter(parameters[index])
@@ -1131,6 +1151,7 @@ class Cursor:
                 streamed_query = True
                 request.ClearField("statementUUID")
                 buffered = []
+                flags = set()
 
                 def receive(stream, endpoint):
                     nonlocal result_uuid
@@ -1142,7 +1163,8 @@ class Cursor:
                         if not identifier or (result_uuid and result_uuid != identifier):
                             raise OperationalError("server returned inconsistent result set identifiers")
                         result_uuid = identifier
-                        if block.flag:
+                        flags.update(block.flag.split("|") if block.flag else ())
+                        if flags.difference({_ROW_BY_ROW, _LAST_BLOCK}):
                             raise NotSupportedError(f"unsupported query stream mode: {block.flag}")
                         buffered.extend(block.query_result.rows)
 
@@ -1150,7 +1172,9 @@ class Cursor:
                 if not result_uuid:
                     raise OperationalError("server returned an empty query stream")
                 codes = self._read_description(result_uuid)
-                self._buffer_rows(buffered, codes)
+                self._rows = self._decode_rows(buffered, codes, result_uuid)
+                if _ROW_BY_ROW in flags and _LAST_BLOCK not in flags and buffered:
+                    self._rows.extend(self._fetch_result_rows(result_uuid, codes, size=1))
                 self.rowcount = len(self._rows)
                 return self
             if route == "update":
@@ -1165,20 +1189,7 @@ class Cursor:
                     if not result_uuid:
                         raise OperationalError("server returned an empty update result set")
                     codes = self._read_description(result_uuid)
-                    rows = list(response.query_result.rows)
-                    finished = "RESULT_SET_LAST_BLOCK" in response.flag
-                    while not finished:
-                        page = connection._invoke("fetchNextRows", pb.ResultSetFetchRequest(
-                            session=connection._session,
-                            resultSetUUID=result_uuid,
-                            size=100,
-                        ))
-                        if page.WhichOneof("result") != "query_result":
-                            raise OperationalError("server returned an invalid result-set page")
-                        rows.extend(page.query_result.rows)
-                        finished = ("RESULT_SET_LAST_BLOCK" in page.flag or
-                                    not page.query_result.rows)
-                    self._buffer_rows(rows, codes)
+                    self._rows = self._fetch_result_rows(result_uuid, codes, first_page=response)
                     self.rowcount = len(self._rows)
                 else:
                     raise OperationalError("server returned an invalid update result")
@@ -1326,36 +1337,52 @@ class Cursor:
         self.description = tuple(columns)
         return codes
 
-    def _buffer_rows(self, rows, codes):
+    def _decode_rows(self, rows, codes, identifier):
         decoded_rows = []
+        clob_columns = {}
+        mysql_text_refs = self.connection._details.url.startswith(("jdbc:mysql:", "jdbc:mariadb:"))
         for row in rows:
             columns = row.columns if hasattr(row, "columns") else row
             if len(columns) != len(codes):
                 raise OperationalError("server returned an invalid row width")
             values = []
-            for value, code in zip(columns, codes):
+            for index, (value, code) in enumerate(zip(columns, codes), 1):
                 decoded = decode_column(value, code)
-                if code in (2005, 2011) and isinstance(decoded, str) and decoded.startswith(_CLOB_PREFIX):
-                    decoded = self.connection._hydrate_clob(decoded)
-                    self.connection._has_hydrated_clob = True
+                if isinstance(decoded, str) and decoded.startswith(_CLOB_PREFIX):
+                    if index not in clob_columns:
+                        clob_columns[index] = code in (2005, 2011) or (
+                            mysql_text_refs and code in (-1, 12) and
+                            self._metadata(identifier, "ColumnTypeName", index).upper() in _MYSQL_TEXT_TYPES
+                        )
+                    if clob_columns[index]:
+                        decoded = self.connection._hydrate_clob(decoded)
+                        self.connection._has_hydrated_clob = True
                 values.append(decoded)
             decoded_rows.append(tuple(values))
-        self._rows = decoded_rows
+        return decoded_rows
+
+    def _fetch_result_rows(self, identifier, codes, *, first_page=None, size=100):
+        rows = []
+        page = first_page
+        while True:
+            if page is None:
+                page = self.connection._invoke("fetchNextRows", pb.ResultSetFetchRequest(
+                    session=self.connection._session, resultSetUUID=identifier, size=size,
+                ))
+            if page.WhichOneof("result") != "query_result":
+                raise OperationalError("server returned an invalid result-set page")
+            rows.extend(self._decode_rows(page.query_result.rows, codes, identifier))
+            flags = page.flag.split("|")
+            if _LAST_BLOCK in flags or (page is not first_page and not page.query_result.rows):
+                return rows
+            if _ROW_BY_ROW in flags:
+                size = 1
+            page = None
 
     def _read_result(self, identifier):
         codes = self._read_description(identifier)
-        rows = []
-        while True:
-            response = self.connection._invoke("fetchNextRows", pb.ResultSetFetchRequest(
-                session=self.connection._session, resultSetUUID=identifier, size=100,
-            ))
-            if response.WhichOneof("result") != "query_result":
-                raise OperationalError("server returned an invalid result-set page")
-            rows.extend(response.query_result.rows)
-            if "RESULT_SET_LAST_BLOCK" in response.flag or not response.query_result.rows:
-                break
-        self._buffer_rows(rows, codes)
-        self.rowcount = len(rows)
+        self._rows = self._fetch_result_rows(identifier, codes)
+        self.rowcount = len(self._rows)
 
     def executemany(self, operation: str, seq_of_parameters) -> "Cursor":
         self._check()

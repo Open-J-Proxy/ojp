@@ -40,16 +40,17 @@ databases verifies manual-commit visibility, commit and rollback outcomes,
 rollback-on-close, connection-context commit/rollback, isolation changes,
 autocommit visibility, named and unnamed savepoint rollback, nested partial
 rollback and release behavior, and rejection of savepoints from another
-connection or a completed transaction. Oracle does not support JDBC savepoint
-release; the integration test verifies that the failure leaves the savepoint
+connection or a completed transaction. Oracle and SQL Server do not support JDBC
+savepoint release; the integration test verifies that the failure leaves the savepoint
 usable until transaction completion. L5 on all eight databases covers large
 binary and character stream input, Unicode payloads, empty and NULL values,
 repeated stream binding, and hydrated binary/text results. PostgreSQL and
 CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
 through typed JDBC stream parameters. CLOB references are materialized through
-``readLob`` where the database returns them; binary results are materialized by
-the server. L6 coverage on all eight databases verifies session affinity with
-database-local temporary state across multiple statements and transaction
+``readLob`` where the database returns them, including MySQL/MariaDB text LOBs;
+binary results are materialized by the server. SQL Server and DB2 use one-row
+fetches when the server flags a LOB result. L6 coverage on all eight databases
+verifies session affinity with database-local temporary state across multiple statements and transaction
 boundaries. Endpoint-aware RPC assertions confirm every sticky-session call
 uses its ``targetServer``; an unavailable bound endpoint is surfaced as an
 ``OperationalError`` without executing the operation on another healthy node.
@@ -433,6 +434,8 @@ and mTLS suites. Set
 or if a connection fails.
 
 For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
-``DB2INST1``. Set ``OJP_TEST_DATABASE_XA=true`` only when the backend supports
+``DB2INST1``. For SQL Server, enable ``READ_COMMITTED_SNAPSHOT`` on the test
+database, matching the JDBC integration configuration. Set
+``OJP_TEST_DATABASE_XA=true`` only when the backend supports
 XA. The PostgreSQL CI job runs the full database suite after the H2
 integration gate succeeds.

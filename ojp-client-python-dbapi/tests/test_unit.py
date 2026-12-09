@@ -522,6 +522,14 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(setter, expected_setter)
                 self.assertEqual(values[0].WhichOneof("value"), expected_field)
 
+    def test_big_integer_wire_values_preserve_unsigned_jdbc_keys(self):
+        value = pb.ParameterValue()
+        value.biginteger_value.value = "18446744073709551615"
+        self.assertEqual(decode(value), 2**64 - 1)
+        value.biginteger_value.value = "18_446"
+        with self.assertRaisesRegex(ojp.OperationalError, "invalid BigInteger"):
+            decode(value)
+
     def test_binary_streams_are_read_in_bounded_chunks_without_closing(self):
         connection = Connection.__new__(Connection)
 
@@ -598,7 +606,7 @@ class UnitTests(unittest.TestCase):
             connection._create_stream_parameter(MixedStream())
 
     def test_cursor_encodes_readable_parameters_as_typed_streams(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(
@@ -627,7 +635,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(request.parameters[2].values[0].bytes_value, b"third")
 
     def test_generated_key_option_uses_the_statement_protocol_property(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(
@@ -656,7 +664,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(request.parameters[0].values[0].int_value, 7)
 
     def test_result_producing_dml_uses_update_rpc_and_fetches_its_result(self):
-        connection = Mock()
+        connection = Mock(_details=pb.ConnectionDetails(url="jdbc:h2:mem:unit"))
         connection._session = pb.SessionInfo(clientUUID="client")
         connection._has_hydrated_clob = False
         connection._call.return_value = pb.CallResourceResponse(

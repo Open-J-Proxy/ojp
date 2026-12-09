@@ -99,6 +99,7 @@ class RPCRecorder(
         self.closed_resources = []
         self.lob_reads = []
         self.parameter_types = []
+        self.fetch_sizes = []
 
     def intercept_unary_unary(self, continuation, details, request):
         method = details.method.rsplit("/", 1)[-1]
@@ -107,6 +108,8 @@ class RPCRecorder(
             self.terminated_sessions.append(request.sessionUUID)
         if method == "executeUpdate":
             self.parameter_types.extend(parameter.type for parameter in request.parameters)
+        if method == "fetchNextRows":
+            self.fetch_sizes.append(request.size)
         response = continuation(details, request)
         if method == "callResource":
             target = request.target
@@ -429,11 +432,14 @@ class DatabaseIntegrationTests(unittest.TestCase):
         else:
             table = name
             create = f"CREATE TEMPORARY TABLE {table} (id INTEGER, label VARCHAR(100))"
+        if self.database == "cockroachdb":
+            cursor.execute("SET experimental_enable_temp_tables = true")
         cursor.execute(create)
         try:
             yield table
         finally:
             if self.database == "oracle":
+                cursor.execute(f"TRUNCATE TABLE {table}")
                 cursor.execute(f"DROP TABLE {table}")
 
     @for_each_connection
@@ -547,10 +553,15 @@ class DatabaseIntegrationTests(unittest.TestCase):
 
     @for_each_connection
     def test_l2_supported_scalar_types_nulls_and_result_metadata(self):
+        timestamp_type = {
+            "mysql": "TIMESTAMP(3)", "mariadb": "TIMESTAMP(3)", "sqlserver": "DATETIME2(3)",
+        }.get(self.database, "TIMESTAMP")
+        long_type = "NUMBER(19,0)" if self.database == "oracle" else "BIGINT"
+        text_type = "NVARCHAR(100)" if self.database == "sqlserver" else "VARCHAR(100)"
         columns = (
-            "id INTEGER PRIMARY KEY, small_value SMALLINT, long_value BIGINT, "
+            f"id INTEGER PRIMARY KEY, small_value SMALLINT, long_value {long_type}, "
             "double_value DOUBLE PRECISION, amount DECIMAL(20,5), "
-            "text_value VARCHAR(100), day_value DATE, timestamp_value TIMESTAMP"
+            f"text_value {text_type}, day_value DATE, timestamp_value {timestamp_type}"
         )
         with self.l2_type_table(columns) as table_name, self.connect(
             autocommit=True,
@@ -893,8 +904,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 cursor.execute(f"INSERT INTO {table} (id, label) VALUES (?, ?)", (5, "released"))
                 self.assertEqual(cursor.rowcount, 1)
 
-                if self.database == "oracle":
-                    with self.assertRaises(ojp.Error):
+                if self.database in {"oracle", "sqlserver"}:
+                    with self.assertRaises(ojp.DatabaseError):
                         connection.release_savepoint(releasable)
                     connection.rollback_to(releasable)
                     cursor.execute(f"SELECT id FROM {table} ORDER BY id")
@@ -1093,6 +1104,9 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchall(), [(1, binary), (2, b""), (3, None)])
 
         self.assertIn(pb.PT_BINARY_STREAM, recorder.parameter_types)
+        if self.database in {"sqlserver", "db2"}:
+            self.assertGreaterEqual(len(recorder.fetch_sizes), 2)
+            self.assertEqual(set(recorder.fetch_sizes), {1})
 
     @for_each_connection
     def test_l5_character_stream_round_trip_unicode_empty_null_and_read_rpc(self):
@@ -1123,7 +1137,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchall(), [(1, text), (2, ""), (3, None)])
 
         self.assertIn(pb.PT_CHARACTER_READER, recorder.parameter_types)
-        if self.database in {"h2", "oracle", "db2"}:
+        if self.database in {"h2", "mysql", "mariadb", "oracle", "db2"}:
             self.assertIn("readLob", recorder.methods)
             self.assertTrue(
                 all(request.lobReference.lobType == pb.LT_CLOB for request in recorder.lob_reads),

@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+import re
 import struct
 
 from ._proto import StatementService_pb2 as pb
@@ -76,6 +77,14 @@ def decode(value):
         if item.original_type in (pb.TEMPORAL_TYPE_TIMESTAMP, pb.TEMPORAL_TYPE_LOCAL_DATE_TIME):
             return instant.replace(tzinfo=None)
         return instant
+    if field == "biginteger_value":
+        digits = value.biginteger_value.value
+        if re.fullmatch(r"-?[0-9]+", digits):
+            try:
+                return int(digits)
+            except ValueError as error:
+                raise OperationalError("BigInteger result exceeds Python's integer digit limit") from error
+        raise OperationalError("invalid BigInteger wire value")
     if field in ("bool_value", "int_value", "long_value", "float_value", "double_value", "string_value", "bytes_value"):
         return getattr(value, field)
     raise NotSupportedError(f"unsupported result wire type: {field}")

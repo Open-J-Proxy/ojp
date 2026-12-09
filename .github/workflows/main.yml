@@ -682,8 +682,15 @@ jobs:
           path = Path(os.environ["RUNNER_TEMP"]) / "ojp-python-h2-l7.csv"
           database = Path(os.environ["RUNNER_TEMP"]) / "ojp-python-h2-l7"
           with path.open("w", newline="") as fixture:
-              csv.writer(fixture).writerow([
-                  "h2", f"jdbc:h2:file:{database};AUTO_SERVER=TRUE", "sa", "",
+              csv.writer(fixture).writerows([
+                  ["h2", f"jdbc:h2:file:{database}-a;AUTO_SERVER=TRUE", "sa", ""],
+                  [
+                      "h2",
+                      f"jdbc:ojp[localhost:1059]_h2:file:{database}-b;AUTO_SERVER=TRUE",
+                      "sa",
+                      "",
+                  ],
+                  ["h2", f"jdbc:h2:file:{database},quoted;AUTO_SERVER=TRUE", "sa", ""],
               ])
           PY
 
@@ -692,7 +699,7 @@ jobs:
         env:
           OJP_TEST_H2: 'true'
           OJP_TEST_H2_ADDR: localhost:1059
-          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-h2-l7.csv
           OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
           OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
           OJP_TEST_H2_MULTINODE: 'true'

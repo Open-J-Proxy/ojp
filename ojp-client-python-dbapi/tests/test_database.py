@@ -136,11 +136,15 @@ class EndpointRPCRecorder(
                 request.clusterHealth, tuple(request.serverEndpoints),
             ))
         session = request if isinstance(request, pb.SessionInfo) else getattr(request, "session", None)
+        session_uuid = (
+            session.sessionUUID if session is not None
+            else getattr(request, "sessionUUID", "")
+        )
         if method in {"connect", "startTransaction", "commitTransaction", "rollbackTransaction",
                       "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession"}:
             self.calls.append((
                 method,
-                session.sessionUUID if session is not None else "",
+                session_uuid,
                 session.targetServer if session is not None else "",
             ))
 
@@ -233,10 +237,14 @@ class DatabaseIntegrationTests(unittest.TestCase):
         )
 
     def clear_connection_cache(self):
-        key = dbapi_module._connection_key(self.url, self.user, self.password)
+        key = self.connection_cache_key()
         with dbapi_module._CONNECTION_CACHE_LOCK:
             dbapi_module._CONNECTION_CACHE.pop(key, None)
             dbapi_module._CONNECTION_HEALTH.pop(key, None)
+
+    def connection_cache_key(self):
+        dsn, _ = dbapi_module._configuration(self.url, self.endpoint)
+        return dbapi_module._connection_key(dsn, self.user, self.password)
 
     @contextmanager
     def endpoint_recorders(self):
@@ -1224,7 +1232,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             f"{endpoint}({'UP' if endpoint in expected_healthy else 'DOWN'})"
             for endpoint in endpoints
         )
-        key = f"{self.url}|{self.user}|{self.password}|"
+        key = self.connection_cache_key()
         original_endpoint = self.endpoint
         self.endpoint = ",".join(endpoints)
         connections = []
@@ -1288,7 +1296,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         endpoints = tuple(self.endpoint.split(","))
         if len(endpoints) < 2:
             self.skipTest("configure at least two OJP endpoints")
-        key = f"{self.url}|{self.user}|{self.password}|"
+        key = self.connection_cache_key()
         with dbapi_module._CONNECTION_CACHE_LOCK:
             dbapi_module._CONNECTION_CACHE.pop(key, None)
             dbapi_module._CONNECTION_HEALTH.pop(key, None)

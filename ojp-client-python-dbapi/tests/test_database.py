@@ -71,6 +71,16 @@ class DatabaseFixtureTests(unittest.TestCase):
                 test.database = database
                 self.assertEqual(test.scalar_query(), expected)
 
+    def test_db2_temporary_table_logs_changes_for_rollback(self):
+        test = DatabaseIntegrationTests("test_l6_temporary_session_state_survives_commit_and_rollback")
+        test.database = "db2"
+        cursor = Mock()
+        with test.l6_temporary_table(cursor) as table:
+            cursor.execute.assert_called_once_with(
+                f"DECLARE GLOBAL TEMPORARY TABLE {table} "
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS LOGGED",
+            )
+
     def test_skipped_row_does_not_skip_later_rows(self):
         visited = []
 
@@ -461,7 +471,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             table = "SESSION." + name
             create = (
                 f"DECLARE GLOBAL TEMPORARY TABLE {table} "
-                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS NOT LOGGED"
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS LOGGED"
             )
         else:
             table = name
@@ -623,7 +633,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.assertEqual(row[0], 1)
             self.assertEqual(row[1:4], (-32768, 2**63 - 1, 1.25))
             self.assertEqual(row[4], Decimal("123456789012.34000"))
-            self.assertEqual(row[5:7], ("λ🙂", date(2026, 1, 2)))
+            expected_date = datetime(2026, 1, 2) if self.database == "oracle" else date(2026, 1, 2)
+            self.assertEqual(row[5:7], ("λ🙂", expected_date))
             self.assertEqual(row[7], datetime(2026, 1, 2, 3, 4, 5, 123000))
 
             cursor.execute(f"SELECT {selected_columns} FROM {table_name} WHERE id < 0")
@@ -690,13 +701,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
             amount = Decimal("12345678901234567890.1234567890")
             cursor.execute(
                 f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)",
-                (1, True, b"\x00\xff", date(2026, 1, 2), amount),
+                (1, True, b"\x00\xff", datetime(2026, 1, 2, 3, 4, 5), amount),
             )
             cursor.execute(f"SELECT flag, payload, created, amount FROM {table} WHERE id=?", (1,))
             row = cursor.fetchone()
             self.assertTrue(bool(row[0]))
             self.assertEqual(row[1], b"\x00\xff")
-            self.assertEqual(row[2], date(2026, 1, 2))
+            self.assertEqual(row[2], datetime(2026, 1, 2, 3, 4, 5))
             self.assertEqual(row[3], amount)
 
     @for_each_connection
@@ -720,7 +731,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         if self.database != "db2":
             self.skipTest("DB2-specific scalar types")
         with self.l2_type_table(
-            "id INTEGER PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
+            "id INTEGER NOT NULL PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
         ) as table, self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             values = (1, True, b"\x00\xff", time(12, 34, 56))
             cursor.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?)", values)
@@ -786,8 +797,9 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(cursor.rowcount, 1)
                 cursor.execute(f"SELECT id, label, amount, created FROM {table}")
+                expected_date = datetime(2026, 1, 2) if self.database == "oracle" else date(2026, 1, 2)
                 self.assertEqual(cursor.fetchall(), [
-                    (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
+                    (1, "typed", Decimal("123456789012.34000"), expected_date),
                 ])
 
     @for_each_connection
@@ -858,7 +870,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         with self.connect() as connection:
             original = connection.get_transaction_isolation()
             self.assertIn(original, (1, 2, 4, 8))
-            requested = 4 if original == 2 else 2
+            requested = (8 if self.database == "oracle" else 4) if original == 2 else 2
             try:
                 connection.set_transaction_isolation(requested)
                 self.assertEqual(connection.get_transaction_isolation(), requested)

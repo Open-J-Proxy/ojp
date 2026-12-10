@@ -595,7 +595,8 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLColAttribute(statement, 2, SQL_DESC_TYPE, nullptr, 0, nullptr,
                                         &described_type),
                         "SQLColAttribute(type)", SQL_HANDLE_STMT, statement);
-        if (std::string(reinterpret_cast<const char*>(described_name)) != "name" ||
+        if (!equal_ascii_case_insensitive(
+                reinterpret_cast<const char*>(described_name), "name") ||
             described_type != SQL_VARCHAR) {
             throw std::runtime_error("SQLColAttribute returned unexpected result metadata");
         }
@@ -607,7 +608,7 @@ int run_connection(const DatabaseConfig& config,
                                          &wide_described_name_length, nullptr),
                         "SQLColAttributeW", SQL_HANDLE_STMT, statement);
         if (wide_described_name_length != static_cast<SQLSMALLINT>(4 * sizeof(SQLWCHAR)) ||
-            wide_described_name[0] != static_cast<SQLWCHAR>('n')) {
+            wide_described_name[0] != static_cast<SQLWCHAR>(described_name[0])) {
             throw std::runtime_error("SQLColAttributeW returned unexpected column metadata");
         }
         SQLWCHAR wide_described_column[32] = {};

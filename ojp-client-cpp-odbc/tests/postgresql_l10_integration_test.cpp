@@ -511,7 +511,7 @@ int run_connection(const DatabaseConfig& config,
             "DRIVER={OJP};" + ojp::test::l10_mtls_config().trusted_options() +
             "SERVER=" + brace_value(endpoints[0]) +
             ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-            ";PWD=" + brace_value(config.password) + ";");
+            ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
         recovered_connection = open_connection(environment, config, endpoints[0]);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, recovered_connection,
                                        reinterpret_cast<SQLHANDLE*>(&recovered_statement)),

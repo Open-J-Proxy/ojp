@@ -1,0 +1,182 @@
+name: C++ ODBC database integration
+
+on:
+  workflow_call:
+    inputs:
+      database:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: ${{ inputs.database }} L1 and above
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATABASE: ${{ inputs.database }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Install C++ dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
+      - name: Build OJP server and ODBC tests
+        run: |
+          ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+          cmake -S ojp-client-cpp-odbc -B ojp-client-cpp-odbc/build \
+            -DGOOGLEAPIS_PROTO_DIR=/usr/share/gocode/src/github.com/gogo/googleapis \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build ojp-client-cpp-odbc/build --parallel 2
+      - name: Download JDBC driver
+        run: |
+          mkdir -p ojp-libs
+          case "$DATABASE" in
+            oracle)
+              curl -fsSL https://repo.maven.apache.org/maven2/com/oracle/database/jdbc/ojdbc11/23.8.0.25.04/ojdbc11-23.8.0.25.04.jar -o ojp-libs/oracle.jar ;;
+            db2)
+              curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2.jar ;;
+            cockroachdb)
+              curl -fsSL https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar -o ojp-libs/postgresql.jar ;;
+            *) echo "Unsupported database: $DATABASE" >&2; exit 1 ;;
+          esac
+      - name: Start database
+        run: |
+          name="ojp-odbc-$DATABASE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "OJP_ODBC_DB_CONTAINER=$name" >> "$GITHUB_ENV"
+          case "$DATABASE" in
+            oracle)
+              docker run -d --name "$name" -p 1521:1521 \
+                -e ORACLE_PASSWORD=testpassword -e APP_USER=testuser \
+                -e APP_USER_PASSWORD=testpassword gvenzl/oracle-xe:21-full
+              timeout 600 bash -c 'until docker exec "$1" healthcheck.sh >/dev/null 2>&1; do sleep 5; done' _ "$name"
+              docker exec -i "$name" sqlplus -s sys/testpassword@localhost/XEPDB1 as sysdba <<'SQL'
+          WHENEVER SQLERROR EXIT SQL.SQLCODE
+          GRANT SELECT ON sys.dba_pending_transactions TO testuser;
+          GRANT SELECT ON sys.pending_trans$ TO testuser;
+          GRANT SELECT ON sys.dba_2pc_pending TO testuser;
+          GRANT SELECT ON sys.dba_2pc_neighbors TO testuser;
+          GRANT EXECUTE ON sys.dbms_xa TO testuser;
+          GRANT EXECUTE ON sys.dbms_system TO testuser;
+          GRANT EXECUTE ON sys.dbms_lock TO testuser;
+          GRANT FORCE ANY TRANSACTION TO testuser;
+          EXIT;
+          SQL
+              ;;
+            db2)
+              docker run -d --name "$name" --privileged -p 50000:50000 \
+                -e LICENSE=accept -e DB2INSTANCE=db2inst1 -e DB2INST1_PASSWORD=testpass \
+                -e DBNAME=testdb -e AUTOCONFIG=false -e ARCHIVE_LOGS=false ibmcom/db2:11.5.8.0
+              timeout 1200 bash -c 'until docker logs "$1" 2>&1 | grep -q "Setup has completed"; do sleep 15; done' _ "$name"
+              timeout 300 bash -c 'until docker exec "$1" su - db2inst1 -c "db2 connect to testdb user db2inst1 using testpass" 2>&1 | grep -q "Database Connection Information"; do sleep 5; done' _ "$name"
+              docker exec "$name" su - db2inst1 -c \
+                "db2 connect to testdb && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
+              ;;
+            cockroachdb)
+              docker run -d --name "$name" -p 26257:26257 -p 8080:8080 \
+                cockroachdb/cockroach:v24.3.4 start-single-node --insecure
+              timeout 90 bash -c 'until curl -fsS "http://localhost:8080/health?ready=1" >/dev/null; do sleep 2; done'
+              ;;
+          esac
+      - name: Configure mTLS
+        run: |
+          cert_dir="$RUNNER_TEMP/ojp-odbc-mtls-certs"
+          bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
+          keystore_password_property=ojp.server.tls.keystore.pass""word
+          truststore_password_property=ojp.server.tls.truststore.pass""word
+          test_store_password=ojp-test-only
+          {
+            echo "JAVA_TOOL_OPTIONS=-Duser.timezone=UTC -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=$cert_dir/server-keystore.p12 -D${keystore_password_property}=${test_store_password} -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=$cert_dir/server-truststore.p12 -D${truststore_password_property}=${test_store_password} -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true"
+            echo "OJP_CLIENT_TLS_ENABLED=true"
+            echo "OJP_CLIENT_TLS_ROOTCERT=$cert_dir/server-cert.pem"
+            echo "OJP_CLIENT_TLS_CERT=$cert_dir/client-cert.pem"
+            echo "OJP_CLIENT_TLS_KEY=$cert_dir/client-key.pem"
+            echo "OJP_TEST_TLS_UNTRUSTED_CERT=$cert_dir/untrusted-client-cert.pem"
+            echo "OJP_TEST_TLS_UNTRUSTED_KEY=$cert_dir/untrusted-client-key.pem"
+          } >> "$GITHUB_ENV"
+      - name: Start OJP servers
+        run: |
+          jar=$(find "$PWD/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          test -n "$jar"
+          java -Dojp.libs.path="$PWD/ojp-libs" -jar "$jar" > /tmp/ojp-odbc-server-1.log 2>&1 &
+          echo 0 > /tmp/ojp-odbc-concurrency
+          nohup bash -c '
+            while true; do
+              java -Dojp.libs.path="$2" -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
+                -Dojp.server.maxConcurrentRequests="$(cat /tmp/ojp-odbc-concurrency)" \
+                -jar "$1" >> /tmp/ojp-odbc-server-2.log 2>&1 &
+              server_pid=$!
+              echo "$server_pid" > /tmp/ojp-odbc-server-2.pid
+              wait "$server_pid" || true
+              sleep 1
+            done
+          ' _ "$jar" "$PWD/ojp-libs" > /tmp/ojp-odbc-watchdog.log 2>&1 < /dev/null &
+          for index in 1 2; do
+            timeout 90 bash -c 'until grep -q "OJP gRPC Server started" "$1"; do sleep 1; done' _ "/tmp/ojp-odbc-server-$index.log"
+          done
+      - name: Run L1-L7
+        run: |
+          case "$DATABASE" in
+            oracle) backend=Oracle; flag=ORACLE ;;
+            db2) backend=DB2; flag=DB2 ;;
+            cockroachdb) backend=CockroachDB; flag=COCKROACHDB ;;
+          esac
+          export "OJP_TEST_${flag}=true" "OJP_TEST_${flag}_ADDR=localhost:1059"
+          export "OJP_TEST_${flag}_L6=true" "OJP_TEST_${flag}_L6_ADDRS=localhost:1059,localhost:1060"
+          export "OJP_TEST_${flag}_L7=true" "OJP_TEST_${flag}_L7_ADDRS=localhost:1059,localhost:1060"
+          bash scripts/run-odbc-ci-tests.sh "^OjpOdbc${backend}L[1-7]Integration$" 7 /tmp/odbc-l1-l7.xml
+      - name: Apply L8 concurrency limit
+        run: |
+          echo 1 > /tmp/ojp-odbc-concurrency
+          old_pid=$(cat /tmp/ojp-odbc-server-2.pid)
+          kill "$old_pid"
+          timeout 60 bash -c 'until [ "$(cat "$1")" != "$2" ] && (echo > /dev/tcp/localhost/1060) 2>/dev/null; do sleep 1; done' _ /tmp/ojp-odbc-server-2.pid "$old_pid"
+      - name: Run L8
+        run: |
+          case "$DATABASE" in
+            oracle) backend=Oracle; flag=ORACLE ;;
+            db2) backend=DB2; flag=DB2 ;;
+            cockroachdb) backend=CockroachDB; flag=COCKROACHDB ;;
+          esac
+          export "OJP_TEST_${flag}_L8=true" "OJP_TEST_${flag}_L8_ADDRS=localhost:1060,localhost:1059"
+          export "OJP_TEST_${flag}_L8_FIRST_SERVER_PID_FILE=/tmp/ojp-odbc-server-2.pid"
+          bash scripts/run-odbc-ci-tests.sh "^OjpOdbc${backend}L8Integration$" 1 /tmp/odbc-l8.xml
+      - name: Remove L8 concurrency limit
+        if: inputs.database != 'cockroachdb'
+        run: |
+          echo 0 > /tmp/ojp-odbc-concurrency
+          old_pid=$(cat /tmp/ojp-odbc-server-2.pid)
+          kill "$old_pid"
+          timeout 60 bash -c 'until [ "$(cat "$1")" != "$2" ] && (echo > /dev/tcp/localhost/1060) 2>/dev/null; do sleep 1; done' _ /tmp/ojp-odbc-server-2.pid "$old_pid"
+      - name: Run L9-L10
+        if: inputs.database != 'cockroachdb'
+        run: |
+          case "$DATABASE" in
+            oracle) backend=Oracle; flag=ORACLE ;;
+            db2) backend=DB2; flag=DB2 ;;
+          esac
+          for level in 9 10; do
+            export "OJP_TEST_${flag}_L${level}=true"
+            export "OJP_TEST_${flag}_L${level}_ADDRS=localhost:1060,localhost:1059"
+            export "OJP_TEST_${flag}_L${level}_TARGET_PID_FILE=/tmp/ojp-odbc-server-2.pid"
+          done
+          bash scripts/run-odbc-ci-tests.sh "^OjpOdbc${backend}L(9|10)Integration$" 2 /tmp/odbc-l9-l10.xml
+      - name: Show logs and clean up database
+        if: always()
+        run: |
+          for log in /tmp/ojp-odbc-server-1.log /tmp/ojp-odbc-server-2.log /tmp/ojp-odbc-watchdog.log; do
+            if [ -f "$log" ]; then cat "$log"; fi
+          done
+          if [ -n "${OJP_ODBC_DB_CONTAINER:-}" ]; then
+            docker logs "$OJP_ODBC_DB_CONTAINER" 2>&1 || true
+            docker rm -f "$OJP_ODBC_DB_CONTAINER" || true
+          fi

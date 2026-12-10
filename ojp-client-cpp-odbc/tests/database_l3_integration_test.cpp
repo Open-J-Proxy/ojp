@@ -104,7 +104,10 @@ void verify_rows(SQLHSTMT statement, int expected_rows) {
     require_success(SQLDescribeCol(statement, 1, name, sizeof(name), &name_length, &type,
                                    &size, &decimal_digits, &nullable),
                     "SQLDescribeCol", SQL_HANDLE_STMT, statement);
-    if (std::string(reinterpret_cast<const char*>(name)) != "ID") {
+    std::string column_name(reinterpret_cast<const char*>(name));
+    std::transform(column_name.begin(), column_name.end(), column_name.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+    if (column_name != "ID") {
         throw std::runtime_error("L3 streamed result metadata returned the wrong column name");
     }
 

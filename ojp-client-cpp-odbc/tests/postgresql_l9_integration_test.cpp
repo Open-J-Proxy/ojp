@@ -497,7 +497,7 @@ int run_connection(const DatabaseConfig& config,
     ojp::test::wait_for_restart(pid_file, stopped_process_id,
         "DRIVER={OJP};SERVER=" + brace_value(endpoints.front()) +
         ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-        ";PWD=" + brace_value(config.password) + ";");
+        ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
     std::cout << "C++ ODBC PostgreSQL L9 XA integration test passed\n";
     return 0;
 }

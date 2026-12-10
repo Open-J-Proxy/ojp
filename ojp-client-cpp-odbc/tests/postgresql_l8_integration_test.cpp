@@ -235,7 +235,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
-        const std::string short_query = "SELECT 1";
+        const std::string short_query = ojp::test::scalar_query(config);
         const SQLRETURN overloaded_result =
             SQLExecDirect(overloaded_statement, sql_text(short_query), SQL_NTS);
         SQLCHAR sql_state[6] = {};
@@ -392,7 +392,7 @@ int run_connection(const DatabaseConfig& config,
         ojp::test::wait_for_restart(pid_file, stopped_process_id,
             "DRIVER={OJP};SERVER=" + brace_value(endpoints[0]) +
             ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-            ";PWD=" + brace_value(config.password) + ";");
+            ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
         stage = "open connection to recovered OJP server";
         recovered_connection = open_connection(environment, config, endpoints[0]);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, recovered_connection,

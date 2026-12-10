@@ -113,7 +113,16 @@ public class ResultSetHelper {
         int row = 0;
         boolean justSent = false;
         boolean resultSetExhausted = false;
-        DbName dbName = DatabaseUtils.resolveDbName(rs.getStatement().getConnection().getMetaData().getURL());
+        var statement = rs.getStatement();
+        DbName dbName;
+        if (statement != null) {
+            dbName = DatabaseUtils.resolveDbName(statement.getConnection().getMetaData().getURL());
+        } else {
+            dbName = context.getDbNameMap().get(session.getConnHash());
+            if (dbName == null) {
+                throw new SQLException("Cannot determine database type for result set without a statement");
+            }
+        }
         // Only used if result set contains LOBs in SQL Server and DB2 (if LOB's
         // present), so cursor is not read in advance,
         // every row has to be requested by the jdbc client.

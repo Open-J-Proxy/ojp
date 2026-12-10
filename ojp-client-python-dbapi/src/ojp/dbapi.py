@@ -24,7 +24,7 @@ from .errors import (
 
 _CLIENT_UUID = str(uuid.uuid4())
 _ENDPOINT = re.compile(r"(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]):([0-9]+)\Z")
-_SCALAR_TYPES = {0, 1, 12, -1, -15, -9, -16, -2, -3, -4, -7, 16, -6, 5, 4, -5,
+_SCALAR_TYPES = {0, 1, 12, -1, -15, -9, -16, -2, -3, -4, -7, -8, 16, -6, 5, 4, -5,
                  6, 7, 8, 2, 3, 91, 92, 93, 2004, 2005, 2011, 2013, 2014}
 _UPDATE_WORDS = {"INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"}
 _ISOLATION_LEVELS = {1, 2, 4, 8}

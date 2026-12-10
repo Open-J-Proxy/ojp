@@ -236,6 +236,31 @@ class ParameterHandlerTest {
     }
 
     @Test
+    void shouldBindCharacterStreamParameterAsReader() throws Exception {
+        String value = "λ🙂漢字".repeat(5000);
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(List.of(value)).build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        ArgumentCaptor<Reader> readerCaptor = ArgumentCaptor.forClass(Reader.class);
+        verify(ps).setCharacterStream(eq(1), readerCaptor.capture());
+        char[] result = new char[value.length()];
+        assertEquals(value.length(), readerCaptor.getValue().read(result));
+        assertEquals(value, new String(result));
+    }
+
+    @Test
+    void shouldBindNullCharacterStream() throws SQLException {
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(Arrays.asList((Object) null)).build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        verify(ps).setCharacterStream(1, null);
+    }
+
+    @Test
     void shouldBindNationalClobParameterFromSessionLob() throws Exception {
         String clobId = "clob-id";
         String expectedValue = "Unicode text: 東京";

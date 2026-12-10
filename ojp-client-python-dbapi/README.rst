@@ -178,6 +178,7 @@ count for queries. Set ``return_generated_keys=True`` on ``execute`` for an
 unambiguous update statement to retrieve generated keys. ``lastrowid`` is the
 first column of the first generated-key row, and ``generated_keys`` contains
 all generated-key rows as tuples; both reset on the next execution.
+Oracle JDBC returns an opaque ROWID as bytes rather than the identity column.
 ``setinputsizes`` and ``setoutputsize`` are harmless hints.
 ``callproc`` and ``nextset`` raise ``NotSupportedError``.
 

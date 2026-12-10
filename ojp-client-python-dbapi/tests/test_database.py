@@ -784,8 +784,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertIsNotNone(cursor.lastrowid)
                 self.assertEqual(len(cursor.generated_keys), 1)
                 self.assertEqual(cursor.generated_keys[0][0], cursor.lastrowid)
-                cursor.execute(f"SELECT label FROM {table} WHERE id=?", (cursor.lastrowid,))
-                self.assertEqual(cursor.fetchone(), ("generated",))
+                if self.database == "oracle":
+                    generated_rowid = cursor.lastrowid
+                    cursor.execute(f"SELECT ROWID FROM {table} WHERE label=?", ("generated",))
+                    self.assertEqual(cursor.fetchone(), (generated_rowid,))
+                else:
+                    cursor.execute(f"SELECT label FROM {table} WHERE id=?", (cursor.lastrowid,))
+                    self.assertEqual(cursor.fetchone(), ("generated",))
 
     @for_each_connection
     def test_l2_typed_parameters_precision_and_dates(self):

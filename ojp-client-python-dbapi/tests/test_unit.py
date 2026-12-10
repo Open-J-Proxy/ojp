@@ -65,6 +65,13 @@ class NotFoundRPCError(grpc.RpcError):
 
 
 class UnitTests(unittest.TestCase):
+    def test_rowid_decodes_opaque_bytes_and_rejects_invalid_base64(self):
+        self.assertIn(-8, dbapi_module._SCALAR_TYPES)
+        self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": "AP8="})), b"\x00\xff")
+        self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": ""})), b"")
+        with self.assertRaisesRegex(ojp.OperationalError, "invalid ROWID"):
+            decode(pb.ParameterValue(rowid_value={"value": "!!!"}))
+
     def test_admission_is_shared_across_workers_and_released_after_failure(self):
         session = pb.SessionInfo(
             connHash="unit-admission-shared", maxAdmission=2, clientCount=2,

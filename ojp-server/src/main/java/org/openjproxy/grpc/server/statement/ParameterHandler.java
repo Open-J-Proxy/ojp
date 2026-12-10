@@ -9,6 +9,7 @@ import org.openjproxy.grpc.server.SessionManager;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.sql.Array;
@@ -228,6 +229,10 @@ public class ParameterHandler {
                 break;
             case BINARY_STREAM:
                 setBinaryStreamParameter(ps, idx, param);
+                break;
+            case CHARACTER_READER:
+                String value = (String) param.getValues().get(0);
+                ps.setCharacterStream(idx, value == null ? null : new StringReader(value));
                 break;
             case NULL:
                 ps.setNull(idx, (int) param.getValues().get(0));

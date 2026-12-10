@@ -162,7 +162,7 @@ int run_connection(const DatabaseConfig& config, const std::string& endpoint) {
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, connection);
 
         execute_direct(statement, "CREATE TABLE " + table +
-                                  " (id INTEGER PRIMARY KEY, label VARCHAR(32) NOT NULL)");
+                                  " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(32) NOT NULL)");
         table_created = true;
         execute_direct(statement, row_source(config, table, row_count));
         SQLLEN affected_rows = -1;

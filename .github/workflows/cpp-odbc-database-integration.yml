@@ -57,8 +57,8 @@ jobs:
               docker run -d --name "$name" -p 1521:1521 \
                 -e ORACLE_PASSWORD=testpassword -e APP_USER=testuser \
                 -e APP_USER_PASSWORD=testpassword gvenzl/oracle-xe:21-full
-              timeout 600 bash -c 'until docker exec "$1" healthcheck.sh >/dev/null 2>&1; do sleep 5; done' _ "$name"
-              docker exec -i "$name" sqlplus -s sys/testpassword@localhost/XEPDB1 as sysdba <<'SQL'
+              timeout 600 bash -c 'until docker logs "$1" 2>&1 | grep -qF "DATABASE IS READY TO USE!" && docker exec "$1" healthcheck.sh >/dev/null 2>&1; do sleep 5; done' _ "$name"
+              docker exec -i "$name" sqlplus -s 'sys/testpassword@localhost/XEPDB1 as sysdba' <<'SQL'
           WHENEVER SQLERROR EXIT SQL.SQLCODE
           GRANT SELECT ON sys.dba_pending_transactions TO testuser;
           GRANT SELECT ON sys.pending_trans$ TO testuser;

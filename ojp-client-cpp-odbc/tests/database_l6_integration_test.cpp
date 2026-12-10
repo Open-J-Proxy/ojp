@@ -103,7 +103,7 @@ TempTable temp_table_for(const DatabaseConfig& config) {
     if (config.url.rfind("jdbc:db2:", 0) == 0) {
         return {name, "SESSION." + name,
                 "DECLARE GLOBAL TEMPORARY TABLE SESSION." + name +
-                    " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(40)) "
+                    " (id INTEGER NOT NULL, label VARCHAR(40)) "
                     "ON COMMIT PRESERVE ROWS NOT LOGGED",
                 false};
     }

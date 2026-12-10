@@ -72,9 +72,9 @@ that SQL errors, cancellation, and pool exhaustion surface without failover.
 L9 coverage on H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server and DB2
 verifies XA connection configuration, resource-manager identity, one- and
 two-phase commit, recovery scans, rollback visibility, transaction timeouts,
-session affinity and non-replay after transport errors. XA forget is exercised
-after completion where the backend supports it. CockroachDB remains at L8
-because it does not support XA.
+session affinity and non-replay after transport errors. XA forget is intended
+for heuristically completed branches, not ordinary commits. CockroachDB remains
+at L8 because it does not support XA.
 
 Installation
 ------------

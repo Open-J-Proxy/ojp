@@ -226,6 +226,23 @@ class UnitTests(unittest.TestCase):
         first.xaStart.assert_called_once()
         second.xaStart.assert_not_called()
 
+    def test_xa_forget_sends_xid_and_propagates_errors(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._is_xa = True
+        connection._session = pb.SessionInfo(sessionUUID="xa-session")
+        connection._invoke = Mock(return_value=pb.XaResponse(success=True))
+        xid = ojp.Xid(1, b"heuristic", b"branch")
+
+        connection.xa_forget(xid)
+        connection._invoke.assert_called_once_with("xaForget", pb.XaForgetRequest(
+            session=connection._session,
+            xid=pb.XidProto(formatId=1, globalTransactionId=b"heuristic", branchQualifier=b"branch"),
+        ))
+        connection._invoke.return_value = pb.XaResponse(success=False, message="not found")
+        with self.assertRaisesRegex(ojp.OperationalError, "not found"):
+            connection.xa_forget(xid)
+
     def test_endpoint_selection_prefers_lowest_load_and_round_robins_ties(self):
         endpoints = ("first:1059", "second:1059", "third:1059")
         with patch.dict(_ENDPOINT_LOAD, {"first:1059": 2, "second:1059": 0, "third:1059": 0},

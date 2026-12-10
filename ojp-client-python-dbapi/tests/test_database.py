@@ -108,6 +108,18 @@ class DatabaseFixtureTests(unittest.TestCase):
                             test.xa_insert(connection, "test_table", 1, "test")
                 self.assertTrue(cursor.closed)
 
+    def test_xa_recovery_keeps_cluster_configuration_and_closes_other_sessions(self):
+        test = DatabaseIntegrationTests("test_l9_xa_two_phase_commit_recovery_and_session_affinity")
+        test.endpoint = "server1:1059,server2:1059"
+        other, target = Mock(), Mock()
+        other._session.targetServer = "server2:1059"
+        target._session.targetServer = "server1:1059"
+        test.connect = Mock(side_effect=[other, target])
+        self.assertIs(test.xa_recovery_connection("server1:1059"), target)
+        self.assertEqual(test.connect.call_args_list, [unittest.mock.call(xa=True)] * 2)
+        other.close.assert_called_once()
+        target.close.assert_not_called()
+
 
 class RPCRecorder(
     grpc.UnaryUnaryClientInterceptor,
@@ -584,7 +596,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         long_type = "NUMBER(19,0)" if self.database == "oracle" else "BIGINT"
         text_type = "NVARCHAR(100)" if self.database == "sqlserver" else "VARCHAR(100)"
         columns = (
-            f"id INTEGER PRIMARY KEY, small_value SMALLINT, long_value {long_type}, "
+            f"id INTEGER NOT NULL PRIMARY KEY, small_value SMALLINT, long_value {long_type}, "
             "double_value DOUBLE PRECISION, amount DECIMAL(20,5), "
             f"text_value {text_type}, day_value DATE, timestamp_value {timestamp_type}"
         )
@@ -658,7 +670,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         if self.database not in {"mysql", "mariadb"}:
             self.skipTest("MySQL/MariaDB scalar types")
         with self.l2_type_table(
-            "id INTEGER PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
+            "id INTEGER NOT NULL PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
         ) as table, self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             values = (1, True, b"\x00\xff", time(12, 34, 56))
             cursor.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?)", values)
@@ -1888,6 +1900,15 @@ class DatabaseIntegrationTests(unittest.TestCase):
             cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE id=?", (row_id,))
             return cursor.fetchone()[0]
 
+    def xa_recovery_connection(self, target_server):
+        with ExitStack() as other_connections:
+            for _ in self.endpoint.split(","):
+                connection = self.connect(xa=True)
+                if connection._session.targetServer == target_server:
+                    return connection
+                other_connections.callback(connection.close)
+        self.fail("could not connect the recovery session to the XA session's server")
+
     @for_each_connection
     def test_l9_xa_connection_and_resource_manager_identity(self):
         self.assert_xa_enabled()
@@ -1930,7 +1951,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
 
                 recovery = connection
                 if self.database == "db2":
-                    recovery_connection = self.connect(xa=True, endpoint=target_server)
+                    recovery_connection = self.xa_recovery_connection(target_server)
                     recovery = recovery_connection
                 recovered = recovery.xa_recover(0x01000000)
                 self.assertIn(xid, recovered, "a prepared XID must appear in the recovery scan")
@@ -2000,15 +2021,6 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.xa_insert(connection, table, 3, "one-phase-commit")
                 connection.xa_end(xid, 0x04000000)
                 connection.xa_commit(xid, one_phase=True)
-                try:
-                    connection.xa_forget(xid)
-                except ojp.DatabaseError as error:
-                    if self.database == "postgres":
-                        self.assertIn("Heuristic commit/rollback not supported", str(error))
-                    elif isinstance(error, ojp.OperationalError):
-                        self.assertTrue(str(error), "unsupported XA forget must report its server error")
-                    else:
-                        raise
             finally:
                 connection.close()
             self.assertEqual(self.xa_row_count(table, 3), 1, "one-phase commit must persist the row")

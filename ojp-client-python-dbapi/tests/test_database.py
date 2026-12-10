@@ -2002,8 +2002,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.xa_commit(xid, one_phase=True)
                 try:
                     connection.xa_forget(xid)
-                except ojp.OperationalError as error:
-                    self.assertTrue(str(error), "unsupported XA forget must report its server error")
+                except ojp.DatabaseError as error:
+                    if self.database == "postgres":
+                        self.assertIn("Heuristic commit/rollback not supported", str(error))
+                    elif isinstance(error, ojp.OperationalError):
+                        self.assertTrue(str(error), "unsupported XA forget must report its server error")
+                    else:
+                        raise
             finally:
                 connection.close()
             self.assertEqual(self.xa_row_count(table, 3), 1, "one-phase commit must persist the row")

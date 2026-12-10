@@ -444,6 +444,7 @@ or if a connection fails.
 
 For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
 ``DB2INST1``. For SQL Server, enable ``READ_COMMITTED_SNAPSHOT`` on the test
-database, matching the JDBC integration configuration. The PostgreSQL CI job
-runs the full database suite after the H2
-integration gate succeeds.
+database, matching the JDBC integration configuration. CI runs the Python H2
+tests first, including XA and shared-database multinode coverage. After the H2
+gate passes, separate jobs run the database suite against PostgreSQL, MySQL,
+MariaDB, Oracle, SQL Server, DB2 and CockroachDB.

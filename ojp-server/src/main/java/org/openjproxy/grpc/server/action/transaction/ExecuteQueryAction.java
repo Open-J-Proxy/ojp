@@ -11,6 +11,7 @@ import org.openjproxy.grpc.server.ConnectionSessionDTO;
 import org.openjproxy.grpc.server.Session;
 import org.openjproxy.grpc.server.action.Action;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.extension.ExecutionSchemaConstraint;
 import org.openjproxy.grpc.server.cache.CacheConfiguration;
 import org.openjproxy.grpc.server.cache.QueryCacheHelper;
 import org.openjproxy.grpc.server.readwrite.ReadReplicaSelector;
@@ -53,21 +54,30 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
 
     @Override
     public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver) {
+        execute(context, request, responseObserver, null);
+    }
+
+    public void execute(ActionContext context, StatementRequest request, StreamObserver<OpResult> responseObserver,
+                        ExecutionSchemaConstraint constraint) {
         log.debug("Executing query for {}", request.getSql());
 
         executeWithResilience(context, request, responseObserver, () ->
-                        executeQueryInternal(context, request, responseObserver),
+                        executeQueryInternal(context, request, responseObserver, constraint),
                 null, "query");
     }
 
     /**
      * Internal method for executing queries without segregation logic.
      */
-    private void executeQueryInternal(ActionContext actionContext, StatementRequest request, StreamObserver<OpResult> responseObserver)
+    private void executeQueryInternal(ActionContext actionContext, StatementRequest request, StreamObserver<OpResult> responseObserver,
+                                      ExecutionSchemaConstraint constraint)
             throws SQLException {
 
         // Read/write splitting: route reads to a replica when applicable
         DataSource replicaDs = resolveReadReplicaDataSource(actionContext, request);
+        if (constraint != null && replicaDs != null) {
+            constraint.verify(null, true);
+        }
 
         // Always start a session (startSessionIfNone=true) so the session UUID is returned
         // to the driver — the client may need it for metadata access on the result set,
@@ -92,6 +102,20 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
             execConn = dto.getConnection();
             log.debug("[RW-SPLIT] executeQueryInternal: using PRIMARY connection for sessionUUID={}, connHash={}",
                     dto.getSession().getSessionUUID(), request.getSession().getConnHash());
+        }
+        if (constraint != null) {
+            try {
+                constraint.verify(execConn, false);
+            } catch (SQLException | RuntimeException failure) {
+                if (request.getSession().getSessionUUID().isBlank()) {
+                    try {
+                        actionContext.getSessionManager().terminateSession(dto.getSession());
+                    } catch (SQLException | RuntimeException cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+                throw failure;
+            }
         }
 
         // Build an execution DTO with the resolved connection so StatementFactory and
@@ -133,57 +157,7 @@ public class ExecuteQueryAction implements Action<StatementRequest, OpResult> {
             }
         }
 
-        // Phase 2: SQL Enhancement with timing
-        long enhancementStartTime = System.nanoTime();
-
-        var sqlEnhancerEngine = actionContext.getSqlEnhancerEngine();
-        var datasourceMap = actionContext.getDatasourceMap();
         var sessionManager = actionContext.getSessionManager();
-
-        if (sqlEnhancerEngine.isEnabled()) {
-            // Ensure schema is loaded before enhancement (on-demand, only once)
-            try {
-                // Get the DataSource for this connection
-                String dsKey = dto.getSession().getConnHash();
-                DataSource dataSource = datasourceMap.get(dsKey);
-
-                if (dataSource != null) {
-                    // Get catalog and schema from the execution connection
-                    Connection connection = execConn;
-                    String catalogName = connection.getCatalog();
-                    String schemaName = connection.getSchema();
-
-                    // PostgreSQL: Use "public" schema if schema name is null or empty
-                    // This ensures tables created in the default schema are visible to Calcite
-                    if ((schemaName == null || schemaName.isEmpty()) &&
-                            connection.getMetaData().getDatabaseProductName().equalsIgnoreCase("PostgreSQL")) {
-                        schemaName = "public";
-                        log.debug("Using default PostgreSQL 'public' schema for schema loading");
-                    }
-
-                    // Ensure schema is loaded (thread-safe, idempotent)
-                    sqlEnhancerEngine.ensureSchemaLoaded(dataSource, catalogName, schemaName);
-                } else {
-                    log.debug("No DataSource found for connection hash: {}", dsKey);
-                }
-            } catch (Exception e) {
-                // Log but don't fail - enhancement can proceed without schema
-                log.warn("Failed to ensure schema loaded: {}", e.getMessage());
-            }
-
-            org.openjproxy.grpc.server.sql.SqlEnhancementResult result = sqlEnhancerEngine.enhance(sql);
-            sql = result.getEnhancedSql();
-
-            long enhancementDuration = (System.nanoTime() - enhancementStartTime) / 1_000_000L;
-
-            if (result.isModified()) {
-                log.debug("SQL was enhanced in {}ms: {} -> {}", enhancementDuration,
-                        request.getSql().substring(0, Math.min(request.getSql().length(), 50)),
-                        sql.substring(0, Math.min(sql.length(), 50)));
-            } else if (enhancementDuration > 10) {
-                log.debug("SQL enhancement took {}ms (no modifications)", enhancementDuration);
-            }
-        }
 
         List<Parameter> params = ProtoConverter.fromProtoList(request.getParametersList());
 

@@ -69,7 +69,7 @@ class HandleXAConnectionWithPoolingActionTest {
                 new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>(), null, provider, null, new ClusterHealthTracker(0),
-                sessionManager, null, new ServerConfiguration(), null, null);
+                sessionManager, null, new ServerConfiguration(), null);
     }
 
     @AfterEach

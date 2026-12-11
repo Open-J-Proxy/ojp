@@ -48,7 +48,7 @@ public class ConnectionHashGenerator {
      * Extracts the dataSource name from connection details properties.
      * Returns "default" if no dataSource name is specified.
      */
-    private String extractDataSourceName(ConnectionDetails connectionDetails) {
+    public String extractDataSourceName(ConnectionDetails connectionDetails) {
         if (connectionDetails.getPropertiesList().isEmpty()) {
             return "default";
         }

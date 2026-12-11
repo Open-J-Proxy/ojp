@@ -47,10 +47,13 @@ jobs:
           fi
 
       - name: Build fat JAR
-        run: mvn package -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn package -pl ojp-server,ojp-plugin-sql-enhancer -am -DskipTests -Dgpg.skip=true
 
       - name: Download open source JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
+        run: |
+          bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-plugin-sql-enhancer)
+          cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" ojp-server/ojp-libs/ojp-plugin-sql-enhancer.jar
 
       - name: Log in to Docker Hub
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin

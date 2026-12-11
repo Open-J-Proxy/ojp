@@ -1158,7 +1158,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.commit()
 
                 cursor.execute(f"SELECT id, binary_payload FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchall(), [(1, binary), (2, b""), (3, None)])
+                empty_binary = None if self.database == "oracle" else b""
+                self.assertEqual(cursor.fetchall(), [(1, binary), (2, empty_binary), (3, None)])
+                if self.database == "oracle":
+                    cursor.execute(f"SELECT id FROM {table} WHERE binary_payload IS NULL ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(2,), (3,)])
 
         self.assertIn(pb.PT_BINARY_STREAM, recorder.parameter_types)
         if self.database in {"sqlserver", "db2"}:
@@ -1191,7 +1195,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.commit()
 
                 cursor.execute(f"SELECT id, text_payload FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchall(), [(1, text), (2, ""), (3, None)])
+                empty_text = None if self.database == "oracle" else ""
+                self.assertEqual(cursor.fetchall(), [(1, text), (2, empty_text), (3, None)])
+                if self.database == "oracle":
+                    cursor.execute(f"SELECT id FROM {table} WHERE text_payload IS NULL ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(2,), (3,)])
 
         self.assertIn(pb.PT_CHARACTER_READER, recorder.parameter_types)
         if self.database in {"h2", "mysql", "mariadb", "oracle", "db2"}:

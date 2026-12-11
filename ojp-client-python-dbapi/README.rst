@@ -44,7 +44,9 @@ connection or a completed transaction. Oracle and SQL Server do not support JDBC
 savepoint release; the integration test verifies that the failure leaves the savepoint
 usable until transaction completion. L5 on all eight databases covers large
 binary and character stream input, Unicode payloads, empty and NULL values,
-repeated stream binding, and hydrated binary/text results. PostgreSQL and
+repeated stream binding, and hydrated binary/text results. Oracle JDBC stores
+zero-length binary and character stream parameters as SQL NULL, so these
+inputs cannot be distinguished from NULL after insertion. PostgreSQL and
 CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
 through typed JDBC stream parameters. CLOB references are materialized through
 ``readLob`` where the database returns them, including MySQL/MariaDB text LOBs;

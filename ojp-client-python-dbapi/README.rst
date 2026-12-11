@@ -15,13 +15,13 @@ one is claimed.
 
 | Database | Achieved level |
 |---|---:|
-| H2 | L8 |
-| PostgreSQL | L8 |
-| MySQL | L8 |
-| MariaDB | L8 |
-| Oracle | L8 |
-| SQL Server | L8 |
-| DB2 | L8 |
+| H2 | L9 |
+| PostgreSQL | L9 |
+| MySQL | L9 |
+| MariaDB | L9 |
+| Oracle | L9 |
+| SQL Server | L9 |
+| DB2 | L9 |
 | CockroachDB | L8 |
 
 L1 coverage for every listed database exercises connection creation and
@@ -44,7 +44,9 @@ connection or a completed transaction. Oracle and SQL Server do not support JDBC
 savepoint release; the integration test verifies that the failure leaves the savepoint
 usable until transaction completion. L5 on all eight databases covers large
 binary and character stream input, Unicode payloads, empty and NULL values,
-repeated stream binding, and hydrated binary/text results. PostgreSQL and
+repeated stream binding, and hydrated binary/text results. Oracle JDBC stores
+zero-length binary and character stream parameters as SQL NULL, so these
+inputs cannot be distinguished from NULL after insertion. PostgreSQL and
 CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
 through typed JDBC stream parameters. CLOB references are materialized through
 ``readLob`` where the database returns them, including MySQL/MariaDB text LOBs;
@@ -69,6 +71,12 @@ restarting an OJP node, pool initialization before recovered-node reuse, and
 redistribution across healthy nodes. The suite also checks transaction and
 batch results after recovery, failure of sticky sessions without replay, and
 that SQL errors, cancellation, and pool exhaustion surface without failover.
+L9 coverage on H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server and DB2
+verifies XA connection configuration, resource-manager identity, one- and
+two-phase commit, recovery scans, rollback visibility, transaction timeouts,
+session affinity and non-replay after transport errors. XA forget is intended
+for heuristically completed branches, not ordinary commits. CockroachDB remains
+at L8 because it does not support XA.
 
 Installation
 ------------
@@ -172,6 +180,7 @@ count for queries. Set ``return_generated_keys=True`` on ``execute`` for an
 unambiguous update statement to retrieve generated keys. ``lastrowid`` is the
 first column of the first generated-key row, and ``generated_keys`` contains
 all generated-key rows as tuples; both reset on the next execution.
+Oracle JDBC returns an opaque ROWID as bytes rather than the identity column.
 ``setinputsizes`` and ``setoutputsize`` are harmless hints.
 ``callproc`` and ``nextset`` raise ``NotSupportedError``.
 
@@ -386,7 +395,7 @@ is replaced with a temporary directory accessible to both local servers::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-``tests/test_database.py`` contains the cumulative L1-L8 integration tests for H2,
+``tests/test_database.py`` contains the cumulative L1-L9 integration tests for H2,
 PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
 database test runs for every applicable row in the selected CSV, like the JDBC tests. The
 committed ``tests/resources/all_databases.csv`` contains connection URLs for
@@ -409,13 +418,16 @@ file and run::
         tests.test_database.DatabaseIntegrationTests.test_l3_streamed_result_pagination_metadata_and_cleanup \
         -v
 
-Run the cumulative L1-L8 database suite, including the dialect-specific type,
+Run the cumulative L1-L9 database suite, including the dialect-specific type,
 statement, generated-key, supported DML-returning and result-set protocol
 scenarios, session-affinity checks, endpoint health/balancing, pool-cache reuse
-and failover/recovery, against the same CSV rows and two healthy OJP endpoints
-connected to the same backend databases. Provide the server JAR and JDBC driver
-directory so the restart test can start and stop its own isolated OJP nodes::
+failover/recovery and XA scenarios, against the same CSV rows and two healthy
+OJP endpoints connected to the same backend databases. CockroachDB is skipped
+for XA scenarios. Set ``OJP_TEST_DATABASE_XA=true`` when the CSV includes XA
+backends. Provide the server JAR and JDBC driver directory so the restart test
+can start and stop its own isolated OJP nodes::
 
+    OJP_TEST_DATABASE_XA=true \
     OJP_TEST_DATABASE_ENDPOINT=localhost:1059,localhost:1060 \
     OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
     OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
@@ -435,7 +447,7 @@ or if a connection fails.
 
 For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
 ``DB2INST1``. For SQL Server, enable ``READ_COMMITTED_SNAPSHOT`` on the test
-database, matching the JDBC integration configuration. Set
-``OJP_TEST_DATABASE_XA=true`` only when the backend supports
-XA. The PostgreSQL CI job runs the full database suite after the H2
-integration gate succeeds.
+database, matching the JDBC integration configuration. CI runs the Python H2
+tests first, including XA and shared-database multinode coverage. After the H2
+gate passes, separate jobs run the database suite against PostgreSQL, MySQL,
+MariaDB, Oracle, SQL Server, DB2 and CockroachDB.

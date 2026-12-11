@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -178,6 +179,35 @@ class ResultSetHelperBlockSizeTest {
 
         assertThrows(SQLException.class, () ->
                 ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver, 100));
+    }
+
+    @Test
+    void shouldCaptureDb2MetadataBeforeReadingAnEmptyResultSet() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(0);
+        when(rs.getStatement().getConnection().getMetaData().getURL()).thenReturn("jdbc:db2://localhost:50000/testdb");
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+
+        ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver);
+
+        ArgumentCaptor<org.openjproxy.grpc.server.HydratedResultSetMetadata> metadata =
+                ArgumentCaptor.forClass(org.openjproxy.grpc.server.HydratedResultSetMetadata.class);
+        verify(sessionManager).registerAttr(org.mockito.ArgumentMatchers.eq(buildSession()),
+                org.mockito.ArgumentMatchers.eq("rsMetadata|" + RS_UUID), metadata.capture());
+        assertEquals(1, metadata.getValue().getColumnCount());
+        verify(responseObserver).onCompleted();
+    }
+
+    @Test
+    void shouldReuseCachedDb2Metadata() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(0);
+        when(rs.getStatement().getConnection().getMetaData().getURL()).thenReturn("jdbc:db2://localhost:50000/testdb");
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+        when(sessionManager.getAttr(buildSession(), "rsMetadata|" + RS_UUID)).thenReturn(mock(ResultSetMetaData.class));
+
+        ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver);
+
+        verify(sessionManager, never()).registerAttr(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

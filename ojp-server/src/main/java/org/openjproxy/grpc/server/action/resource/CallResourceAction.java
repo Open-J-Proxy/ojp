@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.ProtoConverter;
 import org.openjproxy.grpc.server.ConnectionSessionDTO;
+import org.openjproxy.grpc.server.HydratedResultSetMetadata;
 import org.openjproxy.grpc.server.action.Action;
 import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.grpc.server.action.util.ProcessClusterHealthAction;
@@ -290,6 +291,12 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
                 "Metadata".equalsIgnoreCase(request.getTarget().getResourceName())) {
             ResultSetMetaData resultSetMetaData = (ResultSetMetaData) context.getSessionManager().getAttr(request.getSession(),
                     RESULT_SET_METADATA_ATTR_PREFIX + request.getResourceUUID());
+            if (resultSetMetaData == null) {
+                ResultSet resultSet = context.getSessionManager().getResultSet(request.getSession(), request.getResourceUUID());
+                resultSetMetaData = new HydratedResultSetMetadata(resultSet.getMetaData());
+                context.getSessionManager().registerAttr(request.getSession(),
+                        RESULT_SET_METADATA_ATTR_PREFIX + request.getResourceUUID(), resultSetMetaData);
+            }
             List<Object> paramsReceived = (request.getTarget().getNextCall().getParamsCount() > 0) ?
                     ProtoConverter.parameterValuesToObjectList(request.getTarget().getNextCall().getParamsList()) :
                     EMPTY_LIST;

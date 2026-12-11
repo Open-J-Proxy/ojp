@@ -374,11 +374,13 @@ jobs:
           cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${{ steps.versions.outputs.release }}.jar" \
              ojp-server/ojp-libs/ojp-plugin-sql-enhancer.jar
 
-      - name: Build release Docker image
+      - name: Build release Docker images
         timeout-minutes: 15
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.release }}
-        run: timeout 840s docker build -t "rrobetti/ojp:${RELEASE_VERSION}" ojp-server/
+        run: |
+          timeout 840s docker build --target slim -t "rrobetti/ojp:${RELEASE_VERSION}" ojp-server/
+          timeout 840s docker build --target full -t "rrobetti/ojp:${RELEASE_VERSION}-full" ojp-server/
 
       - name: Verify executable server artifacts before publishing
         timeout-minutes: 3
@@ -388,11 +390,14 @@ jobs:
           timeout 150s python3 scripts/test-server-artifact.py \
               "ojp-server/target/ojp-server-${RELEASE_VERSION}.jar"
 
-      - name: Verify Docker image starts before publishing
-        timeout-minutes: 3
+      - name: Verify both Docker images before publishing
+        timeout-minutes: 10
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.release }}
-        run: timeout 150s python3 scripts/test-server-image.py "rrobetti/ojp:${RELEASE_VERSION}"
+        run: |
+          python3 scripts/test-image-variants.py \
+            "rrobetti/ojp:${RELEASE_VERSION}" "rrobetti/ojp:${RELEASE_VERSION}-full" \
+            eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${RELEASE_VERSION}.jar"
 
       # -----------------------------------------------------------------------
       # 8. Deploy only after both JAR and Docker startup checks succeed.
@@ -434,7 +439,10 @@ jobs:
         if: ${{ inputs.dry_run == false }}
         run: |
           IMAGE="rrobetti/ojp:${{ steps.versions.outputs.release }}"
+          docker tag "$IMAGE" "$IMAGE-slim"
           docker push "$IMAGE"
+          docker push "$IMAGE-slim"
+          docker push "$IMAGE-full"
           # Only tag as 'latest' for GA releases from non-LTS branches.
           # Pre-releases (RC, SNAPSHOT-numbered, etc.) and LTS maintenance
           # releases must never move 'latest', which tracks the newest line.
@@ -442,6 +450,10 @@ jobs:
                 && "${{ steps.versions.outputs.is_lts }}" != "true" ]]; then
             docker tag "$IMAGE" rrobetti/ojp:latest
             docker push rrobetti/ojp:latest
+            docker tag "$IMAGE" rrobetti/ojp:slim
+            docker push rrobetti/ojp:slim
+            docker tag "$IMAGE-full" rrobetti/ojp:full
+            docker push rrobetti/ojp:full
           fi
 
       # -----------------------------------------------------------------------

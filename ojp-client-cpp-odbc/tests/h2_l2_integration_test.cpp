@@ -92,6 +92,7 @@ int run_connection(const DatabaseConfig& config,
     SQLHSTMT statement = SQL_NULL_HSTMT;
     const std::string table = "ojp_cpp_l2_" + random_suffix();
     const std::string delta_table = table + "_delta";
+    const bool supports_drop_if_exists = config.url.rfind("jdbc:db2:", 0) != 0;
     bool table_created = false;
     bool delta_table_created = false;
     try {
@@ -400,9 +401,13 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(select)",
                         SQL_HANDLE_STMT, statement);
 
-        execute_direct(statement, "DROP TABLE IF EXISTS " + delta_table);
+        execute_direct(statement, "DROP TABLE " +
+                                  std::string(supports_drop_if_exists ? "IF EXISTS " : "") +
+                                  delta_table);
         delta_table_created = false;
-        execute_direct(statement, "DROP TABLE IF EXISTS " + table);
+        execute_direct(statement, "DROP TABLE " +
+                                  std::string(supports_drop_if_exists ? "IF EXISTS " : "") +
+                                  table);
         table_created = false;
         require_success(SQLFreeHandle(SQL_HANDLE_STMT, statement),
                         "SQLFreeHandle(statement)", SQL_HANDLE_DBC, connection);
@@ -415,12 +420,14 @@ int run_connection(const DatabaseConfig& config,
         environment = SQL_NULL_HENV;
     } catch (...) {
         if (delta_table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + delta_table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + delta_table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }
         if (table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }

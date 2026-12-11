@@ -11,11 +11,51 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 
 | Assessment | Value |
 |---|---|
-| Target level | **L9** for DB2; **L10** for MariaDB, MySQL, Oracle, PostgreSQL and SQL Server |
-| Cumulative level | **L1** for DB2; **L9** for H2; **L10** for MariaDB, MySQL, PostgreSQL and SQL Server |
+| Target level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server; **L8** for CockroachDB |
+| Cumulative level | **L10** for DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server; **L9** for H2; **L8** for CockroachDB |
 | Higher-level features | L10 combines multinode recovery and XA behavior over mTLS |
 
 Levels are cumulative: partial support for a higher level does not make it achieved.
+
+CockroachDB L1–L8 uses the PostgreSQL JDBC driver and the fixture
+`testdata/cockroachdb_connections.csv`. The integration suites cover CRUD, typed
+parameters and native type boundaries, statements and generated keys, cursors,
+transactions and savepoints, hydrated `BYTES`/`STRING` streams, session affinity,
+and multinode recovery. CockroachDB XA is not supported by this integration, so
+L8 is the maximum: L9 requires XA, and L10 includes L9. CockroachDB 24.3.4,
+used by JDBC CI, does not support `PREPARE TRANSACTION`. The fixture enables
+CockroachDB's experimental temporary tables for the affinity scenarios.
+
+Run the CockroachDB suites with the following environment, using dedicated
+containers that the tests may stop and restart:
+
+```sh
+export OJP_ENABLE_COCKROACHDB_TESTS=true
+export OJP_ENABLE_MULTINODE_FAILOVER_TESTS=true
+export OJP_ENABLE_COCKROACHDB_L7_TESTS=true
+export OJP_ENABLE_COCKROACHDB_L8_TESTS=true
+export OJP_TEST_SERVER_ENDPOINT=localhost:1059
+export OJP_TEST_NODE_CONTAINERS=ojp-node-1,ojp-node-2,ojp-node-3
+export OJP_TEST_NODE_PORTS=1059,1060,1061
+export OJP_TEST_COCKROACHDB_L8_THROTTLED_NODE_CONTAINER=ojp-throttled
+export OJP_TEST_COCKROACHDB_L8_THROTTLED_NODE_PORT=1062
+npm run test:cockroachdb
+```
+
+All servers must connect to the same database. The throttled server requires
+`-Dojp.server.maxConcurrentRequests=1`. Use `OJP_TEST_COCKROACHDB_CSV` to override
+the JDBC URL, username and password fixture and `OJP_TEST_PASSWORD` to override
+its password.
+
+`OjpClient` carries session and routing metadata automatically; `withOjpClient`
+and `withTransaction` also scope connection and transaction cleanup. Typed stream
+parameters and LOB references require explicit wrappers. CockroachDB's PostgreSQL
+JDBC path returns hydrated binary and text values rather than native JDBC Blob/Clob
+handles. SQL `INT`/`INTEGER` values are 64-bit and are returned as JavaScript
+`bigint`; use `INT4` for 32-bit numbers.
+The Node API exposes result column labels but not the JDBC database metadata or
+scrollable result-set interfaces.
+
 The DB2 suites use `testdata/db2_connections.csv`; set `OJP_ENABLE_DB2_TESTS=true`
 and run `npx jest --runInBand 'test/integration\.db2\..*\.test\.ts$'` against an OJP
 server with the DB2 JDBC driver and a DB2 database. `OJP_TEST_DB2_CSV`,
@@ -26,7 +66,19 @@ including recovery scans on a separate XA connection as in the JDBC reference.
 For multinode outage tests, also set `OJP_ENABLE_DB2_MULTINODE_TESTS=true`,
 `OJP_TEST_NODE_CONTAINERS` to two dedicated OJP Docker container names, and
 `OJP_TEST_NODE_PORTS` to their corresponding ports. These tests stop and restart
-the containers. Higher-level coverage is partial and does not establish L9 compliance.
+the containers. DB2 L10 is covered by `test/integration.db2.l10.test.ts` and
+`npm run test:db2-l10`; it requires `OJP_ENABLE_DB2_L10_TESTS=true`,
+`OJP_TEST_MTLS_CERT_DIR`, `OJP_TEST_DB2_L10_MTLS_ENDPOINTS`, and
+`OJP_TEST_DB2_L10_MTLS_CONTAINERS` for two dedicated certificate-authenticated OJP
+servers sharing the DB2 database. The suite verifies authentication on each endpoint,
+missing/untrusted certificate rejection, SQL error classification, transaction and XA
+commit/rollback/recovery outcomes, stateless failover, recovered-node redistribution,
+sticky-session failure, and XA branch loss without rerouting. The test stops and restarts
+its configured containers. `OjpClient` automatically propagates session and endpoint
+affinity; `withTransaction()` and `withXAConnection()` scope transaction and connection
+cleanup. Since Node.js has no standard XA API, callers still provide Xids and explicitly
+drive XA branch lifecycle operations, but never pass protocol session tokens or routing
+metadata. L10 requires trusted client certificates on every endpoint.
 The H2, MariaDB, MySQL, PostgreSQL, and SQL Server L1 suites exercise CRUD, errors, and
 session lifecycle through a real OJP server and database. H2, MariaDB, and MySQL run the
 same four L1 scenarios through their public Node API, matching the JDBC
@@ -129,16 +181,16 @@ datasource selection using `testdata/h2_connections.csv`.
 
 | Level | Status | Notes |
 |---|---|---|
-| **L1** | DB2, H2, MariaDB, MySQL, PostgreSQL, SQL Server | `connect`/`close`, parameterized CRUD, SQL errors and empty results. DB2, H2, MariaDB, and MySQL also verify closed clients are unusable, scoped calls create distinct clients and hide session propagation, and callback failures still close the session. See `test/integration.db2.l1.test.ts`, `test/integration.h2.l1.test.ts`, `test/integration.mariadb.l1.test.ts`, `test/integration.mysql.l1.test.ts`, `test/integration.postgres.l1.test.ts`, and `test/integration.sqlServerAg.test.ts`. |
-| **L2** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers typed numeric, text, binary, temporal, NULL, scalar Object, RowId, and stream parameters; prepared/plain execution and batches; generated keys; result metadata; SQL errors; and direct/prepared `FINAL TABLE` queries in `test/integration.h2.l2.test.ts`. H2 rejects URL parameters. MariaDB and MySQL cover the same broad parameter/statement surface and URL parameters; MariaDB covers `INSERT ... RETURNING`, while MySQL asserts unsupported syntax is reported as a SQL error. PostgreSQL covers reusable prepared bindings, batches, generated keys, column-label metadata, and `RETURNING` DML; SQL Server adds the equivalent `OUTPUT` result-set path. `ARRAY` and `REF` are explicit, tested API omissions. |
-| **L3** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers streamed and buffered 10,001-row results, metadata, EOF, paged `FINAL TABLE` results, concurrent cursors, and early cursor close in `test/integration.h2.l3.test.ts`. MariaDB and MySQL cover streamed and buffered 10,001-row results across server blocks, metadata, EOF, SQL pagination, concurrent cursors, and early cursor close in `test/integration.mariadb.l3.test.ts` and `test/integration.mysql.l3.test.ts`. PostgreSQL additionally covers paged `RETURNING` results; SQL Server covers streaming, pagination, metadata, EOF, concurrent cursors, and early close. |
-| **L4** | H2, MariaDB, MySQL, PostgreSQL, SQL Server (certified) | H2, MariaDB, and MySQL cover durable commit/rollback, autocommit behavior, isolation-level get/set, managed transaction callbacks, named/unnamed and nested savepoints, rollback-to-savepoint, release, prepared-batch rollback, duplicate-key recovery, and transaction completion invalidation in their database-specific L4 suites. PostgreSQL covers the same transaction/savepoint semantics; SQL Server additionally covers batch rollback and error recovery. |
-| **L5** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers BLOB/CLOB LOB-RPC round trips and exact streamed reads, reference reuse, empty versus NULL, and large hydrated binary/Unicode stream parameters in `test/integration.lob.h2.test.ts` and `test/integration.lob.stream.h2.test.ts`. H2's JDBC driver only permits one write to a free-standing Blob/Clob, so `createLob()` uploads on H2 are limited to one 64KB protocol block; the larger values are verified through the supported typed stream-parameter path. MariaDB and MySQL cover BLOB/CLOB stream upload, Unicode, parameter binding, streamed reads, hydrated query results, empty versus NULL values, multi-chunk content, updates, and reusable references in `test/integration.mariadb.l5.test.ts` and `test/integration.mysql.l5.test.ts`. PostgreSQL validates the JDBC-compatible hydrated `BYTEA`/`TEXT` path. SQL Server covers multi-chunk BLOB/CLOB upload and binding, Unicode, empty and NULL values, updates, and reusable references; its JDBC driver rejects ranged BLOB/CLOB reads, which the L5 suite asserts. |
-| **L6** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover temporary-table state, transaction boundaries, close lifecycle, and bound-node failure without rerouting. PostgreSQL verifies temporary-table and `SET LOCAL` state across calls/transactions; SQL Server also covers temporary-table state and sticky-node failure. Session and target-server propagation remain internal to `OjpClient`. |
-| **L7** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | The H2, MariaDB, MySQL, and PostgreSQL suites verify least-connections selection, round-robin distribution, unavailable/recovered-node health, cached `connHash` reuse, stale-pool reconnect for stateless operations, and SQL-error classification. `test/multinodeClient.test.ts` also checks cluster-health propagation and retry limits. |
-| **L8** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover failover, recovery and redistribution, sticky-session and active-transaction loss, SQL-error classification, and pool-exhaustion safety. PostgreSQL and SQL Server cover the corresponding bounded resilience behavior in their L8 suites. |
+| **L1** | CockroachDB, DB2, H2, MariaDB, MySQL, PostgreSQL, SQL Server | `connect`/`close`, parameterized CRUD, SQL errors and empty results. DB2, H2, MariaDB, and MySQL also verify closed clients are unusable, scoped calls create distinct clients and hide session propagation, and callback failures still close the session. See `test/integration.db2.l1.test.ts`, `test/integration.h2.l1.test.ts`, `test/integration.mariadb.l1.test.ts`, `test/integration.mysql.l1.test.ts`, `test/integration.postgres.l1.test.ts`, and `test/integration.sqlServerAg.test.ts`. |
+| **L2** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers typed numeric, text, binary, temporal, NULL, scalar Object, RowId, and stream parameters; prepared/plain execution and batches; generated keys; result metadata; SQL errors; and direct/prepared `FINAL TABLE` queries in `test/integration.h2.l2.test.ts`. H2 rejects URL parameters. MariaDB and MySQL cover the same broad parameter/statement surface and URL parameters; MariaDB covers `INSERT ... RETURNING`, while MySQL asserts unsupported syntax is reported as a SQL error. PostgreSQL covers reusable prepared bindings, batches, generated keys, column-label metadata, and `RETURNING` DML; SQL Server adds the equivalent `OUTPUT` result-set path. `ARRAY` and `REF` are explicit, tested API omissions. |
+| **L3** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers streamed and buffered 10,001-row results, metadata, EOF, paged `FINAL TABLE` results, concurrent cursors, and early cursor close in `test/integration.h2.l3.test.ts`. MariaDB and MySQL cover streamed and buffered 10,001-row results across server blocks, metadata, EOF, SQL pagination, concurrent cursors, and early cursor close in `test/integration.mariadb.l3.test.ts` and `test/integration.mysql.l3.test.ts`. PostgreSQL additionally covers paged `RETURNING` results; SQL Server covers streaming, pagination, metadata, EOF, concurrent cursors, and early close. |
+| **L4** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server (certified) | H2, MariaDB, and MySQL cover durable commit/rollback, autocommit behavior, isolation-level get/set, managed transaction callbacks, named/unnamed and nested savepoints, rollback-to-savepoint, release, prepared-batch rollback, duplicate-key recovery, and transaction completion invalidation in their database-specific L4 suites. PostgreSQL covers the same transaction/savepoint semantics; SQL Server additionally covers batch rollback and error recovery. |
+| **L5** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2 covers BLOB/CLOB LOB-RPC round trips and exact streamed reads, reference reuse, empty versus NULL, and large hydrated binary/Unicode stream parameters in `test/integration.lob.h2.test.ts` and `test/integration.lob.stream.h2.test.ts`. H2's JDBC driver only permits one write to a free-standing Blob/Clob, so `createLob()` uploads on H2 are limited to one 64KB protocol block; the larger values are verified through the supported typed stream-parameter path. MariaDB and MySQL cover BLOB/CLOB stream upload, Unicode, parameter binding, streamed reads, hydrated query results, empty versus NULL values, multi-chunk content, updates, and reusable references in `test/integration.mariadb.l5.test.ts` and `test/integration.mysql.l5.test.ts`. PostgreSQL validates the JDBC-compatible hydrated `BYTEA`/`TEXT` path. SQL Server covers multi-chunk BLOB/CLOB upload and binding, Unicode, empty and NULL values, updates, and reusable references; its JDBC driver rejects ranged BLOB/CLOB reads, which the L5 suite asserts. |
+| **L6** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover temporary-table state, transaction boundaries, close lifecycle, and bound-node failure without rerouting. PostgreSQL verifies temporary-table and `SET LOCAL` state across calls/transactions; SQL Server also covers temporary-table state and sticky-node failure. Session and target-server propagation remain internal to `OjpClient`. |
+| **L7** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | The H2, MariaDB, MySQL, and PostgreSQL suites verify least-connections selection, round-robin distribution, unavailable/recovered-node health, cached `connHash` reuse, stale-pool reconnect for stateless operations, and SQL-error classification. `test/multinodeClient.test.ts` also checks cluster-health propagation and retry limits. |
+| **L8** | CockroachDB, H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover failover, recovery and redistribution, sticky-session and active-transaction loss, SQL-error classification, and pool-exhaustion safety. PostgreSQL and SQL Server cover the corresponding bounded resilience behavior in their L8 suites. |
 | **L9** | H2, MariaDB, MySQL, PostgreSQL, SQL Server | H2, MariaDB, and MySQL cover XA lifecycle, SQL outcomes, prepared-branch recovery, resource identity, timeout behavior, errors, and strict multinode affinity. PostgreSQL and SQL Server cover XA lifecycle in `test/integration.xa.postgres.test.ts` and `test/integration.sqlServerXA.test.ts`. |
-| **L10** | MariaDB, MySQL, PostgreSQL, SQL Server | The database-specific L10 suites authenticate against each mTLS endpoint, verify local and XA commit/rollback/recovery outcomes, stateless failover and redistribution, sticky-session and XA affinity failures, and reject missing or untrusted client certificates. MariaDB and MySQL also exercise LOB and streaming operations and unused XA session cleanup over mTLS. |
+| **L10** | DB2, MariaDB, MySQL, Oracle, PostgreSQL, SQL Server | DB2, PostgreSQL, and SQL Server L10 suites authenticate against each mTLS endpoint, verify local and XA commit/rollback/recovery outcomes, stateless failover and redistribution, sticky-session and XA affinity failures, and reject missing or untrusted client certificates. MariaDB and MySQL also exercise LOB and streaming operations and unused XA session cleanup over mTLS. Oracle L1–L10 suites run against mTLS endpoints. |
 
 Oracle's L1–L10 suites use `testdata/oracle_connections.csv` and exercise CRUD,
 typed values and generated keys, cursors, transactions, LOBs, affinity, multinode

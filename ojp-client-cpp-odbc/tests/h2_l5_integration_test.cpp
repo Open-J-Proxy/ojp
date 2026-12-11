@@ -107,6 +107,8 @@ int run_connection(const DatabaseConfig& config,
     SQLHDBC connection = SQL_NULL_HDBC;
     SQLHSTMT statement = SQL_NULL_HSTMT;
     const std::string table = "ojp_cpp_l5_" + random_suffix();
+    const bool supports_drop_if_exists =
+        config.url.rfind("jdbc:oracle:", 0) != 0 && config.url.rfind("jdbc:db2:", 0) != 0;
     bool table_created = false;
     try {
         require_success(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE,
@@ -284,7 +286,8 @@ int run_connection(const DatabaseConfig& config,
         environment = SQL_NULL_HENV;
     } catch (...) {
         if (table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(const_cast<char*>(drop.c_str())),
                           SQL_NTS);
         }

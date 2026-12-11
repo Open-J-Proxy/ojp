@@ -72,7 +72,7 @@ This Docker example runs from a cloned repository on a Linux host with an existi
 
 ### 1. Start OJP Server (Docker)
 
-> **JDBC drivers are not bundled.** Download and mount them; proprietary drivers require separate installation. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
+> **JDBC drivers are external libraries.** Download and mount them; proprietary drivers require separate installation. A mount replaces the image's `ojp-libs` contents. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
 
 ```bash
 # Download drivers first
@@ -85,20 +85,25 @@ cd ..
 docker run --rm -d \
   --network host \
   -v $(pwd)/ojp-libs:/opt/ojp/ojp-libs \
-  rrobetti/ojp:1.1.0
+  rrobetti/ojp:1.2.0-M2-M1
 ```
+
+The unsuffixed tag is the **Slim optimized distribution**. Use
+`rrobetti/ojp:1.2.0-M2-full` for the **Full extensible distribution**, recommended
+for third-party providers and plugins. Only the image tag changes; mounts and
+configuration stay the same. See [image variants and tags](documents/configuration/DOCKER_DEPLOYMENT.md#image-variants).
 
 **Alternative: Runnable JAR (No Docker)**
 
 ```bash
 # Download OJP Server JAR from Maven Central
-wget https://repo1.maven.org/maven2/org/openjproxy/ojp-server/1.1.0/ojp-server-1.1.0.jar
-chmod +x ojp-server-1.1.0.jar
+wget https://repo1.maven.org/maven2/org/openjproxy/ojp-server/1.2.0-M1/ojp-server-1.2.0-M2-M1.jar
+chmod +x ojp-server-1.2.0-M2-M1.jar
 
 # Download open source JDBC drivers
 curl -LO https://raw.githubusercontent.com/Open-J-Proxy/ojp/main/ojp-server/download-drivers.sh
 bash download-drivers.sh  # Downloads H2, PostgreSQL, MySQL, MariaDB to ojp-libs/
-java -Duser.timezone=UTC -jar ojp-server-1.1.0.jar
+java -Duser.timezone=UTC -jar ojp-server-1.2.0-M2-M1.jar
 ```
 
 📖 See [Executable JAR Setup Guide](documents/runnable-jar/README.md) for details.
@@ -108,7 +113,7 @@ java -Duser.timezone=UTC -jar ojp-server-1.1.0.jar
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 

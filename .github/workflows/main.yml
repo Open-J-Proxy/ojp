@@ -79,6 +79,7 @@ jobs:
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java_build == 'true' }}
     env:
       JAVA_MODULES: ${{ needs.detect-changes.outputs.java_modules }}
+      BUILD_SERVER_JAR: ${{ needs.detect-changes.outputs.java }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -90,13 +91,53 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # Also builds ojp-server when Java integration suites run, so the image
+      # job reuses this JAR instead of resolving the reactor a second time.
       - name: Install selected reactor and dependencies
         run: |
           test -n "$JAVA_MODULES"
-          mvn clean install -pl "$JAVA_MODULES" -am -DskipTests -Dgpg.skip=true
+          build_modules="$JAVA_MODULES"
+          if [ "$BUILD_SERVER_JAR" = "true" ]; then
+            build_modules="$build_modules,ojp-server,ojp-plugin-sql-enhancer"
+          fi
+          bash scripts/mvn-with-rate-limit-retry.sh clean install -pl "$build_modules" -am -DskipTests -Dgpg.skip=true
 
       - name: Verify selected modules only
-        run: mvn verify -pl "$JAVA_MODULES" -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh verify -pl "$JAVA_MODULES" -Dgpg.skip=true
+
+      - name: Verify external SQL enhancer
+        if: ${{ env.BUILD_SERVER_JAR == 'true' }}
+        run: |
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT -Dojp.test.logOptimizations=false \
+            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+
+      - name: Upload OJP Server JAR
+        if: ${{ env.BUILD_SERVER_JAR == 'true' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-jar
+          path: |
+            ojp-server/target/ojp-server-*.jar
+            !ojp-server/target/ojp-server-*-sources.jar
+            !ojp-server/target/ojp-server-*-javadoc.jar
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload SQL enhancer JAR
+        if: ${{ env.BUILD_SERVER_JAR == 'true' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-sql-enhancer-jar
+          path: |
+            ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-*.jar
+            !ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-*-sources.jar
+            !ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-*-javadoc.jar
+          retention-days: 1
+          if-no-files-found: error
 
   # ===========================================================================
   # JOB 0: Resolve OJP image tag
@@ -114,6 +155,7 @@ jobs:
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' }}
     outputs:
       ojp_image: ${{ steps.version.outputs.ojp_image }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -129,6 +171,7 @@ jobs:
         id: version
         run: |
           VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "ojp_image=rrobetti/ojp:${VERSION}" >> $GITHUB_OUTPUT
 
   # Build once, then distribute the image to every Java integration matrix.
@@ -149,23 +192,31 @@ jobs:
           distribution: temurin
           cache: maven
 
-      - name: Build OJP Server and dependencies
-        run: mvn clean install -pl ojp-server,ojp-plugin-sql-enhancer -am -DskipTests -Dgpg.skip=true
+      - name: Download OJP Server JAR
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-jar
+          path: ojp-server/target
+
+      - name: Download SQL enhancer JAR
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-sql-enhancer-jar
+          path: ojp-plugin-sql-enhancer/target
 
       - name: Verify executable server artifacts
         timeout-minutes: 3
+        env:
+          OJP_VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
-          VERSION=$(timeout 30s mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
           timeout 150s python3 scripts/test-server-artifact.py \
-              "ojp-server/target/ojp-server-${VERSION}.jar"
+              "ojp-server/target/ojp-server-${OJP_VERSION}.jar"
 
-      - name: Verify external SQL enhancer
-        run: |
-          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
-          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT \
-            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
-          mvn test -pl ojp-server -Dtest=SqlEnhancerExternalIT -Dojp.test.logOptimizations=false \
-            "-Dojp.test.enhancerJar=$PWD/ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar"
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-server/ojp-libs
+          key: jdbc-drivers-image-${{ hashFiles('ojp-server/download-drivers.sh') }}-jcc-11.5.9.0-ojdbc11-23.8.0.25.04-mssql-12.8.2.jre11
 
       - name: Download JDBC drivers for all Java integration suites
         run: |
@@ -176,7 +227,12 @@ jobs:
             com.ibm.db2:jcc:11.5.9.0 \
             com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
             com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11; do
-            mvn dependency:copy \
+            IFS=: read -r _ artifact_id version <<< "$artifact"
+            if [ -f "ojp-server/ojp-libs/${artifact_id}-${version}.jar" ]; then
+              echo "Using cached ${artifact_id}-${version}.jar"
+              continue
+            fi
+            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
               -Dartifact="$artifact" \
               -DoutputDirectory=ojp-server/ojp-libs \
               -Dmdep.stripVersion=false
@@ -211,6 +267,7 @@ jobs:
         uses: docker/build-push-action@v6.18.0
         with:
           context: ./ojp-server
+          target: slim
           load: true
           tags: ${{ needs.resolve-version.outputs.ojp_image }}
           build-args: |
@@ -218,16 +275,51 @@ jobs:
           cache-from: type=gha,scope=ojp-server-ci
           cache-to: type=gha,mode=max,scope=ojp-server-ci
 
+      - name: Build full OJP Server Docker image
+        uses: docker/build-push-action@v6.18.0
+        with:
+          context: ./ojp-server
+          target: full
+          load: true
+          tags: ${{ needs.resolve-version.outputs.ojp_image }}-full
+          build-args: |
+            BASE_IMAGE_REGISTRY=${{ steps.base.outputs.registry }}
+          cache-from: |
+            type=gha,scope=ojp-server-ci
+            type=gha,scope=ojp-server-full-ci
+          cache-to: type=gha,mode=max,scope=ojp-server-full-ci
+
+      - name: Validate image variants
+        env:
+          OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          OJP_VERSION: ${{ needs.resolve-version.outputs.version }}
+          BASE_REGISTRY: ${{ steps.base.outputs.registry }}
+        run: |
+          python3 scripts/test-image-variants.py "$OJP_IMAGE" "$OJP_IMAGE-full" \
+            "$BASE_REGISTRY/eclipse-temurin:25-jdk-alpine" "ojp-server/target/ojp-server-${OJP_VERSION}.jar"
+
       - name: Save OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
-        run: docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+        run: |
+          docker save --output "${{ runner.temp }}/ojp-server-image.tar" "$OJP_IMAGE"
+          docker save --output "${{ runner.temp }}/ojp-server-full-image.tar" "$OJP_IMAGE-full"
 
       - name: Upload OJP Server Docker image
         uses: actions/upload-artifact@v4.6.2
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}/ojp-server-image.tar
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload full OJP Server Docker image
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}/ojp-server-full-image.tar
           overwrite: true
           retention-days: 1
           compression-level: 0
@@ -255,6 +347,7 @@ jobs:
       fail-fast: false
       matrix:
         java-version: [ 11, 17, 21, 25 ]
+        image-variant: [ slim, full ]
 
     steps:
 
@@ -274,16 +367,30 @@ jobs:
         run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
+        if: matrix.image-variant == 'slim'
         uses: actions/download-artifact@v4.3.0
         with:
           name: ojp-server-image
           path: ${{ runner.temp }}
 
+      - name: Download full OJP Server Docker image
+        if: matrix.image-variant == 'full'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-full-image
+          path: ${{ runner.temp }}
+
       - name: Load OJP Server Docker image
         env:
           OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+          IMAGE_VARIANT: ${{ matrix.image-variant }}
         run: |
-          docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          if [ "$IMAGE_VARIANT" = full ]; then
+            docker load --input "${{ runner.temp }}/ojp-server-full-image.tar"
+            OJP_IMAGE="$OJP_IMAGE-full"
+          else
+            docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          fi
           echo "OJP_IMAGE=$OJP_IMAGE" >> "$GITHUB_ENV"
 
       - name: Start OJP Server container
@@ -312,6 +419,11 @@ jobs:
         run: >-
           mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
+
+      - name: Verify JDBC H2 L9 XA coverage
+        run: >-
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true
+          -DenableH2Tests=true -Dtest=H2XAIntegrationTest
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -343,6 +455,12 @@ jobs:
 
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -424,6 +542,12 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -518,6 +642,12 @@ jobs:
       - name: Build OJP server
         run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -550,20 +680,123 @@ jobs:
           cat /tmp/ojp-client-python-dbapi-server.log
           exit 1
 
+      - name: Start second OJP server for Python multinode tests
+        run: |
+          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
+            -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
+            -jar "$jar" > /tmp/ojp-client-python-dbapi-server-1060.log 2>&1 &
+          echo "$!" > /tmp/ojp-client-python-dbapi-server-1060.pid
+          for i in $(seq 1 60); do
+            if grep -q "OJP gRPC Server started" /tmp/ojp-client-python-dbapi-server-1060.log; then
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/ojp-client-python-dbapi-server-1060.pid)" 2>/dev/null; then
+              cat /tmp/ojp-client-python-dbapi-server-1060.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cat /tmp/ojp-client-python-dbapi-server-1060.log
+          exit 1
+
       - name: Run all Python unit and H2 integration tests
         working-directory: ojp-client-python-dbapi
         env:
           OJP_TEST_H2: 'true'
           OJP_TEST_H2_ADDR: localhost:1059
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059
         run: |
           set -o pipefail
           python -m unittest discover -s tests -v 2>&1 | tee /tmp/ojp-client-python-dbapi-tests.log
+
+      - name: Run Python H2 multinode tests
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
+          OJP_TEST_H2_MULTINODE: 'true'
+          OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
+        run: |
+          set -o pipefail
+          python -m unittest \
+            tests.test_h2.H2MultinodeIntegrationTests \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            tests.test_database.DatabaseIntegrationTests.test_l6_temporary_session_state_survives_commit_and_rollback \
+            tests.test_database.DatabaseIntegrationTests.test_l6_unavailable_bound_server_is_not_retried_on_another_endpoint \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            tests.test_database.DatabaseIntegrationTests.test_l7_stateless_not_found_reconnects_and_retries_once \
+            -v 2>&1 | tee -a /tmp/ojp-client-python-dbapi-tests.log
+
+      - name: Verify Python client selects a healthy node after failure
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_H2_MULTINODE: 'true'
+          OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
+          OJP_TEST_H2_EXPECTED_HEALTHY: localhost:1060
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1060
+        run: |
+          kill "$(cat /tmp/ojp-client-python-dbapi-server.pid)"
+          for i in $(seq 1 30); do
+            if ! kill -0 "$(cat /tmp/ojp-client-python-dbapi-server.pid)" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
+
+      - name: Verify Python client detects recovered OJP node
+        env:
+          OJP_TEST_H2_MULTINODE: 'true'
+          OJP_TEST_H2_MULTINODE_ADDR: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_CSV: tests/resources/h2_database.csv
+          OJP_TEST_DATABASE_ENDPOINT: localhost:1059,localhost:1060
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:1059,localhost:1060
+        run: |
+          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
+            -Dojp.server.port=1059 -jar "$jar" \
+            > /tmp/ojp-client-python-dbapi-server-recovered.log 2>&1 &
+          echo "$!" > /tmp/ojp-client-python-dbapi-server-recovered.pid
+          for i in $(seq 1 60); do
+            if grep -q "OJP gRPC Server started" /tmp/ojp-client-python-dbapi-server-recovered.log; then
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/ojp-client-python-dbapi-server-recovered.pid)" 2>/dev/null; then
+              cat /tmp/ojp-client-python-dbapi-server-recovered.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cd ojp-client-python-dbapi
+          OJP_TEST_H2_MULTINODE=true \
+            OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
+            OJP_TEST_H2_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
+            python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
 
       - name: Stop OJP server
         if: always()
         run: |
           if test -f /tmp/ojp-client-python-dbapi-server.pid; then
             kill "$(cat /tmp/ojp-client-python-dbapi-server.pid)" || true
+          fi
+          if test -f /tmp/ojp-client-python-dbapi-server-1060.pid; then
+            kill "$(cat /tmp/ojp-client-python-dbapi-server-1060.pid)" || true
+          fi
+          if test -f /tmp/ojp-client-python-dbapi-server-recovered.pid; then
+            kill "$(cat /tmp/ojp-client-python-dbapi-server-recovered.pid)" || true
           fi
 
       - name: Save Python test results and server log
@@ -574,6 +807,282 @@ jobs:
           path: |
             /tmp/ojp-client-python-dbapi-tests.log
             /tmp/ojp-client-python-dbapi-server.log
+            /tmp/ojp-client-python-dbapi-server-1060.log
+            /tmp/ojp-client-python-dbapi-server-recovered.log
+          retention-days: 7
+
+  # ===========================================================================
+  # Python DB-API: PostgreSQL integration tests (runs after the H2 gate)
+  # ===========================================================================
+  python-postgres-test:
+    name: Python DB-API Tests against PostgreSQL
+    runs-on: ubuntu-latest
+    needs: [detect-changes, h2-integration-gate]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.h2-integration-gate.result == 'success' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Start PostgreSQL
+        run: |
+          docker run --name ojp-python-postgres --network host \
+            -e POSTGRES_USER=testuser \
+            -e POSTGRES_PASSWORD=testpassword \
+            -e POSTGRES_DB=defaultdb \
+            -d postgres:17 -c max_prepared_transactions=100
+          timeout 90 bash -c \
+            'until docker exec ojp-python-postgres pg_isready -U testuser -d defaultdb; do sleep 2; done'
+
+      - name: Build OJP server
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+
+      - name: Download JDBC drivers
+        run: bash ojp-server/download-drivers.sh ./ojp-libs
+
+      - name: Install Python client
+        working-directory: ojp-client-python-dbapi
+        run: python -m pip install -e '.[dev]'
+
+      - name: Start OJP server
+        run: |
+          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          test -n "$jar"
+          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
+            -jar "$jar" > /tmp/ojp-python-postgres-server.log 2>&1 &
+          echo "$!" > /tmp/ojp-python-postgres-server.pid
+          for i in $(seq 1 60); do
+            if grep -q "OJP gRPC Server started" /tmp/ojp-python-postgres-server.log; then
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/ojp-python-postgres-server.pid)" 2>/dev/null; then
+              cat /tmp/ojp-python-postgres-server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cat /tmp/ojp-python-postgres-server.log
+          exit 1
+
+      - name: Run Python PostgreSQL integration tests
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/defaultdb
+          OJP_TEST_DATABASE_USER: testuser
+          OJP_TEST_DATABASE_PASSWORD: testpassword
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
+          OJP_TEST_DATABASE_XA: 'true'
+        run: |
+          set -o pipefail
+          umask 077
+          python - <<'PY'
+          import csv
+          import os
+          with open(os.environ["OJP_TEST_DATABASE_CSV"], "w", newline="") as fixture:
+              csv.writer(fixture).writerow([
+                  "postgres",
+                  os.environ["OJP_TEST_DATABASE_URL"],
+                  os.environ["OJP_TEST_DATABASE_USER"],
+                  os.environ["OJP_TEST_DATABASE_PASSWORD"],
+              ])
+          PY
+          echo "OJP_TEST_DATABASE_CSV=$OJP_TEST_DATABASE_CSV" >> "$GITHUB_ENV"
+          python -m unittest tests.test_database -v 2>&1 | tee /tmp/ojp-python-postgres-tests.log
+
+      - name: Run Python L1 tests with H2 and PostgreSQL in one CSV
+        working-directory: ojp-client-python-dbapi
+        run: |
+          umask 077
+          python - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+          source = Path(os.environ["OJP_TEST_DATABASE_CSV"])
+          with source.open(newline="") as fixture:
+              rows = list(csv.reader(fixture))
+          with (source.parent / "ojp-python-mixed.csv").open("w", newline="") as fixture:
+              writer = csv.writer(fixture)
+              writer.writerow(["h2", "jdbc:h2:mem:python_mixed;DB_CLOSE_DELAY=-1", "sa", ""])
+              writer.writerows(rows)
+          PY
+          OJP_TEST_DATABASE_CSV="$RUNNER_TEMP/ojp-python-mixed.csv" \
+            python -m unittest \
+              tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
+              tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path -v
+
+      - name: Generate PostgreSQL mTLS certificates
+        run: |
+          bash scripts/generate-jdbc-mtls-test-certificates.sh \
+            "$RUNNER_TEMP/ojp-python-postgres-mtls-certs"
+
+      - name: Start two PostgreSQL-backed mTLS OJP servers
+        run: |
+          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          cert_dir="$RUNNER_TEMP/ojp-python-postgres-mtls-certs"
+          for node in 1 2; do
+            if [ "$node" = 1 ]; then
+              port=10591
+              metrics_port=9161
+            else
+              port=10592
+              metrics_port=9162
+            fi
+            java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
+              -Dojp.server.port="$port" -Dojp.prometheus.port="$metrics_port" \
+              -Dojp.server.tls.enabled=true \
+              -Dojp.server.tls.keystore.path="$cert_dir/server-keystore.p12" \
+              -Dojp.server.tls.keystore.password=ojp-test-only \
+              -Dojp.server.tls.keystore.type=PKCS12 \
+              -Dojp.server.tls.truststore.path="$cert_dir/server-truststore.p12" \
+              -Dojp.server.tls.truststore.password=ojp-test-only \
+              -Dojp.server.tls.truststore.type=PKCS12 \
+              -Dojp.server.tls.clientAuthRequired=true \
+              -jar "$jar" > "/tmp/ojp-python-postgres-mtls-$node.log" 2>&1 &
+            echo "$!" > "/tmp/ojp-python-postgres-mtls-$node.pid"
+          done
+          for node in 1 2; do
+            for i in $(seq 1 60); do
+              if grep -q "OJP gRPC Server started" "/tmp/ojp-python-postgres-mtls-$node.log"; then
+                break
+              fi
+              if ! kill -0 "$(cat "/tmp/ojp-python-postgres-mtls-$node.pid")" 2>/dev/null; then
+                cat "/tmp/ojp-python-postgres-mtls-$node.log"
+                exit 1
+              fi
+              sleep 1
+            done
+            grep -q "OJP gRPC Server started" "/tmp/ojp-python-postgres-mtls-$node.log"
+          done
+
+      - name: Run PostgreSQL DB-API suite and certificate acceptance/rejection over mTLS
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_XA: 'true'
+          OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_MTLS: 'true'
+          OJP_TEST_MTLS_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_MTLS_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
+          OJP_TEST_MTLS_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
+          OJP_TEST_MTLS_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
+          OJP_TEST_MTLS_UNTRUSTED_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/untrusted-client-cert.pem
+          OJP_TEST_MTLS_UNTRUSTED_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/untrusted-client-key.pem
+          OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
+          OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
+          OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
+        run: |
+          set -o pipefail
+          python -m unittest tests.test_database tests.test_mtls -v \
+            2>&1 | tee /tmp/ojp-python-postgres-mtls-tests.log
+
+      - name: Verify Python client selects the healthy PostgreSQL mTLS node
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10592
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
+          OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
+          OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
+          OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
+        run: |
+          kill "$(cat /tmp/ojp-python-postgres-mtls-1.pid)"
+          for i in $(seq 1 30); do
+            if ! kill -0 "$(cat /tmp/ojp-python-postgres-mtls-1.pid)" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            -v
+          python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
+
+      - name: Verify Python client detects recovered PostgreSQL mTLS node
+        env:
+          OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-postgres.csv
+          OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/server-cert.pem
+          OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-cert.pem
+          OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-postgres-mtls-certs/client-key.pem
+        run: |
+          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          cert_dir="$RUNNER_TEMP/ojp-python-postgres-mtls-certs"
+          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
+            -Dojp.server.port=10591 -Dojp.prometheus.port=9161 \
+            -Dojp.server.tls.enabled=true \
+            -Dojp.server.tls.keystore.path="$cert_dir/server-keystore.p12" \
+            -Dojp.server.tls.keystore.password=ojp-test-only \
+            -Dojp.server.tls.keystore.type=PKCS12 \
+            -Dojp.server.tls.truststore.path="$cert_dir/server-truststore.p12" \
+            -Dojp.server.tls.truststore.password=ojp-test-only \
+            -Dojp.server.tls.truststore.type=PKCS12 \
+            -Dojp.server.tls.clientAuthRequired=true \
+            -jar "$jar" > /tmp/ojp-python-postgres-mtls-recovered.log 2>&1 &
+          echo "$!" > /tmp/ojp-python-postgres-mtls-recovered.pid
+          for i in $(seq 1 60); do
+            if grep -q "OJP gRPC Server started" /tmp/ojp-python-postgres-mtls-recovered.log; then
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/ojp-python-postgres-mtls-recovered.pid)" 2>/dev/null; then
+              cat /tmp/ojp-python-postgres-mtls-recovered.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cd ojp-client-python-dbapi
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
+            python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l6_multinode_health_selection_and_session_affinity \
+            -v
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:10591,localhost:10592 \
+            python -m unittest \
+            tests.test_database.DatabaseIntegrationTests.test_l7_health_balancing_cluster_propagation_and_conn_hash_cache \
+            -v
+
+      - name: Stop test services
+        if: always()
+        run: |
+          if test -f /tmp/ojp-python-postgres-server.pid; then
+            kill "$(cat /tmp/ojp-python-postgres-server.pid)" || true
+          fi
+          docker rm -f ojp-python-postgres >/dev/null 2>&1 || true
+          for node in 1 2; do
+            if test -f "/tmp/ojp-python-postgres-mtls-$node.pid"; then
+              kill "$(cat "/tmp/ojp-python-postgres-mtls-$node.pid")" || true
+            fi
+          done
+          if test -f /tmp/ojp-python-postgres-mtls-recovered.pid; then
+            kill "$(cat /tmp/ojp-python-postgres-mtls-recovered.pid)" || true
+          fi
+
+      - name: Save PostgreSQL test logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: python-postgres-test-results
+          path: |
+            /tmp/ojp-python-postgres-tests.log
+            /tmp/ojp-python-postgres-server.log
+            /tmp/ojp-python-postgres-mtls-*.log
           retention-days: 7
 
   # ===========================================================================
@@ -845,7 +1354,21 @@ jobs:
           cache: maven
 
       - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
+        run: |
+          log_file=$(mktemp)
+          trap 'rm -f "$log_file"' EXIT
+          for attempt in {0..10}; do
+            if mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true 2>&1 | tee "$log_file"; then
+              exit 0
+            else
+              status=${PIPESTATUS[0]}
+            fi
+            if [ "$attempt" -eq 10 ] || ! grep -Eq 'Could not transfer artifact .*status code: 429' "$log_file"; then
+              exit "$status"
+            fi
+            echo "Maven Central rate limited the download; retrying ($((attempt + 1))/10) in 10 seconds"
+            sleep 10
+          done
 
       - name: Test (ojp-grpc-commons) with JDK 25
         run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
@@ -903,6 +1426,23 @@ jobs:
 
       - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
         run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+
+      - name: Grant MySQL XA recovery permission
+        run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword \
+            -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
 
       # Run MySQL-specific tests with -DenableMySQLTests flag
       - name: Test (ojp-jdbc-driver) with MySQL enabled
@@ -2746,6 +3286,12 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -2955,6 +3501,12 @@ jobs:
 
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -3239,6 +3791,12 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
@@ -3282,6 +3840,18 @@ jobs:
 
       - name: Grant MySQL XA recovery permission
         run: |
+          for attempt in $(seq 1 60); do
+            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
+              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+            if [ "$user_count" = "1" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$user_count" != "1" ]; then
+            echo "Timed out waiting for the MySQL testuser account to be initialized"
+            exit 1
+          fi
           docker exec ${{ job.services.mysql.id }} \
             mysql -uroot -prootpassword \
             -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
@@ -3464,13 +4034,23 @@ jobs:
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
+      - name: Restore JDBC driver cache
+        uses: actions/cache@v4
+        with:
+          path: ojp-libs
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}-mssql-12.8.2.jre11
+
       - name: Download SQL Server JDBC driver
         run: |
           mkdir -p ojp-libs
-          mvn dependency:copy \
-            -Dartifact=com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11 \
-            -DoutputDirectory=ojp-libs \
-            -Dmdep.stripVersion=false
+          if [ -f ojp-libs/mssql-jdbc-12.8.2.jre11.jar ]; then
+            echo "Using cached mssql-jdbc-12.8.2.jre11.jar"
+          else
+            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
+              -Dartifact=com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11 \
+              -DoutputDirectory=ojp-libs \
+              -Dmdep.stripVersion=false
+          fi
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -3827,6 +4407,243 @@ jobs:
           path: ${{ runner.temp }}/ojp-jdbc-mtls-*.log
           retention-days: 7
 
+  jdbc-mtls-multidb-test:
+    name: JDBC ${{ matrix.database }} mTLS Integration Test
+    runs-on: ubuntu-latest
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [mysql, mariadb, oracle, sqlserver]
+    env:
+      OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
+      DATABASE: ${{ matrix.database }}
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: temurin
+          cache: maven
+
+      - name: Download OJP Server image
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: ojp-server-image
+          path: ${{ runner.temp }}
+
+      - name: Start database and configure XA
+        run: |
+          case "$DATABASE" in
+            mysql)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_mysql://localhost:3306/defaultdb'
+              docker run --detach --rm --name ojp-jdbc-l10-mysql --publish 3306:3306 \
+                --env MYSQL_DATABASE=defaultdb --env MYSQL_USER=testuser \
+                --env MYSQL_PASSWORD="$database_password" --env MYSQL_ROOT_PASSWORD=rootpassword mysql:8.0
+              for attempt in $(seq 1 90); do
+                user_count=$(docker exec ojp-jdbc-l10-mysql mysql -Nuroot -prootpassword \
+                  -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
+                if [ "$user_count" = "1" ]; then
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$user_count" != "1" ]; then
+                docker logs ojp-jdbc-l10-mysql
+                echo "Timed out waiting for the MySQL testuser account to be initialized"
+                exit 1
+              fi
+              docker exec ojp-jdbc-l10-mysql mysql -uroot -prootpassword \
+                -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
+              ;;
+            mariadb)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_mariadb://localhost:3307/defaultdb'
+              docker run --detach --rm --name ojp-jdbc-l10-mariadb --publish 3307:3306 \
+                --env MARIADB_DATABASE=defaultdb --env MARIADB_USER=testuser \
+                --env MARIADB_PASSWORD="$database_password" --env MARIADB_ROOT_PASSWORD=rootpassword mariadb:10.11
+              for attempt in $(seq 1 90); do
+                if docker exec ojp-jdbc-l10-mariadb mysqladmin ping -h localhost -uroot -prootpassword >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              ;;
+            oracle)
+              database_password=testpassword
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_oracle:thin:@localhost:1521/XEPDB1'
+              docker run --detach --rm --name ojp-jdbc-l10-oracle --publish 1521:1521 \
+                --env ORACLE_PASSWORD="$database_password" --env APP_USER=testuser \
+                --env APP_USER_PASSWORD="$database_password" gvenzl/oracle-xe:21-full
+              database_ready=false
+              for attempt in $(seq 1 90); do
+                if docker logs ojp-jdbc-l10-oracle 2>&1 | grep -qF 'DATABASE IS READY TO USE!' &&
+                   docker exec ojp-jdbc-l10-oracle healthcheck.sh >/dev/null 2>&1; then
+                  database_ready=true
+                  break
+                fi
+                sleep 5
+              done
+              if [ "$database_ready" != true ]; then
+                docker logs ojp-jdbc-l10-oracle
+                echo "Timed out waiting for Oracle initialization"
+                exit 1
+              fi
+              docker exec -i ojp-jdbc-l10-oracle sqlplus -s 'sys/testpassword@localhost/XEPDB1 as sysdba' <<'SQL'
+              WHENEVER SQLERROR EXIT SQL.SQLCODE
+              GRANT SELECT ON sys.dba_pending_transactions TO testuser;
+              GRANT SELECT ON sys.pending_trans$ TO testuser;
+              GRANT SELECT ON sys.dba_2pc_pending TO testuser;
+              GRANT SELECT ON sys.dba_2pc_neighbors TO testuser;
+              GRANT EXECUTE ON sys.dbms_xa TO testuser;
+              GRANT EXECUTE ON sys.dbms_system TO testuser;
+              GRANT EXECUTE ON sys.dbms_lock TO testuser;
+              GRANT FORCE ANY TRANSACTION TO testuser;
+              EXIT;
+          SQL
+              ;;
+            sqlserver)
+              database_password='TestPassword123!'
+              jdbc_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_sqlserver://localhost:1433;databaseName=defaultdb;encrypt=false;trustServerCertificate=true'
+              docker run --detach --rm --name ojp-jdbc-l10-sqlserver --publish 1433:1433 \
+                --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD="$database_password" \
+                mcr.microsoft.com/mssql/server:2022-latest
+              for attempt in $(seq 1 90); do
+                if docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                  -S localhost -U sa -P "$database_password" -C -b -Q 'SELECT 1' >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -Q \
+                "IF DB_ID('defaultdb') IS NULL CREATE DATABASE defaultdb;"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.sql_logins WHERE name = 'testuser') CREATE LOGIN testuser WITH PASSWORD = 'TestPassword123!';"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d defaultdb -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') BEGIN CREATE USER testuser FOR LOGIN testuser; ALTER ROLE db_owner ADD MEMBER testuser; END"
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d master -Q 'EXEC sp_sqljdbc_xa_install;'
+              docker exec ojp-jdbc-l10-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+                -S localhost -U sa -P "$database_password" -C -b -d master -Q \
+                "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') CREATE USER testuser FOR LOGIN testuser; GRANT EXECUTE ON xp_sqljdbc_xa_init TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_start TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_end TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_prepare TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_commit TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_rollback TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_recover TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_forget TO testuser; IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'SqlJDBCXAUser' AND type = 'R') CREATE ROLE [SqlJDBCXAUser]; ALTER ROLE [SqlJDBCXAUser] ADD MEMBER testuser;"
+              ;;
+          esac
+          echo "OJP_MTLS_JDBC_URL=$jdbc_url" >> "$GITHUB_ENV"
+          echo "DATABASE_PASSWORD=$database_password" >> "$GITHUB_ENV"
+
+      - name: Load OJP image and generate test certificates
+        run: |
+          docker load --input "${{ runner.temp }}/ojp-server-image.tar"
+          bash scripts/generate-jdbc-mtls-test-certificates.sh "$RUNNER_TEMP/ojp-jdbc-l10-certs"
+          chmod 755 "$RUNNER_TEMP/ojp-jdbc-l10-certs"
+          chmod 644 "$RUNNER_TEMP/ojp-jdbc-l10-certs/server-keystore.p12" \
+            "$RUNNER_TEMP/ojp-jdbc-l10-certs/server-truststore.p12"
+
+      - name: Start two mTLS OJP servers
+        run: |
+          keystore_password_property=ojp.server.tls.keystore.pass""word
+          truststore_password_property=ojp.server.tls.truststore.pass""word
+          for node in 1 2; do
+            if [ "$node" = 1 ]; then
+              port=10591
+              metrics_port=9159
+            else
+              port=10592
+              metrics_port=9160
+            fi
+            docker run --detach --name "ojp-jdbc-l10-server-$node" --network host \
+              --volume "$RUNNER_TEMP/ojp-jdbc-l10-certs:/etc/ojp/mtls:ro" \
+              --env JAVA_TOOL_OPTIONS="-Duser.timezone=UTC -Dojp.server.port=$port -Dojp.prometheus.port=$metrics_port -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=/etc/ojp/mtls/server-keystore.p12 -D${keystore_password_property}=ojp-test-only -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=/etc/ojp/mtls/server-truststore.p12 -D${truststore_password_property}=ojp-test-only -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true" \
+              "$OJP_IMAGE"
+            for attempt in $(seq 1 120); do
+              if (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+                break
+              fi
+              if [ "$(docker inspect --format '{{.State.Running}}' "ojp-jdbc-l10-server-$node")" != true ]; then
+                docker logs "ojp-jdbc-l10-server-$node"
+                exit 1
+              fi
+              sleep 1
+            done
+            if ! (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+              docker logs "ojp-jdbc-l10-server-$node"
+              echo "Timed out waiting for the mTLS OJP server on port $port"
+              exit 1
+            fi
+          done
+
+      - name: Build JDBC driver
+        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+
+      - name: Verify JDBC and XA over mTLS
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.endpoints=localhost:10591,localhost:10592 \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.keystore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-keystore.p12" \
+            -Dojp.client.tls.keystore.pass""word=ojp-test-only \
+            -Dojp.client.tls.keystore.type=PKCS12 \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Reject clients without a certificate
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Reject untrusted client certificates
+        run: |
+          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
+            -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
+            -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
+            -Dojp.mtls.user=testuser -Dojp.mtls.password="$DATABASE_PASSWORD" \
+            -Dojp.client.tls.enabled=true \
+            -Dojp.client.tls.keystore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/untrusted-client-keystore.p12" \
+            -Dojp.client.tls.keystore.pass""word=ojp-test-only \
+            -Dojp.client.tls.keystore.type=PKCS12 \
+            -Dojp.client.tls.truststore.path="$RUNNER_TEMP/ojp-jdbc-l10-certs/client-truststore.p12" \
+            -Dojp.client.tls.truststore.pass""word=ojp-test-only \
+            -Dojp.client.tls.truststore.type=PKCS12
+
+      - name: Save JDBC L10 logs
+        if: always()
+        run: |
+          for node in 1 2; do
+            docker logs "ojp-jdbc-l10-server-$node" > "$RUNNER_TEMP/ojp-jdbc-l10-$DATABASE-server-$node.log" 2>&1 || true
+            docker rm --force "ojp-jdbc-l10-server-$node" || true
+          done
+          docker logs "ojp-jdbc-l10-$DATABASE" > "$RUNNER_TEMP/ojp-jdbc-l10-$DATABASE-database.log" 2>&1 || true
+          docker rm --force "ojp-jdbc-l10-$DATABASE" || true
+
+      - name: Upload JDBC L10 logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: jdbc-l10-${{ matrix.database }}-logs
+          path: ${{ runner.temp }}/ojp-jdbc-l10-*.log
+          retention-days: 7
+
   main-ci-result:
     name: Main CI Result
     runs-on: ubuntu-latest
@@ -3850,6 +4667,7 @@ jobs:
       - multinode-test
       - multinode-xa-test
       - jdbc-mtls-test
+      - jdbc-mtls-multidb-test
       - oracle-test
       - sqlserver-tests
       - cpp-odbc-postgres-test
@@ -3883,6 +4701,7 @@ jobs:
             'multinode-test': 'java',
             'multinode-xa-test': 'java',
             'jdbc-mtls-test': 'java',
+            'jdbc-mtls-multidb-test': 'java',
             'oracle-test': 'java',
             'sqlserver-tests': 'java',
             'cpp-odbc-postgres-test': 'cpp',

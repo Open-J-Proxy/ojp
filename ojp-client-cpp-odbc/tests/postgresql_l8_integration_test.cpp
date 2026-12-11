@@ -179,9 +179,27 @@ void verify_label(SQLHSTMT statement, const std::string& table, int id,
            "PostgreSQL L8 lookup returned an unexpected value");
 }
 
+std::string blocking_aggregate_query(const std::string& database) {
+    if (database == "Oracle") {
+        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 10000000";
+    }
+    if (database == "DB2") {
+        return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
+            "SELECT SUM(d1.n + 10*d2.n + 100*d3.n + 1000*d4.n + 10000*d5.n + "
+            "100000*d6.n + 1000000*d7.n) FROM digits d1 CROSS JOIN digits d2 "
+            "CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5 "
+            "CROSS JOIN digits d6 CROSS JOIN digits d7";
+    }
+    if (database == "PostgreSQL") {
+        return "SELECT 1 FROM pg_sleep(5)";
+    }
+    return "SELECT SUM(value) FROM generate_series(1, 10000000) AS series(value)";
+}
+
 void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConfig& config,
                                          const std::string& endpoint,
-                                         const std::string& alternate_endpoint) {
+                                         const std::string& alternate_endpoint,
+                                         const std::string& database) {
     SQLHDBC busy_connection = SQL_NULL_HDBC;
     SQLHDBC overloaded_connection = SQL_NULL_HDBC;
     std::vector<SQLHDBC> alternate_connections;
@@ -207,7 +225,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
                         "SQLAllocHandle(overloaded statement)", SQL_HANDLE_DBC,
                         overloaded_connection);
 
-        const std::string long_query = "SELECT 1 FROM pg_sleep(5)";
+        const std::string long_query = blocking_aggregate_query(database);
         long_query_thread = std::thread([&] {
             query_started.store(true);
             long_query_result = SQLExecDirect(busy_statement, sql_text(long_query), SQL_NTS);
@@ -309,7 +327,7 @@ long stop_server(const std::string& pid_file, const std::string& endpoint) {
 
 int run_connection(const DatabaseConfig& config,
                    const std::vector<std::string>& endpoints,
-                   const std::string& pid_file) {
+                   const std::string& pid_file, const std::string& database) {
     const std::string table = "ojp_cpp_pg_l8_" + random_suffix();
     SQLHENV environment = SQL_NULL_HENV;
     SQLHDBC first_connection = SQL_NULL_HDBC;
@@ -344,7 +362,8 @@ int run_connection(const DatabaseConfig& config,
         execute_direct(first_statement, "INSERT INTO " + table +
                                        " VALUES (1, 'before-failover')");
         stage = "verify pool exhaustion is not retried";
-        require_pool_exhaustion_not_retried(environment, config, endpoints[0], endpoints[1]);
+        require_pool_exhaustion_not_retried(environment, config, endpoints[0], endpoints[1],
+                                            database);
 
         stage = "stop first OJP server";
         const long stopped_process_id = stop_server(pid_file, endpoints[0]);
@@ -470,9 +489,9 @@ int run_connection(const DatabaseConfig& config,
 }
 
 int run_integration_test(int argc, char** argv) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5 && argc != 6) {
         throw std::runtime_error(
-            "expected PostgreSQL L8 CSV path, enable variable, and endpoint variable");
+            "expected L8 CSV path, enable variable, endpoint variable, and optional PID-file variable");
     }
     const std::string enable_variable = argv[2];
     if (!enabled(environment_value(enable_variable.c_str()))) {
@@ -481,14 +500,16 @@ int run_integration_test(int argc, char** argv) {
         return 77;
     }
     const std::vector<std::string> endpoints = split_endpoints(environment_value(argv[3]));
-    const std::string pid_file =
-        environment_value("OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE");
+    const std::string pid_file_variable = argc >= 5
+        ? argv[4] : "OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE";
+    const std::string pid_file = environment_value(pid_file_variable.c_str());
     if (pid_file.empty()) {
         throw std::runtime_error(
-            "OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE is required when PostgreSQL L8 is enabled");
+            pid_file_variable + " is required when L8 is enabled");
     }
+    const std::string database = argc == 6 ? argv[5] : "PostgreSQL";
     return ojp::test::run_connections(argv[1], [&](const DatabaseConfig& config) {
-        return run_connection(config, endpoints, pid_file);
+        return run_connection(config, endpoints, pid_file, database);
     });
 }
 

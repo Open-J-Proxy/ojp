@@ -138,6 +138,11 @@ void execute_direct(SQLHSTMT statement, const std::string& sql) {
                     "SQLExecDirect", SQL_HANDLE_STMT, statement);
 }
 
+void drop_table(SQLHSTMT statement, const std::string& table, bool supports_if_exists) {
+    execute_direct(statement, "DROP TABLE " +
+                                  std::string(supports_if_exists ? "IF EXISTS " : "") + table);
+}
+
 void assert_affected_rows(SQLHSTMT statement, SQLLEN expected) {
     SQLLEN actual = -1;
     require_success(SQLRowCount(statement, &actual), "SQLRowCount", SQL_HANDLE_STMT, statement);
@@ -189,7 +194,10 @@ int run_connection(const DatabaseConfig& config,
     const std::string child_table = table + "_child";
     std::string metadata_table = table;
     std::string metadata_child_table = child_table;
-    if (config.url.rfind("jdbc:h2:", 0) == 0) {
+    const bool oracle = config.url.rfind("jdbc:oracle:", 0) == 0;
+    const bool db2 = config.url.rfind("jdbc:db2:", 0) == 0;
+    const bool supports_drop_if_exists = !oracle && !db2;
+    if (config.url.rfind("jdbc:h2:", 0) == 0 || oracle || db2) {
         const auto uppercase = [](unsigned char character) {
             return static_cast<char>(std::toupper(character));
         };
@@ -682,9 +690,9 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(invalid SQL)",
                         SQL_HANDLE_STMT, statement);
 
-        execute_direct(statement, "DROP TABLE IF EXISTS " + child_table);
+        drop_table(statement, child_table, supports_drop_if_exists);
         child_table_created = false;
-        execute_direct(statement, "DROP TABLE IF EXISTS " + table);
+        drop_table(statement, table, supports_drop_if_exists);
         table_created = false;
         require_success(SQLFreeHandle(SQL_HANDLE_STMT, wide_statement),
                         "SQLFreeHandle(wide statement)", SQL_HANDLE_DBC, wide_connection);
@@ -709,12 +717,14 @@ int run_connection(const DatabaseConfig& config,
         std::cerr << database << " L1 failed during stage: " << test_stage << '\n'
                   << std::flush;
         if (child_table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + child_table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + child_table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }
         if (table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }

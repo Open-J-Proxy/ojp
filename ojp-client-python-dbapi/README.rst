@@ -1,11 +1,74 @@
 OJP Python client
 =================
 
-This is a synchronous Python DB-API 2.0 client targeting **L1 H2 connectivity
-and CRUD**, as defined in ``documents/multi-language-client-spec/``. It is not
-a full JDBC or higher-level OJP implementation. ``apilevel = "2.0"``,
+This is a synchronous Python DB-API 2.0 client implementing the levels in
+``documents/multi-language-client-spec/``. It is not a full JDBC or higher-level
+OJP implementation. ``apilevel = "2.0"``,
 ``threadsafety = 1`` (share the module, not connections or cursors), and
 ``paramstyle = "qmark"``.
+
+Tested implementation levels
+----------------------------
+
+Reported levels are cumulative: every lower level must pass before a higher
+one is claimed.
+
+| Database | Achieved level |
+|---|---:|
+| H2 | L8 |
+| PostgreSQL | L8 |
+| MySQL | L8 |
+| MariaDB | L8 |
+| Oracle | L8 |
+| SQL Server | L8 |
+| DB2 | L8 |
+| CockroachDB | L8 |
+
+L1 coverage for every listed database exercises connection creation and
+non-pooling, synchronous session termination, closed-connection behavior,
+SELECT/INSERT/UPDATE/DELETE results and row counts, empty results, SQL errors,
+and the required connection/query/update/termination RPCs. L2 coverage on all
+eight databases verifies scalar parameter round trips, NULLs and boundaries,
+parameter rebinding, repeated execution, generated keys, result metadata and
+supported DML-returning forms. Dialect-specific tests separately cover H2,
+PostgreSQL/CockroachDB, MySQL/MariaDB, Oracle, SQL Server and DB2 type behavior.
+L3 coverage on all eight databases verifies empty-result metadata, ordered
+multi-block results through both the streaming and ``fetchNextRows`` paths
+without missing or duplicated rows, fetch methods and end-of-results behavior,
+plus result-set cleanup and early cursor invalidation. L4 coverage on all eight
+databases verifies manual-commit visibility, commit and rollback outcomes,
+rollback-on-close, connection-context commit/rollback, isolation changes,
+autocommit visibility, named and unnamed savepoint rollback, nested partial
+rollback and release behavior, and rejection of savepoints from another
+connection or a completed transaction. Oracle and SQL Server do not support JDBC
+savepoint release; the integration test verifies that the failure leaves the savepoint
+usable until transaction completion. L5 on all eight databases covers large
+binary and character stream input, Unicode payloads, empty and NULL values,
+repeated stream binding, and hydrated binary/text results. PostgreSQL and
+CockroachDB use their BYTEA/TEXT-compatible types; every database binds input
+through typed JDBC stream parameters. CLOB references are materialized through
+``readLob`` where the database returns them, including MySQL/MariaDB text LOBs;
+binary results are materialized by the server. SQL Server and DB2 use one-row
+fetches when the server flags a LOB result. L6 coverage on all eight databases
+verifies session affinity with database-local temporary state across multiple statements and transaction
+boundaries. Endpoint-aware RPC assertions confirm every sticky-session call
+uses its ``targetServer``; an unavailable bound endpoint is surfaced as an
+``OperationalError`` without executing the operation on another healthy node.
+The tests use H2 local temporary tables, PostgreSQL/MySQL/MariaDB/CockroachDB
+temporary tables, Oracle global temporary tables, SQL Server local temporary
+tables, and DB2 declared global temporary tables.
+L7 coverage on all eight databases verifies health-probed endpoint selection,
+least-connections and round-robin balancing, cluster-health
+propagation, and initialization of the same pool identity on every healthy
+server. When probed health changes, the client refreshes pool state on healthy
+servers. Non-XA connections reuse the process-wide ``connHash`` cache; a
+stateless ``NOT_FOUND`` triggers one pool reconnect and one safe operation
+retry. Sticky sessions are never moved or retried on another endpoint.
+L8 coverage verifies bounded stateless failover, recovery after stopping and
+restarting an OJP node, pool initialization before recovered-node reuse, and
+redistribution across healthy nodes. The suite also checks transaction and
+batch results after recovery, failure of sticky sessions without replay, and
+that SQL errors, cancellation, and pool exhaustion surface without failover.
 
 Installation
 ------------
@@ -52,12 +115,39 @@ API
         # The connection context commits on success and always closes.
 
 ``connect(dsn, user="", password="", *, endpoint=None, timeout=30.0,
-autocommit=False)`` accepts a backend JDBC URL or
+autocommit=False, xa=False, root_certificates=None, client_certificate=None,
+client_key=None, load_balancing="least-connections", retry_attempts=3,
+retry_delay=0.1, health_check_interval=1.0, throttle_mode="reactive",
+connection_properties=None)`` accepts a backend JDBC URL or
 ``jdbc:ojp[host:port]_h2:mem:example``. The default endpoint is
-``localhost:1059``. An explicit endpoint overrides the embedded endpoint.
-Only one endpoint is allowed; bracketed IPv6 endpoints are accepted.
-The positive finite timeout is a deadline **per RPC**, not for an entire
-multi-RPC ``execute``. Transport calls are not retried.
+``localhost:1059``. An explicit comma-separated endpoint list overrides the
+embedded endpoint; bracketed IPv6 endpoints are accepted. New connections
+probe configured endpoints using gRPC health and prefer healthy servers.
+Initial pool creation tries every healthy endpoint. The default
+``load_balancing="least-connections"`` breaks ties using round-robin;
+``"round-robin"`` rotates through healthy endpoints regardless of load.
+Non-XA connections reuse cached pool identity without a ``connect`` RPC
+when topology is unchanged. A stateless ``NOT_FOUND`` recreates the pool
+on its selected endpoint and retries that operation once.
+
+Eligible stateless RPCs can retry on different healthy endpoints after a
+transport failure. ``retry_attempts`` is the maximum number of failover
+attempts after the initial dispatch; zero disables failover retries.
+``retry_delay`` and ``health_check_interval`` are in seconds. Background
+health checks warm the pool before admitting a recovered endpoint and
+publish topology changes to healthy servers. Sticky operations, active
+transactions, and queries that have begun streaming are not replayed.
+The timeout is a deadline **per RPC**, not for an entire multi-RPC
+``execute``.
+
+``throttle_mode`` is ``reactive`` (default), ``proactive``, ``combined``, or
+``off``. Autocommit clients sharing a pool share its admission budget. When
+the budget is exhausted the client raises ``OperationalError`` without
+sending the statement; manual transactions bypass this limit so they can
+finish and release server resources. Server pool exhaustion also surfaces
+without retry or a health change. ``connection_properties`` passes string
+properties to OJP on pool initialization. Set ``ojp.datasource.name`` to
+configure a separate pool for the same database credentials.
 
 Manual commit is the default. A transaction starts lazily before the first
 execution; ``commit()`` and ``rollback()`` finish it, and subsequent execution
@@ -78,17 +168,29 @@ type code, display size, internal size (unknown: ``None``), precision, scale,
 and nullability (``None`` if unknown). Compare type codes with ``STRING``,
 ``BINARY``, ``NUMBER``, ``DATETIME`` or ``ROWID``. ``rowcount`` is -1 before
 execution/on failure, the exact update count for DML, and the buffered row
-count for queries. ``lastrowid`` is always ``None``: generated keys are not
-supported. ``setinputsizes`` and ``setoutputsize`` are harmless hints.
+count for queries. Set ``return_generated_keys=True`` on ``execute`` for an
+unambiguous update statement to retrieve generated keys. ``lastrowid`` is the
+first column of the first generated-key row, and ``generated_keys`` contains
+all generated-key rows as tuples; both reset on the next execution.
+``setinputsizes`` and ``setoutputsize`` are harmless hints.
 ``callproc`` and ``nextset`` raise ``NotSupportedError``.
 
 Scalar parameters: ``None``, bool, signed 64-bit int, float, str, bytes-like,
-date, time, and datetime. Values are bound using JDBC setters, never SQL
-interpolation. Naive datetimes are treated as UTC; aware datetimes are
-normalized to UTC. JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME
-may lose fractional precision through ``java.sql.Time``; timezone-aware time
-parameters are unsupported. SQL decimal results use ``decimal.Decimal``;
-Decimal parameters are not supported (bind a string for a DECIMAL column).
+date, time, and datetime. Readable binary streams returning bytes and text
+streams returning str are also accepted as input parameters; ``read(0)`` must
+return bytes-like data or str so the stream type can be identified. The client
+consumes but does not close streams, reading in bounded 64 KiB chunks before
+transmitting the complete value as a typed JDBC binary-stream or
+character-reader parameter. Values are bound using JDBC setters, never SQL
+interpolation.
+Naive datetimes are treated as UTC; aware datetimes are normalized to UTC.
+JDBC TIMESTAMP results are naive UTC datetimes. JDBC TIME may lose fractional
+precision through ``java.sql.Time``; timezone-aware time parameters are
+unsupported. SQL decimal results and parameters use ``decimal.Decimal`` with
+exact precision; non-finite decimal parameters are rejected. Protocol-only
+values without a DB-API scalar representation (for example ARRAY, REF, URL and
+row-id parameters), direct LOB-handle objects, and stream-valued query results
+are not exposed.
 The DB-API date/time/timestamp constructors, ``*FromTicks`` and ``Binary`` are
 available.
 
@@ -104,15 +206,19 @@ underlying JDBC statement; never retry a timed-out write automatically.
 Scope and safety
 ----------------
 
-SQL executes exactly once. A bounded H2 lexical routing rule skips leading
+SQL executes exactly once. A bounded lexical classifier skips leading
 whitespace and SQL comments (including nested block comments). ``SELECT``
 and ``VALUES`` use ``executeQuery``; ``INSERT``, ``UPDATE``, ``DELETE``,
 ``MERGE``, ``CREATE``, ``ALTER``, ``DROP`` and ``TRUNCATE`` use
-``executeUpdate``. These H2 families have unambiguous result kinds.
+``executeUpdate``. DML with result rows (``RETURNING``, ``OUTPUT`` or
+``SELECT ... FROM FINAL TABLE (...)``) also uses ``executeUpdate`` with the
+result-set response flag, so writes retain server-side write routing.
 Other statements, notably **all WITH statements**, ``CALL`` and parenthesized
 queries, use server-side JDBC ``PreparedStatement.execute`` through
 ``callResource``; JDBC decides their result kind. There is no speculative
 execution or guessing whether a WITH statement contains a SELECT or DML.
+Oracle ``RETURNING INTO`` output parameters and MySQL DML result sets are not
+exposed by this DB-API interface.
 
 Parameters use typed ``ParameterProto`` binding. On the JDBC fallback path,
 the protocol's add-batch mode binds without executing, then ``clearBatch``
@@ -127,26 +233,28 @@ The server-side connection session remains allocated until connection close;
 prefer short-lived connection contexts rather than leaving connections idle.
 
 All query rows are buffered in memory during ``execute``. The normal query
-path consumes the complete ``executeQuery`` stream, including every block.
-The JDBC fallback reads rows via multiple RPCs per row/cell. Both are intended
-for small L1 datasets, not large results or high throughput. Unsupported
-row-by-row/LOB stream modes fail explicitly rather than returning partial rows.
-There is no ``fetchNextRows`` pagination, scrollable cursor, LOB hydration, stored
-procedure, savepoint, XA, connection cache, admission controller, health
-checker, failover, or multi-node implementation. Basic manual transactions
-and scalar metadata do not constitute an L4 or broader maturity claim.
-Only H2 L1 is targeted and integration-tested; no compatibility claim is made
-for other databases.
+path consumes the complete ``executeQuery`` stream, including every block;
+the JDBC fallback pages results with ``fetchNextRows``. LOB results are
+materialized in memory, including CLOB hydration through ``readLob``; output
+stream objects are not exposed. Scrollable cursors and stored procedures are
+unsupported. XA lifecycle methods are available with ``xa=True``. Configured
+endpoints are health-checked for new connections and a bound session stays on
+its selected server; an unavailable bound server is surfaced rather than
+silently rerouted.
+After a CLOB is hydrated, follow-on scalar writes use reflective JDBC setters
+to avoid a server-side LOB registry cast failure; binary scalar parameters on
+that same connection are rejected explicitly. LOB stream inputs continue to
+use the typed update path.
 
-Transport is **plaintext**. Database credentials, SQL and data travel without
-encryption. Use only a trusted local/private environment or an externally
-secured transport. TLS and authentication configuration are not implemented.
-Do not enable the experimental SQL enhancer.
+Transport is plaintext by default. To use TLS, provide CA bytes with
+``root_certificates``; mutual TLS additionally requires both
+``client_certificate`` and ``client_key`` bytes. Credentials, SQL and data
+travel without encryption on plaintext connections. Do not enable the
+experimental SQL enhancer.
 
 Experimental ODBC alternative: pyodbc
 -------------------------------------
 
-The native ``ojp`` client remains an early, H2-focused L1 implementation.
 Another DB-API route is ``pyodbc`` → OJP C++ ODBC driver → OJP server.
 This is a practical bridge candidate, not a tested replacement or a claim
 that the ODBC driver's implementation levels transfer to Python.
@@ -267,3 +375,67 @@ the required ``connect``, ``executeQuery``, ``executeUpdate`` and
 ``terminateSession`` calls; WITH SELECT and a data-changing WITH query exercise
 JDBC fallback. H2 2.3.232 rejects top-level WITH UPDATE syntax; such server SQL
 errors are surfaced, not reclassified or retried.
+
+The two-node H2 tests require two OJP servers and read
+``tests/resources/h2_multinode.csv`` (override with
+``OJP_TEST_H2_MULTINODE_CSV``). The default in-memory database is independent
+on each OJP server. For custom fixtures, the ``{directory}`` URL placeholder
+is replaced with a temporary directory accessible to both local servers::
+
+    OJP_TEST_H2_MULTINODE=true \
+      OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
+      python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
+
+``tests/test_database.py`` contains the cumulative L1-L8 integration tests for H2,
+PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
+database test runs for every applicable row in the selected CSV, like the JDBC tests. The
+committed ``tests/resources/all_databases.csv`` contains connection URLs for
+all eight databases and can be reused by multiple tests. Each row has exactly
+``database,URL,user,password`` with no header; quote fields containing commas.
+The database field is one of ``h2``, ``postgres``, ``mysql``, ``mariadb``,
+``oracle``, ``sqlserver``, ``db2`` or ``cockroachdb``. It selects SQL dialect
+and test applicability for that row, including distinguishing PostgreSQL
+from CockroachDB when both use a PostgreSQL JDBC URL.
+
+Copy the fixture to a restricted file outside the repository and configure its
+URLs and credentials for your environment. Start OJP and every listed database,
+or remove rows for unavailable databases. Set ``OJP_TEST_DATABASE_CSV`` to the
+file and run::
+
+    OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
+      python -m unittest \
+        tests.test_database.DatabaseIntegrationTests.test_l1_connection_factory_termination_and_closed_state \
+        tests.test_database.DatabaseIntegrationTests.test_l1_public_crud_empty_result_sql_error_and_rpc_path \
+        tests.test_database.DatabaseIntegrationTests.test_l3_streamed_result_pagination_metadata_and_cleanup \
+        -v
+
+Run the cumulative L1-L8 database suite, including the dialect-specific type,
+statement, generated-key, supported DML-returning and result-set protocol
+scenarios, session-affinity checks, endpoint health/balancing, pool-cache reuse
+and failover/recovery, against the same CSV rows and two healthy OJP endpoints
+connected to the same backend databases. Provide the server JAR and JDBC driver
+directory so the restart test can start and stop its own isolated OJP nodes::
+
+    OJP_TEST_DATABASE_ENDPOINT=localhost:1059,localhost:1060 \
+    OJP_TEST_DATABASE_EXPECTED_HEALTHY=localhost:1059,localhost:1060 \
+    OJP_TEST_DATABASE_CSV=/path/to/connections.csv \
+    OJP_TEST_DATABASE_L8_SERVER_JAR=/path/to/ojp-server.jar \
+    OJP_TEST_DATABASE_L8_SERVER_LIBS=/path/to/ojp-libs \
+      python -m unittest tests.test_database.DatabaseIntegrationTests -v
+
+For H2 alone, ``tests/resources/h2_database.csv`` provides three connection
+rows for single-server testing. For shared H2 multinode coverage, run an H2 TCP
+server and use ``tests/resources/h2_shared.csv`` or an equivalent CSV row.
+``tests/resources/h2.csv`` remains the three-column fixture for ``test_h2.py``.
+PostgreSQL CI creates a four-column CSV at runtime and reuses it for the database
+and mTLS suites. Set
+``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default
+``localhost:1059``). The suite fails if the CSV is missing, empty or malformed,
+or if a connection fails.
+
+For DB2, ``OJP_TEST_DATABASE_SCHEMA`` selects the test schema and defaults to
+``DB2INST1``. For SQL Server, enable ``READ_COMMITTED_SNAPSHOT`` on the test
+database, matching the JDBC integration configuration. Set
+``OJP_TEST_DATABASE_XA=true`` only when the backend supports
+XA. The PostgreSQL CI job runs the full database suite after the H2
+integration gate succeeds.

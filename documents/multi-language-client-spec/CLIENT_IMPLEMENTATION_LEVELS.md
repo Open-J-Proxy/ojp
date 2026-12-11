@@ -1,7 +1,7 @@
 # OJP Client Implementation Levels
 
 > **Status:** Draft
-> **Purpose:** Define a common maturity scale (max 10 levels) for OJP clients and show current test-proven level coverage by database in the Java reference client.
+> **Purpose:** Define a common maturity scale (max 10 levels) for OJP clients and show integration coverage targets by database in the Java reference client.
 > **Companions:** [`CLIENT_SPEC.md`](CLIENT_SPEC.md), [`CLIENT_SPEC_AI.md`](CLIENT_SPEC_AI.md)
 > **Protocol source:** `ojp-grpc-contract/proto/StatementService.proto`, `echo.proto`
 
@@ -43,26 +43,25 @@ Each level includes all lower levels.
 
 ---
 
-## 3) Current Test-Proven Coverage by Database (Java Reference)
+## 3) Coverage Targets by Database (Java Reference)
 
-This table describes what is currently demonstrated by tests in `ojp-jdbc-driver/src/test/java`.
+These targets reflect the integration suites and CI gates in `ojp-jdbc-driver`. The mTLS tests exercise JDBC and XA operations against two servers, while failure and recovery are also covered by separate multinode tests. Those tests alone do not establish that all combined L10 failure scenarios run over mTLS; certification requires passing the criteria in section 6.
 
-| Database | Highest achieved level (current tests) | Evidence highlights |
+| Database | Target level | Evidence highlights |
 |---|---:|---|
-| **H2** | **L8** | CRUD, type coverage, transaction/savepoint, session affinity, and non-XA operational behavior (`H2*` integration suites + multinode client tests). |
+| **H2** | **L9** | CRUD, type coverage, transaction/savepoint, session affinity, and XA lifecycle/recovery (`H2*` integration suites + multinode client tests). |
 | **PostgreSQL** | **L10** | Full non-XA + XA, session-affinity, operational, and multinode coverage, plus `MtlsIntegrationTest` against two OJP servers requiring client certificates. The test verifies trusted-client success and rejection of missing or untrusted certificates. |
-| **MySQL** | **L8** | CRUD/types/session-affinity and operational multinode behavior are covered; no dedicated MySQL XA suite found. |
-| **MariaDB** | **L6** | Covered mainly through shared MySQL/MariaDB suites and generic CRUD paths; dedicated MariaDB operational/XA depth is limited. |
-| **Oracle** | **L9** | Strong CRUD/types/LOB/transaction coverage plus Oracle XA (`OracleXAIntegrationTest`); full multinode-XA conformance not database-dedicated. |
-| **SQL Server** | **L9** | Broad SQL Server suites including metadata/result-set/LOB/session-affinity and XA (`SQLServerXAIntegrationTest`). |
+| **MySQL** | **L10** | CRUD/types/session-affinity, `MySQLMariaDBXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
+| **MariaDB** | **L10** | Shared MySQL/MariaDB CRUD and XA suites, multinode tests, and `MtlsIntegrationTest`. |
+| **Oracle** | **L10** | CRUD/types/LOB/transaction suites, `OracleXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
+| **SQL Server** | **L10** | Metadata/result-set/LOB/session-affinity suites, `SQLServerXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
 | **DB2** | **L10** | DB2 CRUD/types/metadata/LOB/transaction/session-affinity and XA suites, plus DB2-specific two-server stateless failover/recovery, sticky-session failure without rerouting, and mTLS acceptance/rejection coverage. |
-| **CockroachDB** | **L8** | CRUD/types/LOB/transaction and large result-set coverage; no dedicated XA coverage found. |
+| **CockroachDB** | **L8** | CRUD/types/LOB/transaction and large result-set coverage; CockroachDB does not support XA. |
 
-The JDBC PostgreSQL L10 CI job runs `MtlsIntegrationTest` with two OJP servers and a shared PostgreSQL database. The DB2 job runs its own DB2 XA, session-affinity, multinode failover/recovery, and mTLS suites against two DB2-connected OJP servers.
+The JDBC mTLS CI jobs run `MtlsIntegrationTest` with two OJP servers for PostgreSQL, MySQL, MariaDB, Oracle, and SQL Server. The DB2 job runs its own DB2 XA, session-affinity, multinode failover/recovery, and mTLS suites against two DB2-connected OJP servers.
 
-The H2 Java reference client now has an XA lifecycle integration suite in
-`ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/h2/H2XAIntegrationTest.java`.
-H2 remains listed at L8 until the new suite passes CI.
+The H2 Java reference client's L9 XA lifecycle suite is explicitly run in the
+main CI workflow with `H2XAIntegrationTest`.
 
 ### Non-Java client implementation targets
 
@@ -80,7 +79,13 @@ These entries describe the levels targeted by the language client modules; they 
 | Dart (`ojp-client-dart-drift`) | H2 | **L1** | `test/h2_l1_integration_test.dart` exercises the real-server CRUD and lifecycle path. |
 | .NET ADO.NET (`ojp-client-dotnet-ado-net`) | H2 | **L1** | `tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` exercises the real-server CRUD/lifecycle path using `TestData/h2_l1_connection.csv`. |
 | PHP PDO-compatible (`ojp-client-php-pdo`) | H2 | **L1** | `tests/h2_l1_integration.php` exercises the real-server CRUD and lifecycle path. |
-| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L1** | `tests/test_h2.py` exercises the real-server CRUD and lifecycle path. |
+| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L4** | `tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L4 behavior, including the CSV-backed L2 type/statement matrix. |
+| Python DB-API (`ojp-client-python-dbapi`) | PostgreSQL | **L4** | `tests/test_database.py` covers cumulative L1-L4 behavior and the PostgreSQL-specific L2 types and result-producing DML. |
+| Python DB-API (`ojp-client-python-dbapi`) | MySQL / MariaDB | **L2** | `tests/test_database.py` covers the L2 scalar, Boolean/binary/time, generated-key and statement cases using each database's CSV row. |
+| Python DB-API (`ojp-client-python-dbapi`) | Oracle | **L2** | `tests/test_database.py` covers scalar bindings, Oracle NUMBER/RAW/DATE, generated keys and statement behavior. |
+| Python DB-API (`ojp-client-python-dbapi`) | SQL Server | **L2** | `tests/test_database.py` covers scalar bindings, BIT/VARBINARY/DATETIME2, generated keys and OUTPUT result rows. |
+| Python DB-API (`ojp-client-python-dbapi`) | DB2 | **L2** | `tests/test_database.py` covers scalar bindings, Boolean/binary/time, generated keys and FINAL TABLE result rows. |
+| Python DB-API (`ojp-client-python-dbapi`) | CockroachDB | **L2** | `tests/test_database.py` covers scalar bindings, BYTES/Boolean/time, generated keys and RETURNING result rows. |
 | Ruby DBI (`ojp-client-ruby-dbi`) | H2 | **L1** | `test/integration/h2_l1_test.rb` exercises the real-server CRUD and lifecycle path. |
 
 ### Important interpretation note
@@ -107,7 +112,13 @@ These levels are based on each language client's own integration tests and are i
 | **Dart** | H2 | **L1** | `ojp-client-dart-drift/test/h2_l1_integration_test.dart` |
 | **.NET ADO.NET** | H2 | **L1** | `ojp-client-dotnet-ado-net/tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` |
 | **PHP PDO-compatible** | H2 | **L1** | `ojp-client-php-pdo/tests/h2_l1_integration.php` |
-| **Python DB-API 2.0** | H2 | **L1** | `ojp-client-python-dbapi/tests/test_h2.py` |
+| **Python DB-API 2.0** | H2 | **L4** | `ojp-client-python-dbapi/tests/test_h2.py` and `tests/test_database.py`; cumulative L1-L4 plus L2 typed parameters, statements, generated keys and update-result routing. |
+| **Python DB-API 2.0** | PostgreSQL | **L4** | `ojp-client-python-dbapi/tests/test_database.py`; cumulative CRUD, L2 type/statement coverage, pagination and transaction/savepoint cases. |
+| **Python DB-API 2.0** | MySQL / MariaDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, generated-key and database-specific type suites. |
+| **Python DB-API 2.0** | Oracle | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, NUMBER/RAW/DATE and generated-key suites. |
+| **Python DB-API 2.0** | SQL Server | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BIT/VARBINARY/DATETIME2 and OUTPUT suites. |
+| **Python DB-API 2.0** | DB2 | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, Boolean/binary/time and FINAL TABLE suites. |
+| **Python DB-API 2.0** | CockroachDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BYTES/Boolean/time and RETURNING suites. |
 | **Ruby DBI** | H2 | **L1** | `ojp-client-ruby-dbi/test/integration/h2_l1_test.rb` |
 
 PostgreSQL L5 is assessed against the PostgreSQL Java JDBC reference's
@@ -191,7 +202,7 @@ Use this checklist to certify the **tested-achieved** level of a client. A level
 | **L7 — Multinode operations** | With two or more servers, verify configured endpoint selection/balancing and that new sessions can use healthy nodes. Verify health probing detects down/up nodes, cluster-health information is propagated, and cached pool identity is reused; simulate a stale/missing pool (`NOT_FOUND`) and verify reconnect plus one safe retry only when no sticky session exists. | JDBC `LoadAwareServerSelectionTest`, `MultinodeConnectionManagerClusterHealthTest`, `ConnectRpcSkipOptimisationTest`; ODBC `tests/h2_l7_integration_test.cpp` and database-specific `*_l7_integration_test.cpp` |
 | **L8 — Resilience + recovery** | Stop one node and verify eligible stateless operations retry on a healthy node within configured limits; restart it and verify health recovery, successful reuse, and redistribution. Confirm sticky-session loss is surfaced, SQL/database errors do not trigger failover, pool exhaustion is surfaced without retry, and failures do not corrupt subsequent healthy operations. | JDBC `MultinodeFailoverTest`, `MultinodeRecoveryTest`, `MultinodeConnectionManagerErrorHandlingTest`; ODBC `tests/h2_l8_integration_test.cpp` and database-specific `*_l8_integration_test.cpp` |
 | **L9 — XA** | Exercise XA start/end, one- and two-phase commit, rollback, prepare/recovery scan, forget where supported, transaction timeout behavior, and resource-manager identity (`isSameRM` or equivalent). Verify XA session affinity, XA-specific errors, and that operations are not retried unsafely; include XA data-source/host API integration. | JDBC `H2XAIntegrationTest`, `*XAIntegrationTest`; ODBC `tests/h2_l9_integration_test.cpp` and database-specific `*_l9_integration_test.cpp` |
-| **L10 — Combined multinode + mTLS conformance** | Run a combined multi-server scenario that exercises L1–L9 behavior: non-XA failover and recovered-node reuse; sticky-session and XA affinity/failure behavior; SQL-error versus transport-error classification; and correct XA commit/rollback/recovery without unsafe rerouting or retries. All tested endpoints must require trusted client certificates. Verify successful client-certificate authentication through the public client API, and that connections fail when the client certificate is absent or untrusted; verify data outcomes after each recovery/failure transition. | JDBC PostgreSQL runs `org.openjproxy.jdbc.MtlsIntegrationTest` against two mTLS OJP servers and a shared database, alongside the existing multinode, affinity, and XA suites. ODBC's PostgreSQL, SQL Server and shared MariaDB/MySQL L10 suites perform authentication/rejection checks on every endpoint and combined operational/XA scenarios over mTLS. Both clients use credentials generated by `scripts/generate-jdbc-mtls-test-certificates.sh`. |
+| **L10 — Combined multinode + mTLS conformance** | Run a combined multi-server scenario that exercises L1–L9 behavior: non-XA failover and recovered-node reuse; sticky-session and XA affinity/failure behavior; SQL-error versus transport-error classification; and correct XA commit/rollback/recovery without unsafe rerouting or retries. All tested endpoints must require trusted client certificates. Verify successful client-certificate authentication through the public client API, and that connections fail when the client certificate is absent or untrusted; verify data outcomes after each recovery/failure transition. | JDBC runs `org.openjproxy.jdbc.MtlsIntegrationTest` against two mTLS OJP servers for PostgreSQL, MySQL, MariaDB, Oracle, and SQL Server, alongside separate multinode, affinity, and XA suites; DB2 has its own mTLS suite. ODBC's PostgreSQL, SQL Server and shared MariaDB/MySQL L10 suites perform authentication/rejection checks on every endpoint and combined operational/XA scenarios over mTLS. Both clients use credentials generated by `scripts/generate-jdbc-mtls-test-certificates.sh`. |
 
 Oracle PL/SQL `RETURNING ... INTO` binds output parameters and is not a result-set form; it is outside this L2 capability and requires callable-statement output-parameter support.
 

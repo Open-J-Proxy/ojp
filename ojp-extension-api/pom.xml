@@ -12,4 +12,8 @@
     <artifactId>ojp-extension-api</artifactId>
     <name>OJP Extension API</name>
     <description>Transport-independent contracts for OJP extensions</description>
+    <properties>
+        <maven.compiler.source>25</maven.compiler.source>
+        <maven.compiler.target>25</maven.compiler.target>
+    </properties>
 </project>

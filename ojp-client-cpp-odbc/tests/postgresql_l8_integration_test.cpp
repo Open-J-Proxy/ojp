@@ -181,7 +181,7 @@ void verify_label(SQLHSTMT statement, const std::string& table, int id,
 
 std::string blocking_aggregate_query(const std::string& database) {
     if (database == "Oracle") {
-        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 10000000";
+        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 1000000";
     }
     if (database == "DB2") {
         return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
@@ -356,7 +356,7 @@ int run_connection(const DatabaseConfig& config,
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, first_connection);
         stage = "create failover table";
         execute_direct(first_statement, "CREATE TABLE " + table +
-                                       " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                       " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
         stage = "insert initial failover row";
         execute_direct(first_statement, "INSERT INTO " + table +

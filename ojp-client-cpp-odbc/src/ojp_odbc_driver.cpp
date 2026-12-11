@@ -4153,6 +4153,7 @@ SQLRETURN add_request_parameters(StatementHandle* statement, StatementRequest* r
                                  std::size_t marker_count, std::int32_t index_offset) {
     auto* connection = statement->connection;
     const bool postgres = connection->url.find("jdbc:postgresql:") != std::string::npos;
+    const bool oracle = connection->url.rfind("jdbc:oracle:", 0) == 0;
     for (const auto& entry : statement->parameters) {
         if (entry.first > marker_count) {
             continue;
@@ -4184,8 +4185,10 @@ SQLRETURN add_request_parameters(StatementHandle* statement, StatementRequest* r
                 }
                 continue;
             }
+            const bool oracle_clob_stream = oracle &&
+                bound.parameter_type != SQL_LONGVARBINARY;
             if (bound.parameter_type != SQL_LONGVARBINARY &&
-                lob_data.size() <= kInlineTextLobLimit) {
+                lob_data.size() <= kInlineTextLobLimit && !oracle_clob_stream) {
                 // Long text goes inline (setString/setNString). OJP server 1.0.x does not handle
                 // PT_N_CLOB and would call setObject(uuid), storing the LOB UUID instead of the text.
                 parameter->set_type(bound.parameter_type == SQL_WLONGVARCHAR
@@ -4521,7 +4524,13 @@ SQLRETURN execute_statement(StatementHandle* statement) {
         std::string result_set_uuid;
         bool row_by_row = false;
         bool decoded_all = true;
+        SQLRETURN clob_result = SQL_SUCCESS;
+        const bool materialize_clobs_while_open =
+            connection->url.rfind("jdbc:db2:", 0) == 0;
         auto append_result = [&](const OpResult& result) {
+            if (!SQL_SUCCEEDED(clob_result)) {
+                return std::size_t{0};
+            }
             if (result.has_session()) {
                 update_session(connection, result.session(), request_session);
             }
@@ -4546,6 +4555,18 @@ SQLRETURN execute_statement(StatementHandle* statement) {
                     if (!decode_value(column, &cell)) {
                         decoded_all = false;
                     }
+                    const auto* text = std::get_if<std::string>(&cell);
+                    if (materialize_clobs_while_open && text != nullptr &&
+                        text->compare(0, sizeof("OJP_CLOB_PREFIX:") - 1,
+                                      "OJP_CLOB_PREFIX:") == 0) {
+                        Cell materialized;
+                        clob_result = materialize_lob_cell(statement, cell, SQL_C_CHAR,
+                                                           &materialized);
+                        if (!SQL_SUCCEEDED(clob_result)) {
+                            return std::size_t{0};
+                        }
+                        cell = std::move(materialized);
+                    }
                     decoded.push_back(std::move(cell));
                 }
                 statement->rows.push_back(std::move(decoded));
@@ -4563,7 +4584,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
                 append_result(result);
             }
             const auto status = reader->Finish();
-            if (status.ok()) {
+            if (status.ok() || !SQL_SUCCEEDED(clob_result)) {
                 break;
             }
             if (attempt == connection->retry_attempts ||
@@ -4585,7 +4606,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
         }
         // SQL Server and DB2 send one row at a time when the result has binary or LOB
         // columns; the remaining rows must be pulled with fetchNextRows.
-        while (row_by_row && !result_set_uuid.empty()) {
+        while (row_by_row && !result_set_uuid.empty() && SQL_SUCCEEDED(clob_result)) {
             StatementService::Stub* fetch_stub = route_session_rpc(connection);
             com::openjproxy::grpc::ResultSetFetchRequest fetch;
             fetch.mutable_session()->CopyFrom(connection->session);
@@ -4612,6 +4633,9 @@ SQLRETURN execute_statement(StatementHandle* statement) {
             if (!SQL_SUCCEEDED(close_result)) {
                 return close_result;
             }
+        }
+        if (!SQL_SUCCEEDED(clob_result)) {
+            return clob_result;
         }
         if (!decoded_all) {
             return fail(statement, "OJP returned a result type unsupported by the ODBC client", "HY000");

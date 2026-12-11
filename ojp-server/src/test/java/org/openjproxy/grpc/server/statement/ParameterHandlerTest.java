@@ -236,6 +236,19 @@ class ParameterHandlerTest {
     }
 
     @Test
+    void shouldBindClobParameterFromSessionLob() throws Exception {
+        String clobId = "clob-id";
+        Clob clob = new SerialClob("Unicode text: 東京".toCharArray());
+        when(sessionManager.getLob(session, clobId)).thenReturn(clob);
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CLOB)
+                .values(List.of(clobId)).build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        verify(ps).setClob(1, clob);
+    }
+
+    @Test
     void shouldBindNationalClobParameterFromSessionLob() throws Exception {
         String clobId = "clob-id";
         String expectedValue = "Unicode text: 東京";

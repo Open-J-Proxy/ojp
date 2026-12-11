@@ -91,14 +91,24 @@ public final class ExamplePlugin implements OjpPlugin, RequestInterceptor {
 }
 ```
 
-Before calling `proceed`, an interceptor may inspect metadata, place request-local values in
-`attributes()`, request a permitted SQL replacement, or throw `RequestRejectedException`. It must
-call `proceed()` at most once, on the same thread, before returning. It must not retain the context
-or continuation. After `proceed`, control returns in reverse order; SQL mutation is no longer
-permitted. Returning without proceeding or rejecting is an error. Rewrites of requests with
-bindings, batch additions, an existing statement ID or a `?` character in either SQL are
-rejected, not remapped. This conservative character check also prevents rewriting SQL with a
-literal `?`. There is no synthetic successful response contract.
+An interceptor has two supported choices: call `chain.proceed()` once to let OJP handle the request,
+or throw `RequestRejectedException` to reject it. For example:
+
+```java
+if (request.isCancelled()) {
+    throw new RequestRejectedException("Request cancelled");
+}
+chain.proceed();
+```
+
+The interceptor can inspect metadata or make a permitted SQL replacement before proceeding. After
+proceeding, it may do post-request work, but cannot change SQL. It must not retain the context or
+continuation, call the continuation from another thread, or call it more than once.
+
+A plugin can send a synthetic response only if it has another way to write that response. The
+current interceptor API does not provide a response writer; returning without proceeding or
+rejecting is an error. Rewrites are rejected for requests with bindings, batch additions, a tracked
+statement ID, generated keys, or a `?` character in the SQL.
 For intercepted updates reusing a registered prepared-statement ID, OJP checks that the supplied
 SQL exactly matches the SQL recorded when that statement was created; unknown or mismatched
 identities are rejected before interception. Rewrites are also disabled when creating a

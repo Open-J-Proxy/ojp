@@ -11,61 +11,38 @@ limitations. The analysis below preserves the historical investigation and propo
 features are not automatically implemented. In particular, interception does **not** cover every
 database operation and must not be used as a mandatory SQL security boundary.
 
-The implemented order for query and update requests is: interceptor chain, then the existing action's
-SQL classification, circuit breaker, admission, routing, cache, connection acquisition, statement
-creation, binding and execution. SQL and existing bindings cannot be independently rewritten:
-rewrites are rejected for bound requests, existing statement IDs, batch additions and SQL
-containing a `?` character (including literals, conservatively). Interceptors
-must call their synchronous, thread-confined continuation at most once or explicitly reject; implicit
-short-circuits fail. Successful synthetic responses are not supported. Exceptions from post-execution
-interceptor work are logged rather than turning a successful operation into a reported failure.
-Intercepted updates that reuse prepared-statement identifiers must match the SQL recorded at
-statement creation; unverifiable or mismatched identifiers are rejected before interception.
-Rewrites are also disabled when creating generated-key-tracked statements.
-Terminal response notifications are observational, exactly once per terminal SQL response, and do not
-mean a server-side result set has been consumed or closed.
-Logical session creation and manager removal are also observable, once per registered session and
-in that order. Removal is not a guarantee of physical resource closure, especially for pooled XA.
-Local transaction and XA start/end/prepare/commit/rollback/forget terminal responses are observable.
-These events describe responses, not definitive database transaction state; a failed commit response
-can follow a committed write. They do not expose XA branch identifiers, cover XA recovery or enforce
-ordering across different requests. Listener failures do not change responses or block cleanup.
-Registered result sets emit observational registration, first observed exhaustion, successful
-explicit result-set close and session-registry removal events. Exhaustion is not response completion;
-registry removal is not guaranteed physical closure, and implicit closure by JDBC statements or
-connections is not observed. Cache hits without registered result sets do not produce these events.
+### Implemented behavior
 
-Datasource overrides are merged with global plugin settings and supplied as immutable, complete
-maps at initialization. Plugins opt in to applying these using the request's datasource name;
-plugins that do not support overrides reject them at startup. The connection-hash datasource ID
-remains separate so the enhancer does not share metadata caches across connection identities.
-When SQL interceptors apply, requests for existing sessions with a mismatched datasource ID are
-rejected before execution. Listener-only configurations and transaction events use the registered
-session's datasource without rejecting requests.
+SQL query and update interceptors run before OJP classifies and executes the request. An interceptor
+can inspect request metadata, make a permitted SQL rewrite, continue once, or reject. For example:
 
-Optional `ojp.plugins.requireSqlInterception=true` rejects SQL requests without an applicable
-interceptor and blocks reflective resource calls other than narrowly defined cleanup. It fails
-startup without an active interceptor and disallows startup-disable policies. Binary-stream
-creation is rejected because it can prepare SQL before interception. This is a conservative
-compatibility-breaking mode, not a general database security sandbox or interception of reflection.
+```java
+if (request.isCancelled()) {
+    throw new RequestRejectedException("Request cancelled");
+}
+chain.proceed();
+```
 
-Metadata snapshots use separate core-owned connections and admission permits before routing, and
-are unavailable in existing sessions and XA. Plugins own only their own resources. No per-plugin
-classloader isolation, hot reload, comprehensive physical resource lifecycle events or measured
-performance guarantee is provided. Optional side-effect-free interceptors may continue on ordinary
-pre-continuation exceptions only when request attributes have not been accessed; SQL and execution
-schema changes are restored. Explicit rejection, cancellation and errors never trigger fallback;
-neither do failures after continuation, which cannot cause re-execution. Optional plugins may
-explicitly be disabled on initialization failure, provided cleanup succeeds. The logged plugin-layout
-fingerprint excludes all plugin-specific settings because those may contain secrets, so it
-cannot establish configuration or binary equality.
-The enhancer requires transformed SQL to execute on the primary datasource with the same default
-catalog and schema as its snapshot; mismatches and replica routing are rejected before execution.
-For each eligible query, the enhancer checks the default catalog/schema through a separate pooled
-connection and refreshes its per-datasource snapshot and SQL cache when that identity changes.
-An identity mismatch between metadata and execution connections can still cause rejection. Matching
-defaults do not establish equal search paths, roles, permissions or metadata. The enhancer remains
-experimental, and its fallback cannot make arbitrary SQL rewrites safe.
+Returning without continuing or rejecting is an error. A plugin may create a synthetic response only
+if it has its own way to write that response; the current interceptor API does not provide a response
+writer. SQL rewrites are restricted when requests have bindings, batch additions, a tracked statement
+ID, generated keys, or a `?` character.
+
+Listeners observe terminal SQL responses; logical session creation and removal; transaction and XA
+responses; and selected result-set events. These are observations, not proof that a database
+transaction committed or a JDBC resource physically closed. Implicit result-set closure is not
+observed. Listener failures do not change request results or prevent cleanup.
+
+Datasource-specific settings are optional overrides of global plugin settings. The enhancer uses
+separate metadata connections, refreshes snapshots when the default catalog/schema changes, and
+rejects transformed SQL when the execution schema differs or routing selects a replica. It remains
+experimental; matching defaults do not prove matching permissions, search paths or metadata.
+
+`ojp.plugins.requireSqlInterception=true` can reject requests without an interceptor and restrict
+reflective JDBC calls, but it does not make plugins a database security boundary. Plugins are trusted
+code in the server process. The API has no per-plugin classloader isolation or hot reload. Optional
+plugins may be disabled on startup failure, and a configured fail-open policy applies only to
+ordinary failures before execution when no request attributes were accessed.
 
 ## Purpose
 

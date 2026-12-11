@@ -23,6 +23,13 @@ from tests.l8_servers import Server
 
 
 class DatabaseFixtureTests(unittest.TestCase):
+    def test_l8_restart_server_enables_mtls_before_the_jar_argument(self):
+        server = Server("server.jar", "drivers", "/tmp/test-certificates")
+        jar_index = server.command.index("-jar")
+        self.assertIn("-Dojp.server.tls.enabled=true", server.command[:jar_index])
+        self.assertIn("-Dojp.server.tls.clientAuthRequired=true", server.command[:jar_index])
+        self.assertEqual(server.command[jar_index + 1], "server.jar")
+
     def test_csv_rows_and_quoted_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connections.csv"
@@ -1807,7 +1814,10 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.skipTest("configure the OJP JAR and JDBC driver directory for process restart")
         options = {"autocommit": True, "load_balancing": "round-robin", "retry_delay": 0,
                    "health_check_interval": 0.5, "timeout": 5}
-        with Server(jar, drivers) as first, Server(jar, drivers) as second, self.endpoint_recorders() as recorders:
+        tls_cert_dir = os.environ.get("OJP_TEST_DATABASE_L8_SERVER_TLS_CERT_DIR")
+        with Server(jar, drivers, tls_cert_dir) as first, Server(
+            jar, drivers, tls_cert_dir,
+        ) as second, self.endpoint_recorders() as recorders:
             options["endpoint"] = f"{first.endpoint},{second.endpoint}"
             with closing(self.connect(**options)) as stateless:
                 with closing(self.connect(**options)) as alternate:

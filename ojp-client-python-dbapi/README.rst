@@ -16,12 +16,12 @@ one is claimed.
 | Database | Achieved level |
 |---|---:|
 | H2 | L9 |
-| PostgreSQL | L9 |
-| MySQL | L9 |
-| MariaDB | L9 |
-| Oracle | L9 |
-| SQL Server | L9 |
-| DB2 | L9 |
+| PostgreSQL | L10 |
+| MySQL | L10 |
+| MariaDB | L10 |
+| Oracle | L10 |
+| SQL Server | L10 |
+| DB2 | L10 |
 | CockroachDB | L8 |
 
 L1 coverage for every listed database exercises connection creation and
@@ -76,7 +76,13 @@ verifies XA connection configuration, resource-manager identity, one- and
 two-phase commit, recovery scans, rollback visibility, transaction timeouts,
 session affinity and non-replay after transport errors. XA forget is intended
 for heuristically completed branches, not ordinary commits. CockroachDB remains
-at L8 because it does not support XA.
+at L8 because it does not support XA. L10 coverage on PostgreSQL, MySQL,
+MariaDB, Oracle, SQL Server and DB2 reruns the cumulative L1-L9 integration
+suite through two OJP endpoints requiring mutual TLS. The suite also exercises
+stateless failover, recovered-node reuse, sticky-session loss, XA affinity and
+commit/rollback/recovery over TLS; separate checks require successful
+client-certificate authentication and reject missing or untrusted certificates.
+H2 remains at L9 and CockroachDB at L8.
 
 Installation
 ------------
@@ -395,8 +401,9 @@ is replaced with a temporary directory accessible to both local servers::
       OJP_TEST_H2_MULTINODE_ADDR=localhost:1059,localhost:1060 \
       python -m unittest tests.test_h2.H2MultinodeIntegrationTests -v
 
-``tests/test_database.py`` contains the cumulative L1-L9 integration tests for H2,
-PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB. Each
+``tests/test_database.py`` contains the cumulative L1-L9 integration tests for
+H2, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2 and CockroachDB, plus
+the L10 mTLS run for PostgreSQL, MySQL, MariaDB, Oracle, SQL Server and DB2. Each
 database test runs for every applicable row in the selected CSV, like the JDBC tests. The
 committed ``tests/resources/all_databases.csv`` contains connection URLs for
 all eight databases and can be reused by multiple tests. Each row has exactly
@@ -440,7 +447,11 @@ rows for single-server testing. For shared H2 multinode coverage, run an H2 TCP
 server and use ``tests/resources/h2_shared.csv`` or an equivalent CSV row.
 ``tests/resources/h2.csv`` remains the three-column fixture for ``test_h2.py``.
 PostgreSQL CI creates a four-column CSV at runtime and reuses it for the database
-and mTLS suites. Set
+and mTLS suites. For L10, the complete applicable L1-L9 database suite is run
+again against the two mTLS endpoints, with the same backend CSV and client
+certificates; the L8 restart test starts its temporary OJP nodes with the same
+TLS trust configuration. H2's L1-L9 integration suite is the required CI gate
+before any non-H2 database jobs start. Set
 ``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default
 ``localhost:1059``). The suite fails if the CSV is missing, empty or malformed,
 or if a connection fails.

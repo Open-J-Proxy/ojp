@@ -100,6 +100,17 @@ void run(const std::string& connection_string) {
     expect_row(fetch_tables_row(statement), {"db", "dbo", "items", "TABLE", "<null>"},
                "SQLTables with all types for a table");
 
+    success(SQLGetTypeInfo(statement, SQL_INTEGER), "SQLGetTypeInfo(SQL_INTEGER)");
+    success(SQLFetch(statement), "SQLFetch(SQLGetTypeInfo)");
+    SQLINTEGER type = 0;
+    SQLLEN type_length = 0;
+    success(SQLGetData(statement, 2, SQL_C_SLONG, &type, sizeof(type), &type_length),
+            "SQLGetData(SQLGetTypeInfo)");
+    require(type == SQL_INTEGER && type_length != SQL_NULL_DATA,
+            "SQLGetTypeInfo returned an unexpected type");
+    require(SQLFetch(statement) == SQL_NO_DATA, "SQLGetTypeInfo returned an extra type");
+    success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(SQLGetTypeInfo)");
+
     SQLFreeHandle(SQL_HANDLE_STMT, statement);
     SQLDisconnect(connection);
     SQLFreeHandle(SQL_HANDLE_DBC, connection);
@@ -120,6 +131,7 @@ int main(int argc, char** argv) {
             "metadata TableTypes ",
             "metadata Tables <null>|dbo|%|[TABLE,VIEW]",
             "metadata Tables <null>|<null>|items|<null>",
+            "metadata TypeInfo ",
         };
         for (const auto& line : expected) {
             require(contains_line(calls, line), "Missing metadata call: " + line);

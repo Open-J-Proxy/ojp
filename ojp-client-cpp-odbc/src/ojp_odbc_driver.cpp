@@ -4732,7 +4732,8 @@ SQLRETURN execute_metadata_statement(StatementHandle* statement, const std::stri
             return fail_grpc(statement, status, context);
         }
         const auto rows_fetched = append_result(fetched);
-        if (rows_fetched == 0) {
+        if (rows_fetched == 0 ||
+            fetched.flag().find(kResultSetLastBlockFlag) != std::string::npos) {
             break;
         }
     }
@@ -7994,10 +7995,20 @@ static SQLRETURN get_type_info_unguarded(SQLHSTMT statement, SQLSMALLINT data_ty
         }
         const auto type_column_index = static_cast<std::size_t>(
             std::distance(target->columns.begin(), type_column));
-        for (const auto& row : target->rows) {
-            if (type_column_index >= row.size() ||
-                (!std::holds_alternative<std::int32_t>(row[type_column_index]) &&
-                 !std::holds_alternative<std::int64_t>(row[type_column_index]))) {
+        for (auto& row : target->rows) {
+            if (type_column_index >= row.size()) {
+                return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
+            }
+            auto& cell = row[type_column_index];
+            if (std::holds_alternative<std::string>(cell)) {
+                std::int64_t value = 0;
+                bool fraction_lost = false;
+                if (!cell_as_int64(cell, &value, &fraction_lost) || fraction_lost) {
+                    return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
+                }
+                cell = value;
+            } else if (!std::holds_alternative<std::int32_t>(cell) &&
+                       !std::holds_alternative<std::int64_t>(cell)) {
                 return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
             }
         }

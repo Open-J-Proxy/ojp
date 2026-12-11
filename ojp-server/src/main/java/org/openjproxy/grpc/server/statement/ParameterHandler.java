@@ -8,7 +8,9 @@ import org.openjproxy.grpc.dto.ParameterType;
 import org.openjproxy.grpc.server.SessionManager;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.sql.Array;
@@ -229,6 +231,10 @@ public class ParameterHandler {
             case BINARY_STREAM:
                 setBinaryStreamParameter(ps, idx, param);
                 break;
+            case CHARACTER_READER:
+                String value = (String) param.getValues().get(0);
+                ps.setCharacterStream(idx, value == null ? null : new SurrogateSafeReader(value));
+                break;
             case NULL:
                 ps.setNull(idx, (int) param.getValues().get(0));
                 break;
@@ -247,6 +253,25 @@ public class ParameterHandler {
             default:
                 ps.setObject(idx, param.getValues().get(0));
                 break;
+        }
+    }
+
+    private static class SurrogateSafeReader extends StringReader {
+        private SurrogateSafeReader(String value) {
+            super(value);
+        }
+
+        @Override
+        public int read(char[] buffer, int offset, int length) throws IOException {
+            synchronized (lock) {
+                int count = super.read(buffer, offset, length);
+                // Some JDBC drivers encode each read separately, so keep surrogate pairs together.
+                if (count > 1 && Character.isHighSurrogate(buffer[offset + count - 1])) {
+                    super.skip(-1);
+                    return count - 1;
+                }
+                return count;
+            }
         }
     }
 

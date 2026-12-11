@@ -236,6 +236,67 @@ class ParameterHandlerTest {
     }
 
     @Test
+    void shouldBindCharacterStreamParameterAsReader() throws Exception {
+        String value = "λ🙂漢字".repeat(5000);
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(List.of(value)).build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        ArgumentCaptor<Reader> readerCaptor = ArgumentCaptor.forClass(Reader.class);
+        verify(ps).setCharacterStream(eq(1), readerCaptor.capture());
+        char[] result = new char[value.length()];
+        assertEquals(value.length(), readerCaptor.getValue().read(result));
+        assertEquals(value, new String(result));
+    }
+
+    @Test
+    void shouldKeepSurrogatePairTogetherAtCharacterStreamBufferBoundary() throws Exception {
+        String value = "a".repeat(8191) + "🙂" + "end";
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(List.of(value)).build();
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        ArgumentCaptor<Reader> readerCaptor = ArgumentCaptor.forClass(Reader.class);
+        verify(ps).setCharacterStream(eq(1), readerCaptor.capture());
+        Reader reader = readerCaptor.getValue();
+        char[] buffer = new char[value.length() + 1];
+        int first = reader.read(buffer, 1, 8192);
+        assertEquals(8191, first);
+        int second = reader.read(buffer, first + 1, buffer.length - first - 1);
+        assertEquals(value, new String(buffer, 1, first + second));
+        assertEquals(-1, reader.read(buffer, 0, buffer.length));
+    }
+
+    @Test
+    void shouldPreserveCharacterStreamWhenReadOneCharacterAtATime() throws Exception {
+        String value = "a🙂";
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(List.of(value)).build();
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        ArgumentCaptor<Reader> readerCaptor = ArgumentCaptor.forClass(Reader.class);
+        verify(ps).setCharacterStream(eq(1), readerCaptor.capture());
+        Reader reader = readerCaptor.getValue();
+        char[] result = new char[value.length()];
+        for (int i = 0; i < result.length; i++) {
+            assertEquals(1, reader.read(result, i, 1));
+        }
+        assertEquals(value, new String(result));
+        assertEquals(-1, reader.read(result, 0, 1));
+    }
+
+    @Test
+    void shouldBindNullCharacterStream() throws SQLException {
+        Parameter param = Parameter.builder().index(1).type(ParameterType.CHARACTER_READER)
+                .values(Arrays.asList((Object) null)).build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        verify(ps).setCharacterStream(1, null);
+    }
+
+    @Test
     void shouldBindNationalClobParameterFromSessionLob() throws Exception {
         String clobId = "clob-id";
         String expectedValue = "Unicode text: 東京";

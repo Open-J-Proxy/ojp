@@ -118,15 +118,15 @@ public class ResultSetHelper {
         // present), so cursor is not read in advance,
         // every row has to be requested by the jdbc client.
         String resultSetMode = "";
-        boolean resultSetMetadataCollected = false;
+        if (DbName.DB2.equals(dbName)
+                && sessionManager.getAttr(session, RESULT_SET_METADATA_ATTR_PREFIX + resultSetUUID) == null) {
+            collectResultSetMetadata(context, session, resultSetUUID, rs);
+        }
 
         while (true) {
             if (!rs.next()) {
                 resultSetExhausted = true;
                 break;
-            }
-            if (DbName.DB2.equals(dbName) && !resultSetMetadataCollected) {
-                collectResultSetMetadata(context, session, resultSetUUID, rs);
             }
             justSent = false;
             row++;

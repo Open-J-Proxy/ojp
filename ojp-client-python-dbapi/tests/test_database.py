@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import time as clock
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 import grpc
@@ -71,6 +71,16 @@ class DatabaseFixtureTests(unittest.TestCase):
                 test.database = database
                 self.assertEqual(test.scalar_query(), expected)
 
+    def test_db2_temporary_table_logs_changes_for_rollback(self):
+        test = DatabaseIntegrationTests("test_l6_temporary_session_state_survives_commit_and_rollback")
+        test.database = "db2"
+        cursor = Mock()
+        with test.l6_temporary_table(cursor) as table:
+            cursor.execute.assert_called_once_with(
+                f"DECLARE GLOBAL TEMPORARY TABLE {table} "
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS LOGGED",
+            )
+
     def test_skipped_row_does_not_skip_later_rows(self):
         visited = []
 
@@ -87,6 +97,38 @@ class DatabaseFixtureTests(unittest.TestCase):
         Scenario("test_scenario").run(result)
         self.assertEqual(visited, ["second"])
         self.assertEqual(len(result.skipped), 1)
+
+    def test_xa_insert_checks_rowcount_before_closing_cursor(self):
+        test = DatabaseIntegrationTests("test_l9_xa_rollback_discards_writes")
+        for rowcount in (1, 0):
+            with self.subTest(rowcount=rowcount):
+                connection = Mock()
+                connection._cursors = set()
+                cursor = dbapi_module.Cursor(connection)
+                connection.cursor.return_value = cursor
+
+                def execute(*args):
+                    cursor.rowcount = rowcount
+
+                with patch.object(cursor, "execute", side_effect=execute):
+                    if rowcount == 1:
+                        test.xa_insert(connection, "test_table", 1, "test")
+                    else:
+                        with self.assertRaises(AssertionError):
+                            test.xa_insert(connection, "test_table", 1, "test")
+                self.assertTrue(cursor.closed)
+
+    def test_xa_recovery_keeps_cluster_configuration_and_closes_other_sessions(self):
+        test = DatabaseIntegrationTests("test_l9_xa_two_phase_commit_recovery_and_session_affinity")
+        test.endpoint = "server1:1059,server2:1059"
+        other, target = Mock(), Mock()
+        other._session.targetServer = "server2:1059"
+        target._session.targetServer = "server1:1059"
+        test.connect = Mock(side_effect=[other, target])
+        self.assertIs(test.xa_recovery_connection("server1:1059"), target)
+        self.assertEqual(test.connect.call_args_list, [unittest.mock.call(xa=True)] * 2)
+        other.close.assert_called_once()
+        target.close.assert_not_called()
 
 
 class RPCRecorder(
@@ -148,7 +190,9 @@ class EndpointRPCRecorder(
             else getattr(request, "sessionUUID", "")
         )
         if method in {"connect", "startTransaction", "commitTransaction", "rollbackTransaction",
-                      "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession"}:
+                      "executeQuery", "executeUpdate", "fetchNextRows", "callResource", "terminateSession",
+                      "xaStart", "xaEnd", "xaPrepare", "xaCommit", "xaRollback", "xaRecover",
+                      "xaForget", "xaSetTransactionTimeout", "xaGetTransactionTimeout"}:
             self.calls.append((
                 method,
                 session_uuid,
@@ -427,7 +471,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
             table = "SESSION." + name
             create = (
                 f"DECLARE GLOBAL TEMPORARY TABLE {table} "
-                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS NOT LOGGED"
+                "(id INTEGER, label VARCHAR(100)) ON COMMIT PRESERVE ROWS LOGGED"
             )
         else:
             table = name
@@ -562,7 +606,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         long_type = "NUMBER(19,0)" if self.database == "oracle" else "BIGINT"
         text_type = "NVARCHAR(100)" if self.database == "sqlserver" else "VARCHAR(100)"
         columns = (
-            f"id INTEGER PRIMARY KEY, small_value SMALLINT, long_value {long_type}, "
+            f"id INTEGER NOT NULL PRIMARY KEY, small_value SMALLINT, long_value {long_type}, "
             "double_value DOUBLE PRECISION, amount DECIMAL(20,5), "
             f"text_value {text_type}, day_value DATE, timestamp_value {timestamp_type}"
         )
@@ -589,7 +633,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
             self.assertEqual(row[0], 1)
             self.assertEqual(row[1:4], (-32768, 2**63 - 1, 1.25))
             self.assertEqual(row[4], Decimal("123456789012.34000"))
-            self.assertEqual(row[5:7], ("λ🙂", date(2026, 1, 2)))
+            expected_date = datetime(2026, 1, 2) if self.database == "oracle" else date(2026, 1, 2)
+            self.assertEqual(row[5:7], ("λ🙂", expected_date))
             self.assertEqual(row[7], datetime(2026, 1, 2, 3, 4, 5, 123000))
 
             cursor.execute(f"SELECT {selected_columns} FROM {table_name} WHERE id < 0")
@@ -636,7 +681,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         if self.database not in {"mysql", "mariadb"}:
             self.skipTest("MySQL/MariaDB scalar types")
         with self.l2_type_table(
-            "id INTEGER PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
+            "id INTEGER NOT NULL PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
         ) as table, self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             values = (1, True, b"\x00\xff", time(12, 34, 56))
             cursor.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?)", values)
@@ -656,13 +701,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
             amount = Decimal("12345678901234567890.1234567890")
             cursor.execute(
                 f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)",
-                (1, True, b"\x00\xff", date(2026, 1, 2), amount),
+                (1, True, b"\x00\xff", datetime(2026, 1, 2, 3, 4, 5), amount),
             )
             cursor.execute(f"SELECT flag, payload, created, amount FROM {table} WHERE id=?", (1,))
             row = cursor.fetchone()
             self.assertTrue(bool(row[0]))
             self.assertEqual(row[1], b"\x00\xff")
-            self.assertEqual(row[2], date(2026, 1, 2))
+            self.assertEqual(row[2], datetime(2026, 1, 2, 3, 4, 5))
             self.assertEqual(row[3], amount)
 
     @for_each_connection
@@ -686,7 +731,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         if self.database != "db2":
             self.skipTest("DB2-specific scalar types")
         with self.l2_type_table(
-            "id INTEGER PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
+            "id INTEGER NOT NULL PRIMARY KEY, flag BOOLEAN, payload VARBINARY(16), time_value TIME",
         ) as table, self.connect(autocommit=True) as connection, connection.cursor() as cursor:
             values = (1, True, b"\x00\xff", time(12, 34, 56))
             cursor.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?)", values)
@@ -739,8 +784,13 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 self.assertIsNotNone(cursor.lastrowid)
                 self.assertEqual(len(cursor.generated_keys), 1)
                 self.assertEqual(cursor.generated_keys[0][0], cursor.lastrowid)
-                cursor.execute(f"SELECT label FROM {table} WHERE id=?", (cursor.lastrowid,))
-                self.assertEqual(cursor.fetchone(), ("generated",))
+                if self.database == "oracle":
+                    generated_rowid = cursor.lastrowid
+                    cursor.execute(f"SELECT ROWID FROM {table} WHERE label=?", ("generated",))
+                    self.assertEqual(cursor.fetchone(), (generated_rowid,))
+                else:
+                    cursor.execute(f"SELECT label FROM {table} WHERE id=?", (cursor.lastrowid,))
+                    self.assertEqual(cursor.fetchone(), ("generated",))
 
     @for_each_connection
     def test_l2_typed_parameters_precision_and_dates(self):
@@ -752,8 +802,9 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(cursor.rowcount, 1)
                 cursor.execute(f"SELECT id, label, amount, created FROM {table}")
+                expected_date = datetime(2026, 1, 2) if self.database == "oracle" else date(2026, 1, 2)
                 self.assertEqual(cursor.fetchall(), [
-                    (1, "typed", Decimal("123456789012.34000"), date(2026, 1, 2)),
+                    (1, "typed", Decimal("123456789012.34000"), expected_date),
                 ])
 
     @for_each_connection
@@ -824,7 +875,7 @@ class DatabaseIntegrationTests(unittest.TestCase):
         with self.connect() as connection:
             original = connection.get_transaction_isolation()
             self.assertIn(original, (1, 2, 4, 8))
-            requested = 4 if original == 2 else 2
+            requested = (8 if self.database == "oracle" else 4) if original == 2 else 2
             try:
                 connection.set_transaction_isolation(requested)
                 self.assertEqual(connection.get_transaction_isolation(), requested)
@@ -1107,7 +1158,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.commit()
 
                 cursor.execute(f"SELECT id, binary_payload FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchall(), [(1, binary), (2, b""), (3, None)])
+                empty_binary = None if self.database == "oracle" else b""
+                self.assertEqual(cursor.fetchall(), [(1, binary), (2, empty_binary), (3, None)])
+                if self.database == "oracle":
+                    cursor.execute(f"SELECT id FROM {table} WHERE binary_payload IS NULL ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(2,), (3,)])
 
         self.assertIn(pb.PT_BINARY_STREAM, recorder.parameter_types)
         if self.database in {"sqlserver", "db2"}:
@@ -1140,7 +1195,11 @@ class DatabaseIntegrationTests(unittest.TestCase):
                 connection.commit()
 
                 cursor.execute(f"SELECT id, text_payload FROM {table} ORDER BY id")
-                self.assertEqual(cursor.fetchall(), [(1, text), (2, ""), (3, None)])
+                empty_text = None if self.database == "oracle" else ""
+                self.assertEqual(cursor.fetchall(), [(1, text), (2, empty_text), (3, None)])
+                if self.database == "oracle":
+                    cursor.execute(f"SELECT id FROM {table} WHERE text_payload IS NULL ORDER BY id")
+                    self.assertEqual(cursor.fetchall(), [(2,), (3,)])
 
         self.assertIn(pb.PT_CHARACTER_READER, recorder.parameter_types)
         if self.database in {"h2", "mysql", "mariadb", "oracle", "db2"}:
@@ -1843,33 +1902,216 @@ class DatabaseIntegrationTests(unittest.TestCase):
         self.assertIn("executeUpdate", recorder.methods)
         self.assertIn("fetchNextRows", recorder.methods)
 
-    @unittest.skipUnless(
-        os.environ.get("OJP_TEST_DATABASE_XA", "").lower() == "true",
-        "set OJP_TEST_DATABASE_XA=true when the backend supports XA",
-    )
+    def assert_xa_enabled(self):
+        if os.environ.get("OJP_TEST_DATABASE_XA", "").lower() != "true":
+            self.skipTest("set OJP_TEST_DATABASE_XA=true to run XA integration tests")
+        if self.database == "cockroachdb":
+            self.skipTest("CockroachDB does not support XA")
+
+    @staticmethod
+    def xa_xid(label):
+        return ojp.Xid(11, f"python-{label}-{uuid.uuid4().hex}".encode(), b"branch")
+
+    def xa_insert(self, connection, table, row_id, label):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"INSERT INTO {table} (id, label) VALUES (?, ?)",
+                (row_id, label),
+            )
+            self.assertEqual(cursor.rowcount, 1, "XA insert must affect exactly one row")
+
+    def xa_row_count(self, table, row_id):
+        with self.connect(autocommit=True) as observer, observer.cursor() as cursor:
+            cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE id=?", (row_id,))
+            return cursor.fetchone()[0]
+
+    def xa_recovery_connection(self, target_server):
+        with ExitStack() as other_connections:
+            for _ in self.endpoint.split(","):
+                connection = self.connect(xa=True)
+                if connection._session.targetServer == target_server:
+                    return connection
+                other_connections.callback(connection.close)
+        self.fail("could not connect the recovery session to the XA session's server")
+
     @for_each_connection
-    def test_xa_commit_recovery_and_resource_manager(self):
-        with self.table() as table:
-            xid = ojp.Xid(11, b"python-database-" + uuid.uuid4().bytes[:8], b"branch")
-            with self.connect(xa=True) as connection:
-                self.assertTrue(connection.xa_is_same_rm(connection))
+    def test_l9_xa_connection_and_resource_manager_identity(self):
+        self.assert_xa_enabled()
+        connection = self.connect(xa=True)
+        other_connection = None
+        try:
+            self.assertTrue(connection.is_xa)
+            self.assertFalse(connection.autocommit, "XA connections must use manual transaction control")
+            self.assertTrue(connection.xa_is_same_rm(connection))
+
+            other_connection = self.connect(xa=True, endpoint=connection._session.targetServer)
+            same_rm = connection.xa_is_same_rm(other_connection)
+            self.assertIsInstance(same_rm, bool)
+            if self.database == "h2":
+                self.assertFalse(same_rm, "independent H2 XA sessions have distinct resource identities")
+            elif self.database == "db2":
+                self.assertTrue(same_rm, "DB2 XA sessions for the same database share a resource manager")
+        finally:
+            connection.close()
+            if other_connection is not None:
+                other_connection.close()
+
+    @for_each_connection
+    def test_l9_xa_two_phase_commit_recovery_and_session_affinity(self):
+        self.assert_xa_enabled()
+        with self.table() as table, self.endpoint_recorders() as recorders:
+            xid = self.xa_xid("two-phase")
+            connection = self.connect(xa=True)
+            session_uuid = connection._session.sessionUUID
+            target_server = connection._session.targetServer
+            recovery_connection = None
+            prepared = False
+            resolved = False
+            try:
                 connection.xa_start(xid)
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
-                        (1, "xa", Decimal("9.99000"), date(2026, 1, 4)),
-                    )
+                self.xa_insert(connection, table, 1, "two-phase-commit")
                 connection.xa_end(xid, 0x04000000)
-                result = connection.xa_prepare(xid)
-                self.assertIn(result, (0, 3))
-                recovered = connection.xa_recover(0x01000000)
-                self.assertIn(xid, recovered)
-                connection.xa_recover(0x00800000)
-                if result == 0:
-                    connection.xa_commit(xid)
-            with self.connect(autocommit=True) as observer, observer.cursor() as cursor:
-                cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE id=1")
-                self.assertEqual(cursor.fetchone(), (1,))
+                self.assertEqual(connection.xa_prepare(xid), 0, "a write transaction must prepare")
+                prepared = True
+
+                recovery = connection
+                if self.database == "db2":
+                    recovery_connection = self.xa_recovery_connection(target_server)
+                    recovery = recovery_connection
+                recovered = recovery.xa_recover(0x01000000)
+                self.assertIn(xid, recovered, "a prepared XID must appear in the recovery scan")
+                recovery.xa_recover(0x00800000)
+                connection.xa_commit(xid)
+                resolved = True
+                self.assertEqual(self.xa_row_count(table, 1), 1, "two-phase commit must persist the row")
+                self.assertNotIn(
+                    xid, recovery.xa_recover(0x01000000),
+                    "a committed XID must no longer appear in recovery",
+                )
+                recovery.xa_recover(0x00800000)
+            finally:
+                if prepared and not resolved:
+                    connection.xa_rollback(xid)
+                connection.close()
+                if recovery_connection is not None:
+                    recovery_connection.close()
+
+            self.assert_endpoint_routing(recorders, session_uuid, target_server)
+            xa_calls = [
+                call[0]
+                for recorder in recorders.values()
+                for call in recorder.calls
+                if call[1] == session_uuid
+            ]
+            for method in ("xaStart", "xaEnd", "xaPrepare", "xaCommit"):
+                self.assertIn(method, xa_calls, f"{method} must use the bound XA session")
+            recovery_session = (
+                connection._session if recovery_connection is None else recovery_connection._session
+            )
+            recovery_calls = [
+                call[0]
+                for recorder in recorders.values()
+                for call in recorder.calls
+                if call[1] == recovery_session.sessionUUID
+            ]
+            self.assertIn("xaRecover", recovery_calls, "recovery scans must use the bound XA session")
+            if recovery_connection is not None:
+                self.assert_endpoint_routing(
+                    recorders, recovery_session.sessionUUID, recovery_session.targetServer,
+                )
+
+    @for_each_connection
+    def test_l9_xa_rollback_discards_writes(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            xid = self.xa_xid("rollback")
+            connection = self.connect(xa=True)
+            try:
+                connection.xa_start(xid)
+                self.xa_insert(connection, table, 2, "rolled-back")
+                connection.xa_end(xid, 0x04000000)
+                connection.xa_rollback(xid)
+            finally:
+                connection.close()
+            self.assertEqual(self.xa_row_count(table, 2), 0, "XA rollback must discard its writes")
+
+    @for_each_connection
+    def test_l9_xa_one_phase_commit_persists_writes(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            xid = self.xa_xid("one-phase")
+            connection = self.connect(xa=True)
+            try:
+                connection.xa_start(xid)
+                self.xa_insert(connection, table, 3, "one-phase-commit")
+                connection.xa_end(xid, 0x04000000)
+                connection.xa_commit(xid, one_phase=True)
+            finally:
+                connection.close()
+            self.assertEqual(self.xa_row_count(table, 3), 1, "one-phase commit must persist the row")
+
+    @for_each_connection
+    def test_l9_xa_sequential_transactions_reuse_session(self):
+        self.assert_xa_enabled()
+        with self.table() as table:
+            connection = self.connect(xa=True)
+            try:
+                committed_xid = self.xa_xid("sequential-commit")
+                connection.xa_start(committed_xid)
+                self.xa_insert(connection, table, 4, "sequential-commit")
+                connection.xa_end(committed_xid, 0x04000000)
+                connection.xa_commit(committed_xid, one_phase=True)
+
+                rolled_back_xid = self.xa_xid("sequential-rollback")
+                connection.xa_start(rolled_back_xid)
+                self.xa_insert(connection, table, 5, "sequential-rollback")
+                connection.xa_end(rolled_back_xid, 0x04000000)
+                connection.xa_rollback(rolled_back_xid)
+            finally:
+                connection.close()
+
+            self.assertEqual(self.xa_row_count(table, 4), 1, "the first XA branch must remain committed")
+            self.assertEqual(self.xa_row_count(table, 5), 0, "the second XA branch must remain rolled back")
+
+    @for_each_connection
+    def test_l9_xa_transaction_timeout_contract(self):
+        self.assert_xa_enabled()
+        connection = self.connect(xa=True)
+        try:
+            accepted = connection.xa_set_transaction_timeout(120)
+            timeout = connection.xa_get_transaction_timeout()
+            self.assertGreaterEqual(timeout, 0, "XA timeout must be non-negative")
+            if accepted:
+                self.assertEqual(timeout, 120, "an accepted timeout must be reported by the resource")
+
+            reset = connection.xa_set_transaction_timeout(0)
+            if reset:
+                self.assertEqual(connection.xa_get_transaction_timeout(), 0)
+        finally:
+            connection.close()
+
+    @for_each_connection
+    def test_l9_xa_transport_failure_is_not_replayed(self):
+        self.assert_xa_enabled()
+        with self.endpoint_recorders() as recorders:
+            connection = self.connect(xa=True)
+            try:
+                session_uuid = connection._session.sessionUUID
+                endpoint = connection._session.targetServer
+                recorders[endpoint].faults["xaStart"] = fail_with(grpc.StatusCode.UNAVAILABLE)
+                with self.assertRaises(ojp.OperationalError):
+                    connection.xa_start(self.xa_xid("transport-failure"))
+                self.assertEqual(
+                    sum(
+                        call[0] == "xaStart" and call[1] == session_uuid
+                        for recorder in recorders.values()
+                        for call in recorder.calls
+                    ),
+                    1,
+                    "a failed XA start must not be replayed on this or another OJP endpoint",
+                )
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":

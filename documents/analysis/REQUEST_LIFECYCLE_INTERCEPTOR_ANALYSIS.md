@@ -23,10 +23,9 @@ if (request.isCancelled()) {
 chain.proceed();
 ```
 
-Returning without continuing or rejecting is an error. A plugin may create a synthetic response only
-if it has its own way to write that response; the current interceptor API does not provide a response
-writer. SQL rewrites are restricted when requests have bindings, batch additions, a tracked statement
-ID, generated keys, or a `?` character.
+Returning without continuing or rejecting is an error. The current interceptor API cannot send a
+synthetic response. SQL rewrites are restricted when requests have bindings, batch additions, a
+tracked statement ID, generated keys, or a `?` character.
 
 Listeners observe terminal SQL responses; logical session creation and removal; transaction and XA
 responses; and selected result-set events. These are observations, not proof that a database

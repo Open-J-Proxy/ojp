@@ -7,8 +7,8 @@ boundary. By default, reflective JDBC resource calls can bypass its SQL hooks.
 
 ## Dependency and registration
 
-Build against the version matching the server. The API targets Java 11; use a runtime compatible
-with the server and your dependencies.
+Build and run plugins with Java 25, matching the OJP server. The extension API itself targets Java
+11, but that does not make the server or plugin runtime Java 11-compatible.
 
 ```xml
 <dependency>
@@ -105,10 +105,9 @@ The interceptor can inspect metadata or make a permitted SQL replacement before 
 proceeding, it may do post-request work, but cannot change SQL. It must not retain the context or
 continuation, call the continuation from another thread, or call it more than once.
 
-A plugin can send a synthetic response only if it has another way to write that response. The
-current interceptor API does not provide a response writer; returning without proceeding or
-rejecting is an error. Rewrites are rejected for requests with bindings, batch additions, a tracked
-statement ID, generated keys, or a `?` character in the SQL.
+The current interceptor API cannot send a synthetic response. It must call `chain.proceed()` or
+reject the request; returning without either is an error. Rewrites are rejected for requests with
+bindings, batch additions, a tracked statement ID, generated keys, or a `?` character in the SQL.
 For intercepted updates reusing a registered prepared-statement ID, OJP checks that the supplied
 SQL exactly matches the SQL recorded when that statement was created; unknown or mismatched
 identities are rejected before interception. Rewrites are also disabled when creating a

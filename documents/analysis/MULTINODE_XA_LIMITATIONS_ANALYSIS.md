@@ -236,6 +236,84 @@ on different nodes, closed sessions, real TM enlistment and owner-loss
 recovery before choosing a design. Hash comparison alone fixes neither
 cross-node join nor prepared-branch recovery.
 
+### Effectiveness, performance and a flag for G
+
+**What percentage is effective?** There is no measured production percentage
+available in this analysis. The current tests establish individual outcomes,
+not how often applications compare matching hashes or whether their
+transactions complete correctly. Claiming a deployment-wide percentage from
+the number of drivers or test cases would be misleading.
+
+The following **conditional percentages** are nevertheless known from the
+proposed rule, not measured workload results:
+
+| Population | Result under a hypothetical matching-hash shortcut |
+|---|---|
+| Eligible OJP-to-OJP calls with equal, nonempty hashes | **100% of these calls** avoid the `xaIsSameRM` RPC, if the shortcut is enabled and applied to every match. This counts avoided calls, **not** correct answers or successful transactions. |
+| Eligible calls with unequal or empty hashes | **0% of these calls** are accelerated by that rule; retaining today's RPC is necessary to preserve current behavior on nonmatches. |
+| Two distinct H2 or PostgreSQL backend XA resources with equal hashes and otherwise valid sessions | **0% agreement** with the inspected drivers' `false` answer in this specific scenario: the shortcut would return `true` every time. This is not a percentage of all transactions or users. |
+
+If, for illustration only, 80 of 100 comparable calls in a workload had equal
+nonempty hashes, the unguarded rule would avoid 80% of those 100 RPCs. The
+other 20 still use the RPC. **80% is an example, not an observed result**;
+it says nothing about correctness or end-to-end speed. For cross-node
+comparisons, avoiding today's failing RPC can make the immediate call appear
+successful while a later `TMJOIN` fails. These are not verified successes.
+
+The benefit is real in principle: the matching path replaces a synchronous
+network round trip, server lookup and backend comparison with local string
+comparison. No latency or throughput improvement has been measured here.
+End-to-end benefit also depends on how often the TM calls `isSameRM`, network
+latency, other transaction/SQL work and whether extra joins, retries or
+failures erase the saving. A faster individual call does not imply a
+proportional transaction-speed improvement.
+
+**Flag assessment:** a client setting that can disable G is technically
+possible, but a switch and documentation do not make a wrong `true` safe.
+In particular, cross-node pooled joins can fail because the Xid is not in the
+other node's registry; matching hashes also change the H2/PostgreSQL answer
+even on one node. The same pool/owner alone does not reproduce vendor identity
+or prove a session is live. A cross-node nonmatch currently fails through the
+RPC; the flag does not fix that case or owner-loss recovery.
+
+For a future experiment, prefer **opt-in, default off** rather than a default-on
+shortcut that users must discover and disable. Specify the flag's client
+scope and mixed-client/version behavior, preserve existing behavior when off
+or when hashes are missing or unequal, and document that enabling it changes
+XA semantics, can mask liveness errors and may fail or misgroup transactions.
+Do not silently enable it as a general optimization. Before considering a
+production option, demonstrate correct `start`/join, end, prepare, commit,
+rollback and recovery for each supported driver/TM/configuration, including
+different nodes, sessions, registry keys and failure states. If those
+guarantees cannot be established, retain the RPC rather than ship the flag.
+
+**How to obtain a meaningful percentage:** measure representative workloads
+by driver version, TM, topology and pool mode. In a benchmark or controlled
+shadow mode that **still returns the existing result**, count:
+
+1. Total `isSameRM` calls, eligible OJP pairs, equal nonempty hashes, unequal
+   or missing hashes, and same-node/cross-node pairs. Report the total and
+   eligible denominators separately, including zero-call workloads.
+2. Same-node matching-hash calls where the normal RPC returns `true`, `false`
+   or an error. Report disagreement as `false / matching calls with a boolean
+   result`, with errors reported separately. Cross-node failures have no
+   backend comparison result under today's routing and must be reported as
+   **unknown**, not agreement. Use controlled single-node reference tests
+   for vendor comparisons, without claiming they prove cross-node joinability.
+3. Completed transactions and failures, including failed joins and recovery,
+   for flag off/on in an isolated real-server test matrix. Report
+   success/failure percentages with counts and conditions; do not infer XA
+   correctness merely from an `isSameRM` result.
+4. RPC counts, `isSameRM` and end-to-end transaction latency (p50/p95/p99),
+   throughput and resource use for both configurations under the same load,
+   warmup, database and topology. Report sample sizes, measurement interval,
+   variability and percent changes against the flag-off baseline.
+
+Break down results rather than averaging dissimilar drivers and workloads.
+Avoid recording credentials, hashes or raw Xids; aggregate equality and
+owner-relation counts only. No such measurements or guarantees are claimed by
+this analysis.
+
 ### What open-source JDBC drivers compare
 
 The following is a **source inspection**, not a runtime test. The first four

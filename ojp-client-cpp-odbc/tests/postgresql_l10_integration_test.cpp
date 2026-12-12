@@ -406,7 +406,7 @@ int run_connection(const DatabaseConfig& config,
                         surviving_connection);
 
         execute_direct(surviving_statement, "CREATE TABLE " + table +
-                       " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                       " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
         execute_direct(failover_statement, "INSERT INTO " + table +
                        " VALUES (10, 'multinode before failure')");

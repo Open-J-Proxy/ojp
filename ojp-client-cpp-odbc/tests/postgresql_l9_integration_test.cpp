@@ -317,7 +317,7 @@ int run_connection(const DatabaseConfig& config,
                                        reinterpret_cast<SQLHANDLE*>(&regular_statement)),
                         "SQLAllocHandle(regular statement)", SQL_HANDLE_DBC, regular_connection);
         execute_direct(regular_statement, "CREATE TABLE " + table +
-                                           " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                           " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
 
         SQLULEN auto_commit = SQL_AUTOCOMMIT_ON;

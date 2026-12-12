@@ -13,11 +13,11 @@ describes the optimized Slim and extensible Full runtimes, release gates, measur
 
 **Question:** How can OJP handle `isSameRM` for XA sessions on different servers, and finish prepared branches after the owning server is lost?
 
-**Quick Answer:** Return `false` from the driver when the two sessions are bound to different servers (OJP cannot join a branch across nodes). For owner loss, allow commit/rollback of prepared Xids that are not in the local registry through the backend `XAResource`.
+**Quick Answer:** Add diagnostics first. Returning `false` when the sessions are on different servers is a possible interim workaround, not a true RM identity answer, because both servers may reach the same database. Cross-node RM identity remains open. For owner loss, allow commit/rollback of prepared Xids that are not in the local registry through the backend `XAResource`.
 
 **Document:** [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md)
 
-**Key Takeaway:** For OJP, "same RM" must mean "can join here". Cross-node `true` is unsafe; `false` is safe.
+**Key Takeaway:** Cross-node `true` risks a failed join; cross-node `false` avoids it but may misreport the RM and change transaction-manager behaviour.
 
 ---
 

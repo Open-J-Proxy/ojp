@@ -16,10 +16,13 @@ Two separate limitations exist when OJP runs with more than one server:
 
 Single-session XA work is not affected. A session stays on its server.
 
-**Recommendation in one line:** return `false` when the two sessions are on
-different nodes (no RPC), and allow commit/rollback of an unknown Xid through
-the backend `XAResource` for recovery. Larger designs (shared registry,
-cross-node join) are not needed now.
+**Recommendation in short:** first add diagnostics. As an interim workaround,
+consider returning `false` when the two sessions are on different nodes. This
+is **not** a true resource-manager identity answer: both nodes may reach the
+same database. It only says "OJP cannot join these here". How to compare RM
+identity across nodes stays an open design question. Separately, allow
+commit/rollback of a prepared Xid that is not in the registry through the
+backend `XAResource`.
 
 ## 2. What happens today
 
@@ -70,9 +73,17 @@ flowchart TD
     n --> ok2["Works on any node"]
 ```
 
-So, for OJP, answering `true` across nodes is **unsafe** even if both nodes
-reach the same database: B has no context for the Xid started on A. Answering
-`false` is **safe**: the TM just uses separate branches and 2PC.
+So, for OJP today:
+
+- Answering `true` across nodes is **risky** even if both nodes reach the same
+  database: if the TM then joins, B has no context for the Xid started on A.
+- Answering `false` **avoids the failed join**, but it is not proven correct.
+  The two resources may be the same database. The TM then uses separate
+  branches, which changes its behaviour (more 2PC work, possible lock waits
+  between branches, different recovery grouping). Whether that is acceptable
+  depends on the TM and the database.
+- Neither answer is a real cross-node RM identity check. That still needs a
+  design (see Questions).
 
 Note: the backend answer also differs by vendor today (H2 and PostgreSQL say
 `false` for two connections; MariaDB, SQL Server, Oracle, DB2 say `true`).
@@ -83,7 +94,7 @@ OJP already forwards whatever the vendor says.
 | # | Option | Pros | Cons |
 |---|--------|------|------|
 | A | Keep as is, document it | No work | TMs that compare resources on different nodes get `XAER_RMERR`. Some TMs treat it as fatal for enlistment |
-| B | **Driver returns `false` when bound servers differ** (no RPC) | Small, client-only. Matches what OJP can actually do (no cross-node join). No proto change | Separate branches on the same DB: extra 2PC cost, no 1PC optimisation, and two branches of one global tx may block each other on the same rows (loosely coupled) |
+| B | Driver returns `false` when bound servers differ (no RPC). **Workaround, not an identity answer** | Small, client-only. No proto change. Avoids a failed cross-node join | May be wrong: both nodes can reach the same DB. Changes TM behaviour: extra 2PC cost, no 1PC optimisation, branches of one global tx may block each other on the same rows, recovery may treat one DB as two RMs |
 | C | Server returns an RM identity token at connect; driver compares tokens | No RPC per call. Works when servers are down | Identity ≠ joinable. Still must add "and same node". Token must match vendor semantics (e.g. PostgreSQL), easy to over-claim `true`. Proto change in every client |
 | D | Server A forwards to server B | Looks "complete" | Vendor `isSameRM` needs both Java objects in one JVM; B cannot hand its `XAResource` to A. Needs server-to-server calls. Still cannot join across nodes. Not viable |
 | E | XA node affinity: put all XA sessions of one client / datasource on one node | `isSameRM` and `TMJOIN` work as on single node | Uneven load. One node failure hits all XA work of that client. Changes current balancing rules |
@@ -91,13 +102,19 @@ OJP already forwards whatever the vendor says.
 
 ### Opinion
 
-- **B is the right first step.** It is the conservative XA answer: "I cannot
-  join, so treat it as different". It turns a hard error into correct, if
-  slower, behaviour.
+- **Diagnostics come first.** We should prove the CI failure is cross-node
+  placement before changing behaviour.
+- **B is a possible interim workaround, not a fix.** It hides a limitation of
+  OJP (no cross-node join) behind an answer that can be wrong about the
+  database. If we ship it, it should be documented as such, maybe behind a
+  flag, and tested with the TMs we support. Real vendor drivers already say
+  `false` for some same-database pairs (H2, PostgreSQL), which suggests TMs
+  tolerate it, but that is not proof for every TM or vendor.
 - **E is worth an opt-in flag later** if users report lock waits or performance
   loss from separate branches.
-- **C** only adds value combined with B, and only if we need a "same database"
-  answer for metrics or logs. Skip for now.
+- **C** is the most likely start of a real cross-node identity design, but it
+  must not answer `true` unless OJP can also join on that node. It needs
+  per-vendor rules. Not ready to recommend yet.
 - **D and F**: do not pursue.
 
 ### Also fix (cheap)
@@ -105,7 +122,8 @@ OJP already forwards whatever the vendor says.
 - Split the server error into "session not found on this server", "not XA",
   and "no XA resource". Include both session IDs and the server endpoint.
 - Log the bound server of both sessions in the drivers on `isSameRM` failure.
-- Add a multinode test: S1 on A, S2 on B, expect `false` (not an error).
+- Add a multinode test: S1 on A, S2 on B. Today it should show the error
+  clearly; if B is adopted, expect `false` instead.
 
 ## 5. Owner loss (server A dies)
 
@@ -141,7 +159,7 @@ The database still has the prepared branch. Only OJP's bookkeeping is missing.
 - **R1 is the right fix** and is independent of `isSameRM`. It is what a normal
   XA resource does: recover returns Xids, commit/rollback on any connection
   completes them.
-- Active (not prepared) branches on a dead node will be rolled back by the
+- Active (not prepared) branches on a dead node are usually rolled back by the
   database when the physical connection drops. That is correct XA behaviour; no
   migration is needed.
 
@@ -149,22 +167,24 @@ The database still has the prepared branch. Only OJP's bookkeeping is missing.
 
 ```mermaid
 flowchart LR
-    p1["1. Diagnostics<br/>split errors, log owners"] --> p2["2. Driver: false when<br/>bound servers differ<br/>(JDBC, ODBC, others)"]
+    p1["1. Diagnostics<br/>split errors, log owners"] --> p2["2. Decide: workaround B,<br/>affinity E, or identity design"]
     p2 --> p3["3. Server: recovery commit/rollback<br/>on registry miss (R1)"]
-    p3 --> p4["4. Optional: XA node<br/>affinity flag (E)"]
 ```
 
 1. Diagnostics (small, no behaviour change).
-2. Option B in every driver that supports XA (JDBC, ODBC, and others with
-   `isSameRM`), with a multinode test.
-3. R1 with tests: prepare on A, kill A, recover + commit on B.
-4. Only if needed: opt-in XA affinity.
+2. Decide the cross-node answer after step 1 and after checking target TMs:
+   - B as a documented workaround (all XA drivers, multinode test), or
+   - E (XA node affinity) so the case does not happen, or
+   - a real cross-node RM identity design (C plus a join rule).
+3. R1 with tests: prepare on A, kill A, recover + commit on B. Independent of
+   step 2.
 
 ## 7. Concerns
 
-- **Lock waits with separate branches (option B).** Two branches of the same
-  global transaction hitting the same rows may block each other. Most TMs
-  already handle `isSameRM=false`, but some applications may see new waits.
+- **Option B can be wrong.** Two nodes often reach the same database, so
+  `false` may misreport the RM. Effects: lock waits between branches of the
+  same global transaction, lost 1PC optimisation, and possibly duplicate
+  recovery scans of one database.
 - **R1 safety.** Committing an Xid the registry does not know must not race a
   live owner. Limit to `onePhase=false` and rely on the DB rejecting busy
   branches; verify per vendor.
@@ -179,12 +199,15 @@ flowchart LR
 
 ## 8. Questions
 
-1. Do we want `isSameRM=false` across nodes as the documented contract, or do we
-   prefer XA node affinity (E) as the default?
-2. Which transaction managers must we support (Narayana, Atomikos, Bitronix,
+1. What should `isSameRM` mean in OJP across nodes: "same database" or "can
+   join here"? Until that is decided, is `false` across nodes acceptable as a
+   documented workaround, or do we prefer XA node affinity (E)?
+2. If we want a real cross-node identity answer, what defines the RM: JDBC URL,
+   database-reported identity, or vendor `isSameRM` semantics?
+3. Which transaction managers must we support (Narayana, Atomikos, Bitronix,
    MSDTC for ODBC)? Their reaction to `XAER_RMERR` on `isSameRM` differs.
-3. For R1, should a registry miss on `commit` be allowed for every caller, or
+4. For R1, should a registry miss on `commit` be allowed for every caller, or
    only for sessions opened for recovery?
-4. Is a shared/durable registry (R2/R3/F) on the roadmap for other reasons? If
+5. Is a shared/durable registry (R2/R3/F) on the roadmap for other reasons? If
    not, we should state clearly that OJP relies on the database for XA
    durability.

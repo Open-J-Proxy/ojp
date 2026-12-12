@@ -61,8 +61,12 @@ You do not need to understand OJP's implementation to use it. Choose the informa
 
 - **OJP JDBC Driver**: Java 11 or higher
 - **OJP Server**: Java 25 or higher
-- **Tested through JDBC**: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2, and H2.
+- **JDBC databases tested**: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2, and H2.
 - **Early non-Java clients** currently target single-endpoint H2 L1; they are not JDBC-feature-equivalent or production-ready. See [clients and tested coverage](documents/README.md#multi-language-clients).
+
+## Test coverage
+
+The repository contains **3,053 declared tests** across the Java, TypeScript, Go, Python, Ruby, Dart, .NET, and C++ suites, including C++ tests registered through CTest; database-backed integration tests exercise real database engines.
 
 ## Quick Start
 

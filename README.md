@@ -66,9 +66,7 @@ You do not need to understand OJP's implementation to use it. Choose the informa
 
 ## Test coverage
 
-The repository contains **2,966 source-declared tests** across the Java, TypeScript, Go, Python, Ruby, Dart, and .NET suites. This count excludes C++ tests registered separately through CTest and does not expand parameterized tests into their runtime invocations.
-
-**Integration testing is a major part of our validation.** Database-backed integration tests exercise real database engines, with Testcontainers providing containerized SQL Server and OJP Server instances. See [Testcontainers support](ojp-testcontainers/README.md).
+The repository contains **3,053 declared tests** across the Java, TypeScript, Go, Python, Ruby, Dart, .NET, and C++ suites, including C++ tests registered through CTest; database-backed integration tests exercise real database engines.
 
 ## Quick Start
 

@@ -104,7 +104,10 @@ void verify_rows(SQLHSTMT statement, int expected_rows) {
     require_success(SQLDescribeCol(statement, 1, name, sizeof(name), &name_length, &type,
                                    &size, &decimal_digits, &nullable),
                     "SQLDescribeCol", SQL_HANDLE_STMT, statement);
-    if (std::string(reinterpret_cast<const char*>(name)) != "ID") {
+    std::string column_name(reinterpret_cast<const char*>(name));
+    std::transform(column_name.begin(), column_name.end(), column_name.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+    if (column_name != "ID") {
         throw std::runtime_error("L3 streamed result metadata returned the wrong column name");
     }
 
@@ -159,7 +162,7 @@ int run_connection(const DatabaseConfig& config, const std::string& endpoint) {
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, connection);
 
         execute_direct(statement, "CREATE TABLE " + table +
-                                  " (id INTEGER PRIMARY KEY, label VARCHAR(32) NOT NULL)");
+                                  " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(32) NOT NULL)");
         table_created = true;
         execute_direct(statement, row_source(config, table, row_count));
         SQLLEN affected_rows = -1;

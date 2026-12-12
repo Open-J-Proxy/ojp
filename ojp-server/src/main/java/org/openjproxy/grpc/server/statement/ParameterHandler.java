@@ -347,7 +347,7 @@ public class ParameterHandler {
             ps.setClob(idx, (Clob) null);
         } else {
             Clob clob = requireLob(sessionManager.<Clob>getLob(session, (String) clobUUID), clobUUID);
-            ps.setClob(idx, clob.getCharacterStream());
+            ps.setClob(idx, clob);
         }
     }
 

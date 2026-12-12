@@ -307,7 +307,7 @@ int run_connection(const DatabaseConfig& config,
                                       reinterpret_cast<SQLPOINTER>(SQL_OV_ODBC3), SQL_IS_INTEGER),
                         "SQLSetEnvAttr", SQL_HANDLE_ENV, environment);
 
-        xa_connection = open_connection(environment, config, environment_value(argv[3]), true);
+        xa_connection = open_connection(environment, config, endpoints.front(), true);
         same_rm_connection = open_connection(environment, config, endpoints.front(), true);
         regular_connection = open_connection(environment, config, endpoints.back(), false);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, xa_connection,
@@ -317,7 +317,7 @@ int run_connection(const DatabaseConfig& config,
                                        reinterpret_cast<SQLHANDLE*>(&regular_statement)),
                         "SQLAllocHandle(regular statement)", SQL_HANDLE_DBC, regular_connection);
         execute_direct(regular_statement, "CREATE TABLE " + table +
-                                           " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                           " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
 
         SQLULEN auto_commit = SQL_AUTOCOMMIT_ON;
@@ -497,7 +497,7 @@ int run_connection(const DatabaseConfig& config,
     ojp::test::wait_for_restart(pid_file, stopped_process_id,
         "DRIVER={OJP};SERVER=" + brace_value(endpoints.front()) +
         ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-        ";PWD=" + brace_value(config.password) + ";");
+        ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
     std::cout << "C++ ODBC PostgreSQL L9 XA integration test passed\n";
     return 0;
 }

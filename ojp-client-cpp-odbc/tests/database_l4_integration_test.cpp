@@ -99,12 +99,6 @@ int read_count(SQLHSTMT statement, const std::string& table, int id) {
     return count;
 }
 
-std::string savepoint_statement(const DatabaseConfig& config) {
-    return config.url.rfind("jdbc:db2:", 0) == 0
-        ? "SAVEPOINT ojp_l4_point ON ROLLBACK RETAIN CURSORS"
-        : "SAVEPOINT ojp_l4_point";
-}
-
 int run_connection(const DatabaseConfig& config, const std::string& endpoint) {
     const std::string table = "ojp_cpp_l4_" + random_suffix();
     SQLHENV environment = SQL_NULL_HENV;
@@ -130,7 +124,7 @@ int run_connection(const DatabaseConfig& config, const std::string& endpoint) {
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement),
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, connection);
         execute_direct(statement, "CREATE TABLE " + table +
-                                  " (id INTEGER PRIMARY KEY, label VARCHAR(40) NOT NULL)");
+                                  " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(40) NOT NULL)");
         table_created = true;
         execute_direct(statement, "INSERT INTO " + table + " VALUES (1, 'initial')");
         set_attribute(connection, SQL_ATTR_TXN_ISOLATION, SQL_TXN_SERIALIZABLE);
@@ -151,7 +145,7 @@ int run_connection(const DatabaseConfig& config, const std::string& endpoint) {
         }
 
         execute_direct(statement, "INSERT INTO " + table + " VALUES (4, 'before-savepoint')");
-        execute_direct(statement, savepoint_statement(config));
+        execute_direct(statement, "SAVEPOINT ojp_l4_point");
         execute_direct(statement, "INSERT INTO " + table + " VALUES (5, 'after-savepoint')");
         const std::string rollback_to = config.url.rfind("jdbc:oracle:", 0) == 0
             ? "ROLLBACK TO ojp_l4_point" : "ROLLBACK TO SAVEPOINT ojp_l4_point";

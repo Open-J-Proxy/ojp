@@ -103,7 +103,7 @@ TempTable temp_table_for(const DatabaseConfig& config) {
     if (config.url.rfind("jdbc:db2:", 0) == 0) {
         return {name, "SESSION." + name,
                 "DECLARE GLOBAL TEMPORARY TABLE SESSION." + name +
-                    " (id INTEGER NOT NULL PRIMARY KEY, label VARCHAR(40)) "
+                    " (id INTEGER NOT NULL, label VARCHAR(40)) "
                     "ON COMMIT PRESERVE ROWS NOT LOGGED",
                 false};
     }
@@ -193,6 +193,10 @@ int run_connection(const DatabaseConfig& config, const std::string& endpoints) {
         verify_owned_value(owner_statement, temporary.reference, "owner-updated");
         verify_isolation(other_statement, temporary.reference);
 
+        if (config.url.rfind("jdbc:oracle:", 0) == 0) {
+            execute_direct(other_statement, "TRUNCATE TABLE " + temporary.name);
+            execute_direct(owner_statement, "TRUNCATE TABLE " + temporary.name);
+        }
         require_success(SQLFreeHandle(SQL_HANDLE_STMT, other_statement),
                         "SQLFreeHandle(other statement)", SQL_HANDLE_DBC, other_connection);
         other_statement = SQL_NULL_HSTMT;

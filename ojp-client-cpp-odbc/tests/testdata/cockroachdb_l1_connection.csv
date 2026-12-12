@@ -1,1 +1,1 @@
-"jdbc:postgresql://localhost:26257/defaultdb?sslmode=disable",root,
+"jdbc:postgresql://localhost:26257/defaultdb?sslmode=disable&options=-c%20experimental_enable_temp_tables%3Don",root,

@@ -2,7 +2,6 @@ name: Node DB2 integration
 
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read

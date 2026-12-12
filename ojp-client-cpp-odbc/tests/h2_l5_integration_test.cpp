@@ -78,7 +78,9 @@ void bind_lob_parameter(SQLHSTMT statement, SQLUSMALLINT index, SQLSMALLINT c_ty
 void send_parameter(SQLHSTMT statement, SQLPOINTER expected_token, const std::string& data,
                     std::size_t chunk_size) {
     SQLPOINTER token = nullptr;
-    require_success(SQLParamData(statement, &token), "SQLParamData", SQL_HANDLE_STMT, statement);
+    if (SQLParamData(statement, &token) != SQL_NEED_DATA) {
+        throw std::runtime_error("SQLParamData did not request LOB data");
+    }
     if (token != expected_token) {
         throw std::runtime_error("SQLParamData returned the wrong LOB parameter token");
     }
@@ -136,7 +138,7 @@ int run_connection(const DatabaseConfig& config,
 
         execute_direct(statement,
                        "CREATE TABLE " + table +
-                           " (id INT PRIMARY KEY, binary_payload BLOB, text_payload CLOB)");
+                           " (id INT NOT NULL PRIMARY KEY, binary_payload BLOB, text_payload CLOB)");
         table_created = true;
         require_success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(create table)",
                         SQL_HANDLE_STMT, statement);

@@ -181,12 +181,11 @@ void verify_label(SQLHSTMT statement, const std::string& table, int id,
 
 std::string blocking_aggregate_query(const std::string& database) {
     if (database == "Oracle") {
-        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 10000000";
+        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 1000000";
     }
     if (database == "DB2") {
         return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
-            "SELECT SUM(d1.n + 10*d2.n + 100*d3.n + 1000*d4.n + 10000*d5.n + "
-            "100000*d6.n + 1000000*d7.n) FROM digits d1 CROSS JOIN digits d2 "
+            "SELECT SUM(d1.n) FROM digits d1 CROSS JOIN digits d2 "
             "CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5 "
             "CROSS JOIN digits d6 CROSS JOIN digits d7";
     }
@@ -235,7 +234,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
-        const std::string short_query = "SELECT 1";
+        const std::string short_query = ojp::test::scalar_query(config);
         const SQLRETURN overloaded_result =
             SQLExecDirect(overloaded_statement, sql_text(short_query), SQL_NTS);
         SQLCHAR sql_state[6] = {};
@@ -356,7 +355,7 @@ int run_connection(const DatabaseConfig& config,
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, first_connection);
         stage = "create failover table";
         execute_direct(first_statement, "CREATE TABLE " + table +
-                                       " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                       " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
         stage = "insert initial failover row";
         execute_direct(first_statement, "INSERT INTO " + table +
@@ -392,7 +391,7 @@ int run_connection(const DatabaseConfig& config,
         ojp::test::wait_for_restart(pid_file, stopped_process_id,
             "DRIVER={OJP};SERVER=" + brace_value(endpoints[0]) +
             ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-            ";PWD=" + brace_value(config.password) + ";");
+            ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
         stage = "open connection to recovered OJP server";
         recovered_connection = open_connection(environment, config, endpoints[0]);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, recovered_connection,

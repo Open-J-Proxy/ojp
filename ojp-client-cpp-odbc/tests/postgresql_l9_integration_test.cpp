@@ -308,7 +308,7 @@ int run_connection(const DatabaseConfig& config,
                         "SQLSetEnvAttr", SQL_HANDLE_ENV, environment);
 
         xa_connection = open_connection(environment, config, environment_value(argv[3]), true);
-        same_rm_connection = open_connection(environment, config, endpoints.front(), true);
+        same_rm_connection = open_connection(environment, config, environment_value(argv[3]), true);
         regular_connection = open_connection(environment, config, endpoints.back(), false);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, xa_connection,
                                        reinterpret_cast<SQLHANDLE*>(&xa_statement)),

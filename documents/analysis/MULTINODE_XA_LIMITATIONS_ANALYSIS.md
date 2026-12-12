@@ -90,9 +90,9 @@ So, for OJP today:
 - Neither answer is a real cross-node RM identity check. That still needs a
   design (see Questions).
 
-Note: the backend answer also differs by vendor today (H2 and PostgreSQL say
-`false` for two connections; MariaDB, SQL Server, Oracle, DB2 say `true`).
-OJP already forwards whatever the vendor says.
+The backend answer differs by driver and configuration; it is not always
+`true` for two connections to the same database. OJP currently forwards the
+backend answer. See the versioned source comparison below.
 
 ### 3.1 How often do transaction managers call it?
 
@@ -235,6 +235,43 @@ it also covers manager-held resources and compatible pool keys. Test both
 on different nodes, closed sessions, real TM enlistment and owner-loss
 recovery before choosing a design. Hash comparison alone fixes neither
 cross-node join nor prepared-branch recovery.
+
+### What open-source JDBC drivers compare
+
+The following is a **source inspection**, not a runtime test. The first four
+versions match the repository's [`download-drivers.sh`](../../ojp-server/download-drivers.sh);
+deployments may install other versions. SQL Server is an inspected upstream
+commit, not a claim about all releases. Confidence is **high** in the cited
+method bodies; actual deployment behavior also depends on driver version,
+wrappers, datasource configuration and connection routing.
+
+| Driver | What `isSameRM` compares | Why the same database and username can still give `false` |
+|---|---|---|
+| [PostgreSQL 42.7.8](https://github.com/pgjdbc/pgjdbc/blob/9a5492d99ce43507e318ce4bb56030f74b773d48/pgjdbc/src/main/java/org/postgresql/xa/PGXAConnection.java) | Reference identity: the other XA resource must be the same object. No URL, username or password comparison. The source says this prevents another connection being used for prepare, commit or rollback. | Any **separate** XA connection/resource gives `false`, even with identical parameters. |
+| [H2 2.3.232](https://github.com/h2database/h2database/blob/2e46a1c9680089098d756435ae94193ee72c1334/h2/src/main/org/h2/jdbcx/JdbcXAConnection.java) | Also reference identity; no URL, username or password comparison. | Any **separate** XA connection/resource gives `false`, even from the same datasource. |
+| MySQL Connector/J 9.5.0, [normal XA resource](https://github.com/mysql/mysql-connector-j/blob/a7b3c94f50efbddb9f0dd69b3e0d1aaa25305cd6/src/main/user-impl/java/com/mysql/cj/jdbc/MysqlXAConnection.java) | Delegates to [`isSameResource`](https://github.com/mysql/mysql-connector-j/blob/a7b3c94f50efbddb9f0dd69b3e0d1aaa25305cd6/src/main/user-impl/java/com/mysql/cj/jdbc/ConnectionImpl.java): equal original host strings match; otherwise a non-null other host without comma or colon and equal original ports also match; otherwise matching non-null `resourceId` values match. It does **not** compare the complete URL, database, username or password. | A different resource type, or different host strings with no applicable port or `resourceId` match. The port rule matters: different simple hostnames with equal ports can still return `true`, and equal host strings match before ports are checked. Do not equate this heuristic with proof of the same backend. |
+| MySQL Connector/J 9.5.0, [pinned XA resource](https://github.com/mysql/mysql-connector-j/blob/a7b3c94f50efbddb9f0dd69b3e0d1aaa25305cd6/src/main/user-impl/java/com/mysql/cj/jdbc/SuspendableXAConnection.java) | Reference identity. [`MysqlXADataSource`](https://github.com/mysql/mysql-connector-j/blob/a7b3c94f50efbddb9f0dd69b3e0d1aaa25305cd6/src/main/user-impl/java/com/mysql/cj/jdbc/MysqlXADataSource.java) selects it when `pinGlobalTxToPhysicalConnection` is enabled. | Separate resource objects return `false`, even with the same URL and credentials; pinned and normal resource types do not match. |
+| MariaDB Connector/J 3.5.2, [normal](https://github.com/mariadb-corporation/mariadb-connector-j/blob/16ffe8e1df9b9f84a9075a479f2093880c0fe7ca/src/main/java/org/mariadb/jdbc/MariaDbPoolConnection.java) and [pinned](https://github.com/mariadb-corporation/mariadb-connector-j/blob/16ffe8e1df9b9f84a9075a479f2093880c0fe7ca/src/main/java/org/mariadb/jdbc/MariaDbPoolPinnedConnection.java) | Requires the same XA resource type, then compares [`Configuration.equals`](https://github.com/mariadb-corporation/mariadb-connector-j/blob/16ffe8e1df9b9f84a9075a479f2093880c0fe7ca/src/main/java/org/mariadb/jdbc/Configuration.java): generated `initialUrl` plus password. The generated URL includes hosts, database and represented non-default configuration; it is not simply raw input URL equality. | Different aliases, host lists, represented options or passwords can yield `false` despite reaching the same DB as the same user. Pinned and normal resource types also differ. |
+| [Microsoft SQL Server JDBC, inspected upstream commit](https://github.com/microsoft/mssql-jdbc/blob/fd42e3191edc82d006d77c18f7d7af6dca07a6f2/src/main/java/com/microsoft/sqlserver/jdbc/SQLServerXAResource.java) | Compares a case-sensitive string constructed from active server name, database name and port; it does not compare the full URL, username or password. | Host aliases, spelling/case or different connection properties for server/database/port may produce different strings even when they reach the same DB and user. A different XA resource type returns `false`. |
+
+These are driver-specific heuristics, not a universal definition of database
+identity. In particular, **MariaDB provides a URL-based example**, but it
+compares a constructed configuration representation and password, not OJP's
+hash. MySQL's comparison is deliberately narrower and has its own host/port
+rules; PostgreSQL and H2 cannot be reproduced from connection details alone.
+For example, identical OJP hashes for two PostgreSQL resources would suggest
+`true` under option G while the backend returns `false`; different OJP hashes
+caused by password or datasource-name differences may still compare `true`
+under MySQL's normal resource. Conversely, equal hashes cannot establish that
+a TM can join across OJP registries, even for drivers that answer `true`.
+
+The methods above mostly compare local state, not backend liveness; the
+existing OJP RPC additionally validates its local session lookups. Do not
+assume a vendor comparison itself verifies connectivity. Confirm target
+versions, URL options and wrapped resources in real-server tests, including
+same DB/user with separate connections, alias/option/credential changes and
+both pinned and normal modes where supported. Oracle and DB2 driver internals
+were not inspected here.
 
 ### Opinion
 

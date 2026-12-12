@@ -7,7 +7,21 @@ This directory contains technical analysis documents for various OJP features an
 [DOCKER_IMAGE_VARIANTS_ANALYSIS.md](./DOCKER_IMAGE_VARIANTS_ANALYSIS.md)
 describes the optimized Slim and extensible Full runtimes, release gates, measurements and Helm proposal.
 
-## Latest Analysis (November 2026)
+## Latest Analysis (December 2026)
+
+### Multinode XA Limitations
+
+**Question:** How can OJP handle `isSameRM` for XA sessions on different servers, and finish prepared branches after the owning server is lost?
+
+**Quick Answer:** Add diagnostics first. Returning `false` when the sessions are on different servers is a possible interim workaround, not a true RM identity answer, because both servers may reach the same database. Cross-node RM identity remains open. For owner loss, allow commit/rollback of prepared Xids that are not in the local registry through the backend `XAResource`.
+
+**Document:** [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md)
+
+**Key Takeaway:** Transaction managers call `isSameRM` at different lifecycle points. Cross-node `true` risks a failed join; `false` can misreport the RM, create extra branches or prevent resource matching.
+
+---
+
+## Previous Latest Analysis (November 2026)
 
 ### Transaction Multiplexing and JDBC Request Boundaries
 

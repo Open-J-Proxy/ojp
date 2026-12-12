@@ -158,6 +158,83 @@ raw Xids. Do not introduce client-side connection pooling for these tests.
 | D | Server A forwards to server B | Looks "complete" | Vendor `isSameRM` needs both Java objects in one JVM; B cannot hand its `XAResource` to A. Needs server-to-server calls. Still cannot join across nodes. Not viable |
 | E | XA node affinity: put related XA sessions on one node | `isSameRM` and `TMJOIN` work as on single node if all compared resources are colocated | Must include manager-held recovery resources, not just application sessions. Uneven load; one node failure hits all colocated XA work. Changes balancing rules |
 | F | Shared / replicated branch registry so any node can join | Real cross-node join | Big design: consistency, locking, backend connection ownership (the branch lives on a physical connection held by A). Very high risk |
+| G | Client returns `true` when the connection hashes match | Hash is already in JDBC session info; no comparison RPC for a match | A pool key is not RM identity or proof of cross-node joinability. Can disagree with the backend even on one node; see below |
+
+### Connection-hash comparison (G)
+
+**Conclusion: feasible to compare, unsafe to return `true` on equality alone.**
+Confidence is **high** for the current code paths; the behavior of different
+vendor drivers and transaction managers still needs real-server verification.
+
+The server's [`ConnectionHashGenerator`](../../ojp-server/src/main/java/org/openjproxy/grpc/server/utils/ConnectionHashGenerator.java)
+computes SHA-256 over the UTF-8 bytes of the concatenation of the exact
+`ConnectionDetails` URL, user, password, and `ojp.datasource.name`, then
+encodes it with URL-safe Base64. The datasource name defaults to `default`
+when absent or properties cannot be decoded. It is the OJP datasource name,
+**not** a separately generated pool name; no other connection properties,
+separate bound-server field or XA flag enter this hash. Different datasource names can
+deliberately produce different pool keys for the same database. The separate
+[`MultinodeConnectionManager`](../../ojp-jdbc-driver/src/main/java/org/openjproxy/grpc/client/MultinodeConnectionManager.java)
+cache key is a plain, delimited string, not this server hash.
+
+For XA sessions, the server sends `connHash` in
+[`SessionInfo`](../../ojp-grpc-contract/proto/StatementService.proto), and
+[`OjpXAResource`](../../ojp-jdbc-driver/src/main/java/org/openjproxy/jdbc/xa/OjpXAResource.java)
+already holds both session records during `isSameRM`. Thus JDBC could compare
+the **nonempty** hashes without a new RPC or protocol field. This only
+describes feasibility; other client implementations, missing/empty hashes,
+mixed server versions and hash-algorithm changes must be checked separately.
+Two empty values must not count as a match.
+
+Gaps and failure cases:
+
+1. **Same key, separate node registries.** S1 on A and S2 on B can have the
+   same hash, but each server has its own registry. In pooled mode,
+   [`XaStartAction`](../../ojp-server/src/main/java/org/openjproxy/grpc/server/action/xa/XaStartAction.java)
+   looks up the local registry by hash; its
+   [`xaStart`](../../ojp-xa-pool-commons/src/main/java/org/openjproxy/xa/pool/XATransactionRegistry.java)
+   requires the Xid already present for `TMJOIN`. If the TM starts on A and
+   joins on B, B lacks the branch and raises `XAER_NOTA`. A hash match cannot
+   move the live backend session or make the join work. Pass-through mode
+   delegates `start` to the vendor, so its behavior must be tested separately.
+2. **Same key does not prove the same RM.** A hostname, load balancer or
+   server-specific configuration could lead the same URL to different backend
+   RMs; properties not in the hash may matter. Even on the same node, matching
+   parameters do not reproduce the vendor's `isSameRM` semantics. For example,
+   the existing [H2 XA test](../../ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/h2/H2XAIntegrationTest.java)
+   expects `false` for two connections from the same datasource, whereas the
+   [DB2 XA test](../../ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/db2/Db2XAIntegrationTest.java)
+   expects `true` for two connections to the same DB2 resource. Returning
+   `true` locally would change the H2 behavior, including on one node.
+3. **Different keys do not prove different RMs.** Credentials, datasource names,
+   URL aliases or connection options can differ while reaching the same RM.
+   Password rotation changes the hash without necessarily changing the RM.
+   Even if a vendor reports two different keys as the same RM, pooled `TMJOIN`
+   currently looks in the joining session's registry, which can differ from
+   the original branch's registry even on the same server. Do not treat
+   inequality as `false`, either.
+4. **No liveness or authorization proof.** A local match bypasses the existing
+   server lookup and backend call, so it can conceal closed sessions, server
+   loss, and errors used by managers as liveness signals. A hash is neither
+   authentication nor evidence that a session or RM is available.
+5. **Key ambiguity and secrecy.** Inputs are concatenated without delimiters
+   or length prefixes, so different field tuples can produce identical hash
+   inputs, independent of cryptographic collisions. The hash is deterministic,
+   unsalted and password-derived; exposure can permit offline password guesses
+   when other inputs are known. Do not log, expose or use it as an identity
+   credential. A stronger encoding or digest would not solve RM identity or
+   branch ownership.
+
+Whether hashes match may be a useful **diagnostic hint**, without logging the
+hashes themselves, not a decision rule. A safe
+design needs an explicitly defined, verified RM identity, vendor semantics,
+and a proven way to join the same branch across the relevant node **and pool
+registry** boundaries. Node affinity could avoid some cross-node joins only if
+it also covers manager-held resources and compatible pool keys. Test both
+`true` and `false` backend answers, different keys for one RM, identical keys
+on different nodes, closed sessions, real TM enlistment and owner-loss
+recovery before choosing a design. Hash comparison alone fixes neither
+cross-node join nor prepared-branch recovery.
 
 ### Opinion
 

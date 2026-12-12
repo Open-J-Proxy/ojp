@@ -1373,35 +1373,7 @@ jobs:
           export OJP_TEST_DATABASE_L8_SERVER_LIBS="$GITHUB_WORKSPACE/ojp-libs"
           python -m unittest tests.test_database -v 2>&1 | tee /tmp/ojp-python-database-tests.log
 
-      - name: Run Python database L10 suite over mTLS
-        if: matrix.database != 'cockroachdb'
-        working-directory: ojp-client-python-dbapi
-        env:
-          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-database.csv
-          OJP_TEST_DATABASE_XA: 'true'
-          OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
-          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10591,localhost:10592
-          OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/server-cert.pem
-          OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/client-cert.pem
-          OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-database-mtls/client-key.pem
-        run: |
-          set -o pipefail
-          export OJP_TEST_DATABASE_L8_SERVER_JAR="$(find "$GITHUB_WORKSPACE/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
-          export OJP_TEST_DATABASE_L8_SERVER_LIBS="$GITHUB_WORKSPACE/ojp-libs"
-          export OJP_TEST_DATABASE_L8_SERVER_TLS_CERT_DIR="$RUNNER_TEMP/ojp-python-database-mtls"
-          python -m unittest tests.test_database -v \
-            2>&1 | tee /tmp/ojp-python-database-l10-mtls-tests.log
-
-      - name: Run Python database mTLS authentication tests
-        env:
-          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-database.csv
-          OJP_TEST_MTLS: 'true'
-          OJP_TEST_MTLS_ENDPOINT: localhost:10591,localhost:10592
-          OJP_TEST_MTLS_ROOT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/server-cert.pem
-          OJP_TEST_MTLS_CLIENT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/client-cert.pem
-          OJP_TEST_MTLS_CLIENT_KEY: ${{ runner.temp }}/ojp-python-database-mtls/client-key.pem
-          OJP_TEST_MTLS_UNTRUSTED_CERT: ${{ runner.temp }}/ojp-python-database-mtls/untrusted-client-cert.pem
-          OJP_TEST_MTLS_UNTRUSTED_KEY: ${{ runner.temp }}/ojp-python-database-mtls/untrusted-client-key.pem
+      - name: Start two mTLS OJP servers
         run: |
           cert_dir="$RUNNER_TEMP/ojp-python-database-mtls"
           bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
@@ -1434,6 +1406,37 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Run Python database L10 suite over mTLS
+        if: matrix.database != 'cockroachdb'
+        working-directory: ojp-client-python-dbapi
+        env:
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-database.csv
+          OJP_TEST_DATABASE_XA: 'true'
+          OJP_TEST_DATABASE_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_DATABASE_EXPECTED_HEALTHY: localhost:10591,localhost:10592
+          OJP_TEST_DATABASE_ROOT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/server-cert.pem
+          OJP_TEST_DATABASE_CLIENT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/client-cert.pem
+          OJP_TEST_DATABASE_CLIENT_KEY: ${{ runner.temp }}/ojp-python-database-mtls/client-key.pem
+        run: |
+          set -o pipefail
+          export OJP_TEST_DATABASE_L8_SERVER_JAR="$(find "$GITHUB_WORKSPACE/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          export OJP_TEST_DATABASE_L8_SERVER_LIBS="$GITHUB_WORKSPACE/ojp-libs"
+          export OJP_TEST_DATABASE_L8_SERVER_TLS_CERT_DIR="$RUNNER_TEMP/ojp-python-database-mtls"
+          python -m unittest tests.test_database -v \
+            2>&1 | tee /tmp/ojp-python-database-l10-mtls-tests.log
+
+      - name: Run Python database mTLS authentication tests
+        env:
+          OJP_TEST_DATABASE_CSV: ${{ runner.temp }}/ojp-python-database.csv
+          OJP_TEST_MTLS: 'true'
+          OJP_TEST_MTLS_ENDPOINT: localhost:10591,localhost:10592
+          OJP_TEST_MTLS_ROOT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/server-cert.pem
+          OJP_TEST_MTLS_CLIENT_CERT: ${{ runner.temp }}/ojp-python-database-mtls/client-cert.pem
+          OJP_TEST_MTLS_CLIENT_KEY: ${{ runner.temp }}/ojp-python-database-mtls/client-key.pem
+          OJP_TEST_MTLS_UNTRUSTED_CERT: ${{ runner.temp }}/ojp-python-database-mtls/untrusted-client-cert.pem
+          OJP_TEST_MTLS_UNTRUSTED_KEY: ${{ runner.temp }}/ojp-python-database-mtls/untrusted-client-key.pem
+        run: |
           cd ojp-client-python-dbapi
           python -m unittest tests.test_mtls -v
 
@@ -1458,6 +1461,7 @@ jobs:
           name: python-${{ matrix.database }}-test-results
           path: |
             /tmp/ojp-python-database-tests.log
+            /tmp/ojp-python-database-l10-mtls-tests.log
             /tmp/ojp-python-database-server-*.log
             /tmp/ojp-python-database-mtls-*.log
           if-no-files-found: warn

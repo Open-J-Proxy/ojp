@@ -17,7 +17,7 @@ describes the optimized Slim and extensible Full runtimes, release gates, measur
 
 **Document:** [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md)
 
-**Key Takeaway:** Cross-node `true` risks a failed join; cross-node `false` avoids it but may misreport the RM and change transaction-manager behaviour.
+**Key Takeaway:** Transaction managers call `isSameRM` at different lifecycle points. Cross-node `true` risks a failed join; `false` can misreport the RM, create extra branches or prevent resource matching.
 
 ---
 

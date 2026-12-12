@@ -14,13 +14,16 @@ Two separate limitations exist when OJP runs with more than one server:
    Xid, but pooled commit/rollback rejects it because the branch is not in B's
    in-memory registry.
 
-Single-session XA work is not affected. A session stays on its server.
+A session stays on its server, but even an application using one XA session
+can be affected if its transaction manager compares it with a separate
+recovery resource on another server.
 
-**Recommendation in short:** first add diagnostics. As an interim workaround,
-consider returning `false` when the two sessions are on different nodes. This
-is **not** a true resource-manager identity answer: both nodes may reach the
-same database. It only says "OJP cannot join these here". How to compare RM
-identity across nodes stays an open design question. Separately, allow
+**Recommendation in short:** first add diagnostics and test the target
+transaction managers. Returning `false` when the two sessions are on different
+nodes is a risky interim workaround, not a true resource-manager identity
+answer: both nodes may reach the same database, and some managers may fail to
+match a registered resource. How to compare RM identity across nodes stays an
+open design question. Separately, allow
 commit/rollback of a prepared Xid that is not in the registry through the
 backend `XAResource`.
 
@@ -57,10 +60,12 @@ Code checkpoints:
 Commit `4880e1c` places both test sessions on A. It avoids the case; it does not
 fix it.
 
-## 3. Key point: "same RM" means "may join"
+## 3. Key point: RM identity affects more than joining
 
-A transaction manager uses `isSameRM` to decide whether it can reuse one branch
-with `start(xid, TMJOIN)` instead of creating a new branch.
+Some transaction managers use `isSameRM` to decide whether they can reuse one
+branch with `start(xid, TMJOIN)` instead of creating a new branch. Others also
+use it to match a resource to a registered datasource or recovery resource.
+The following is a common enlistment path, not a rule for every manager:
 
 ```mermaid
 flowchart TD
@@ -70,7 +75,7 @@ flowchart TD
     j --> chk{"Does S2's server<br/>know xid?"}
     chk -->|"same node"| ok["Join works"]
     chk -->|"other node"| bad["XAER_NOTA<br/>(registry is per server)"]
-    n --> ok2["Works on any node"]
+    n --> ok2["Separate branch<br/>(manager and DB dependent)"]
 ```
 
 So, for OJP today:
@@ -79,9 +84,9 @@ So, for OJP today:
   database: if the TM then joins, B has no context for the Xid started on A.
 - Answering `false` **avoids the failed join**, but it is not proven correct.
   The two resources may be the same database. The TM then uses separate
-  branches, which changes its behaviour (more 2PC work, possible lock waits
-  between branches, different recovery grouping). Whether that is acceptable
-  depends on the TM and the database.
+  branches or fails to match a registered resource, depending on the manager.
+  Separate branches can mean more 2PC work, lock waits and different recovery
+  grouping. Whether this works depends on the TM and the database.
 - Neither answer is a real cross-node RM identity check. That still needs a
   design (see Questions).
 
@@ -89,15 +94,69 @@ Note: the backend answer also differs by vendor today (H2 and PostgreSQL say
 `false` for two connections; MariaDB, SQL Server, Oracle, DB2 say `true`).
 OJP already forwards whatever the vendor says.
 
+### 3.1 How often do transaction managers call it?
+
+**Assessment: high confidence in the source paths below, low confidence in
+deployment frequency.** These are code inspections, not measurements of
+production workloads or market share. Calls are generally tied to XA resource
+enlistment, delistment, completion or recovery, not to every SQL statement.
+Actual rates depend on manager version and configuration, resource wrappers,
+the number of resources per transaction, and connection lifecycle. An XA
+transaction may trigger comparisons even when the application opens only one
+connection: a manager can hold a separate resource for matching or recovery.
+Non-XA JDBC work does not call this XA interface.
+
+| Manager and inspected source | When comparison occurs | Consequence of `false` or an exception |
+|---|---|---|
+| [Narayana JTA](https://github.com/jbosstm/narayana/blob/0a512fb0369ec7c5775d4c9fecf29fc76aa91998/ArjunaJTA/jta/classes/com/arjuna/ats/internal/jta/transaction/arjunacore/TransactionImple.java) | For a new resource instance, enlistment scans existing and duplicate resources until a match; the first resource has nothing to compare. It also compares duplicate resources during end. The [override](https://github.com/jbosstm/narayana/blob/0a512fb0369ec7c5775d4c9fecf29fc76aa91998/ArjunaJTA/jta/classes/com/arjuna/ats/internal/jta/utils/XAUtils.java) can force `false` for configured classes without calling the driver. | In the new-RM lookup, no match leads to a new branch; a match leads to `TMJOIN`. An `XAException` from the comparison becomes `FatalError`, not a normal `false`. [Recovery matching](https://github.com/jbosstm/narayana/blob/0a512fb0369ec7c5775d4c9fecf29fc76aa91998/ArjunaJTA/jta/classes/com/arjuna/ats/internal/jta/recovery/arjunacore/RecoveryXids.java) catches comparison exceptions as no match and also uses names and, in some cases, Xids. |
+| Atomikos TransactionsEssentials: [enlistment](https://github.com/atomikos/transactions-essentials/blob/84806035261eacd31968a3009ff08c5a60c79726/public/transactions-jta/src/main/java/com/atomikos/icatch/jta/TransactionImp.java), [resource matching](https://github.com/atomikos/transactions-essentials/blob/84806035261eacd31968a3009ff08c5a60c79726/public/transactions-jta/src/main/java/com/atomikos/datasource/xa/XATransactionalResource.java) | Enlistment looks up the resource transaction and, when needed, compares against registered recoverable resources. The registered resource also probes `isSameRM(self)` for liveness; [completion](https://github.com/atomikos/transactions-essentials/blob/84806035261eacd31968a3009ff08c5a60c79726/public/transactions-jta/src/main/java/com/atomikos/datasource/xa/XAResourceTransaction.java) may do the same before prepare, commit or rollback. | A `false` against the registered resource can mean no recoverable resource is found, so enlistment fails; an exception in that comparison becomes `SysException`. In contrast, the [resource-key lookup](https://github.com/atomikos/transactions-essentials/blob/84806035261eacd31968a3009ff08c5a60c79726/public/transactions-jta/src/main/java/com/atomikos/icatch/jta/XAResourceKey.java) catches the exception and treats that comparison as unequal. The liveness probe ignores the boolean but reacts to exceptions. |
+| [Apache Geronimo transaction manager](https://github.com/apache/geronimo-txmanager/blob/56a0078f2bd6545bcba907a79227d8fb7132ede6/geronimo-transaction/src/main/java/org/apache/geronimo/transaction/manager/TransactionImpl.java) | A new, non-suspended resource is compared with existing branch committers during enlistment until one matches. | `true` joins; otherwise it creates a branch. An `XAException` in a comparison is logged and that candidate is skipped; a later match is still possible. |
+| [Bitronix 2.1 development branch](https://github.com/scalar-labs/btm/blob/a2b0027210f7f54f0833d4eef2c014b868ec7e1c/btm/src/main/java/bitronix/tm/internal/XAResourceManager.java) | In this older implementation, comparison is conditional on re-enlisting an already known, ended resource, `useTmJoin`, and eligible ended resources. It is not necessarily called for every new instance. | A match joins; no match creates a branch. A comparison exception propagates from the enlist path. Do not assume other Bitronix versions behave identically. |
+
+These are examples, not an exhaustive compatibility list. The available
+evidence here does not establish exact call rates or exception handling for
+WebLogic, WebSphere, or ODBC/MSDTC; JTA `XAResource` behavior cannot simply be
+assumed for MSDTC. Test each supported version and configuration.
+
+**Practical implications for OJP:**
+
+- One SQL-heavy transaction with one resource can have few enlistment
+  comparisons; many short XA transactions or multiple resource instances can
+  generate comparisons often. A scan can make several calls for one enlistment.
+  Each actual JDBC comparison currently makes an OJP RPC, including self
+  comparisons. Cross-node failures require the compared sessions to have
+  different owners; frequency cannot be inferred from node count alone.
+- `false` is not a generally safe fallback: Narayana and Geronimo may create
+  separate branches, losing a possible one-phase optimization and adding
+  prepare/commit work, log and recovery entries. Branches touching the same
+  rows may block or deadlock. Atomikos resource matching may fail altogether.
+  Read-only votes, manager optimizations and database behavior affect the
+  actual cost.
+- `true` must not be used merely to avoid those failures: current OJP cannot
+  reliably perform cross-node `TMJOIN`. An erroneous match may cause failed
+  enlistment or misgroup unrelated resources.
+- Recovery is a separate issue. Comparison affects some managers' grouping or
+  resource lookup, but a successful match or liveness probe does not transfer
+  OJP's branch registry or fix `XAER_NOTA` after owner loss.
+
+Before choosing a workaround, run real-server tests with the supported manager
+versions and databases: same-node and cross-node pairs, one application
+resource versus a separately registered recovery resource, same and different
+databases, repeated enlist/delist, and self-comparison. Record comparison
+counts, owners, outcomes, `TMJOIN`/new branches, one- versus two-phase
+completion, contention and recovery after owner loss. Measure latency and call
+rates under representative transaction workloads; do not log credentials or
+raw Xids. Do not introduce client-side connection pooling for these tests.
+
 ## 4. Options for cross-node `isSameRM`
 
 | # | Option | Pros | Cons |
 |---|--------|------|------|
 | A | Keep as is, document it | No work | TMs that compare resources on different nodes get `XAER_RMERR`. Some TMs treat it as fatal for enlistment |
-| B | Driver returns `false` when bound servers differ (no RPC). **Workaround, not an identity answer** | Small, client-only. No proto change. Avoids a failed cross-node join | May be wrong: both nodes can reach the same DB. Changes TM behaviour: extra 2PC cost, no 1PC optimisation, branches of one global tx may block each other on the same rows, recovery may treat one DB as two RMs |
+| B | Driver returns `false` when bound servers differ (no RPC). **Workaround, not an identity answer** | Small, client-only. No proto change. Avoids a failed cross-node join | May be wrong: both nodes can reach the same DB. Can prevent resource matching or cause extra 2PC work, lost 1PC optimisation, lock waits and different recovery grouping |
 | C | Server returns an RM identity token at connect; driver compares tokens | No RPC per call. Works when servers are down | Identity ≠ joinable. Still must add "and same node". Token must match vendor semantics (e.g. PostgreSQL), easy to over-claim `true`. Proto change in every client |
 | D | Server A forwards to server B | Looks "complete" | Vendor `isSameRM` needs both Java objects in one JVM; B cannot hand its `XAResource` to A. Needs server-to-server calls. Still cannot join across nodes. Not viable |
-| E | XA node affinity: put all XA sessions of one client / datasource on one node | `isSameRM` and `TMJOIN` work as on single node | Uneven load. One node failure hits all XA work of that client. Changes current balancing rules |
+| E | XA node affinity: put related XA sessions on one node | `isSameRM` and `TMJOIN` work as on single node if all compared resources are colocated | Must include manager-held recovery resources, not just application sessions. Uneven load; one node failure hits all colocated XA work. Changes balancing rules |
 | F | Shared / replicated branch registry so any node can join | Real cross-node join | Big design: consistency, locking, backend connection ownership (the branch lives on a physical connection held by A). Very high risk |
 
 ### Opinion
@@ -106,12 +165,12 @@ OJP already forwards whatever the vendor says.
   placement before changing behaviour.
 - **B is a possible interim workaround, not a fix.** It hides a limitation of
   OJP (no cross-node join) behind an answer that can be wrong about the
-  database. If we ship it, it should be documented as such, maybe behind a
-  flag, and tested with the TMs we support. Real vendor drivers already say
-  `false` for some same-database pairs (H2, PostgreSQL), which suggests TMs
-  tolerate it, but that is not proof for every TM or vendor.
-- **E is worth an opt-in flag later** if users report lock waits or performance
-  loss from separate branches.
+  database. It can even prevent Atomikos from matching a registered resource.
+  If we consider it, test the actual manager, configuration and backend first;
+  a flag does not make an incorrect identity answer safe.
+- **E needs investigation** for both application and manager-held resources;
+  affinity limited to application sessions may not avoid resource-matching
+  failures.
 - **C** is the most likely start of a real cross-node identity design, but it
   must not answer `true` unless OJP can also join on that node. It needs
   per-vendor rules. Not ready to recommend yet.
@@ -174,7 +233,7 @@ flowchart LR
 1. Diagnostics (small, no behaviour change).
 2. Decide the cross-node answer after step 1 and after checking target TMs:
    - B as a documented workaround (all XA drivers, multinode test), or
-   - E (XA node affinity) so the case does not happen, or
+   - E (XA node affinity) covering all compared resources, or
    - a real cross-node RM identity design (C plus a join rule).
 3. R1 with tests: prepare on A, kill A, recover + commit on B. Independent of
    step 2.

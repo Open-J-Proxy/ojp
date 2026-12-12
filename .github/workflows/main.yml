@@ -9,6 +9,7 @@
 # 0. detect-changes: Shared suite and Java reactor selection
 # 0a. java-verify: Java 25 verification of selected modules
 # 0b. resolve-version / build-ojp-image: Build one shared Java test image per run
+# 0c. build-jdbc: Build JDBC test artifacts once per Java version
 # 1. build-test: Fast H2-only tests (embedded database, no external services)
 # 1a. dotnet-crud-test: .NET ADO.NET H2 L1 tests (independent)
 # 1b. ruby-dbi-test: Ruby DBI client unit and H2 integration tests
@@ -296,6 +297,59 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # Test jobs invoke surefire:test directly to use these compiled classes
+  # without rerunning the Maven compile lifecycle on every runner.
+  build-jdbc:
+    name: Build shared JDBC test artifacts (JDK ${{ matrix.java-version }})
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: [ 11, 17, 21, 25 ]
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25 for reactor dependencies
+        uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: temurin
+          cache: maven
+
+      - name: Install JDBC reactor dependencies
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
+
+      - name: Test ojp-grpc-commons
+        if: matrix.java-version == 25
+        run: bash scripts/mvn-with-rate-limit-retry.sh test -pl ojp-grpc-commons -Dgpg.skip=true
+
+      - name: Set up JDK ${{ matrix.java-version }} for JDBC
+        uses: actions/setup-java@v5
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: temurin
+          cache: maven
+
+      - name: Build JDBC driver and test classes
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+
+      - name: Package shared build
+        run: |
+          tar -czf "$RUNNER_TEMP/ojp-jdbc-build.tar.gz" \
+            -C "$HOME/.m2" repository/org/openjproxy \
+            -C "$GITHUB_WORKSPACE" ojp-jdbc-driver/target
+
+      - name: Upload shared build
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-jdbc-build-java-${{ matrix.java-version }}
+          path: ${{ runner.temp }}/ojp-jdbc-build.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
   # ===========================================================================
   # JOB 1: Build & Test with H2 (Fast Fail-Fast Gate)
   # ===========================================================================
@@ -311,8 +365,8 @@ jobs:
   build-test:
     name: Build & Test (H2 - Fast Fail-Fast)
     runs-on: ubuntu-latest
-    needs: [detect-changes, java-verify, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.java-verify.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, java-verify, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.java-verify.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -333,9 +387,6 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
         if: matrix.image-variant == 'slim'
@@ -381,19 +432,21 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # This is the key test step - only H2 tests are enabled
       # All other database tests are disabled by default
       - name: Test (ojp-jdbc-driver) with H2 only
         run: >-
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
       - name: Verify JDBC H2 L9 XA coverage
         run: >-
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true
           -DenableH2Tests=true -Dtest=H2XAIntegrationTest
 
       - name: Show ojp-server.log
@@ -1471,8 +1524,8 @@ jobs:
     name: PostgreSQL Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -1510,12 +1563,6 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -1581,16 +1628,18 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run PostgreSQL-specific tests with -DenablePostgresTests flag
       - name: Test (ojp-jdbc-driver) with PostgreSQL enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true
 
       - name: Verify multinode budget with three healthy servers
         if: matrix.java-version == 25
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
 
       - name: Stop one multinode budget server
         if: matrix.java-version == 25
@@ -1598,7 +1647,7 @@ jobs:
 
       - name: Verify multinode budget is redistributed after server failure
         if: matrix.java-version == 25
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
 
       # ===================================================================
       # SQL Enhancer Integration Test
@@ -1613,7 +1662,7 @@ jobs:
 
       - name: Run SQL Enhancer Integration Test
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=PostgresSqlEnhancerIntegrationTest \
             -DenableSqlEnhancerIntegrationTest=true \
             -Dpostgres.host=localhost \
@@ -1659,8 +1708,8 @@ jobs:
     name: MySQL Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -1697,26 +1746,6 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: |
-          log_file=$(mktemp)
-          trap 'rm -f "$log_file"' EXIT
-          for attempt in {0..10}; do
-            if mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true 2>&1 | tee "$log_file"; then
-              exit 0
-            else
-              status=${PIPESTATUS[0]}
-            fi
-            if [ "$attempt" -eq 10 ] || ! grep -Eq 'Could not transfer artifact .*status code: 429' "$log_file"; then
-              exit "$status"
-            fi
-            echo "Maven Central rate limited the download; retrying ($((attempt + 1))/10) in 10 seconds"
-            sleep 10
-          done
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
-
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1747,8 +1776,10 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       - name: Grant MySQL XA recovery permission
         run: |
@@ -1769,7 +1800,7 @@ jobs:
 
       # Run MySQL-specific tests with -DenableMySQLTests flag
       - name: Test (ojp-jdbc-driver) with MySQL enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1790,8 +1821,8 @@ jobs:
     name: MariaDB Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -1828,12 +1859,6 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
-
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1864,12 +1889,14 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run MariaDB-specific tests with -DenableMariaDBTests flag
       - name: Test (ojp-jdbc-driver) with MariaDB enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1891,8 +1918,8 @@ jobs:
     name: CockroachDB Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -1919,12 +1946,6 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
-
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1955,12 +1976,14 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run CockroachDB-specific tests with -DenableCockroachDBTests flag
       - name: Test (ojp-jdbc-driver) with CockroachDB enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1984,8 +2007,8 @@ jobs:
     name: DB2 Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -2076,12 +2099,6 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
-
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -2112,13 +2129,15 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run DB2-specific tests with -DenableDb2Tests flag
       - name: Test (ojp-jdbc-driver) with DB2 enabled
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
           test_pid=$!
           elapsed=0
 
@@ -2235,7 +2254,7 @@ jobs:
           test_store_password=ojp-test-only
           test_database_password=testpass
           db2_multinode_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb'
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url="$db2_multinode_url" \
@@ -2249,7 +2268,7 @@ jobs:
             "-D${client_truststore_password_property}=${test_store_password}" \
             -Dojp.client.tls.truststore.type=PKCS12
 
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest,Db2SessionAffinityIntegrationTest \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url="$db2_multinode_url" \
@@ -2274,7 +2293,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2SessionAffinityIntegrationTest#testStickyDb2SessionFailsInsteadOfReroutingWhenItsServerStops \
             -DenableDb2Tests=true \
             -Dojp.db2.user=db2inst1 -Dojp.db2.password=testpass \
@@ -2327,7 +2346,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldCompleteStatelessRequestsWhileOneServerIsUnavailable \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2351,7 +2370,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldResumeOperationsAfterARecoveredServerReturns \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2374,7 +2393,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldCompleteStatelessRequestsWhileOneServerIsUnavailable \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2398,7 +2417,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldResumeOperationsAfterARecoveredServerReturns \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2418,7 +2437,7 @@ jobs:
         run: |
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2434,7 +2453,7 @@ jobs:
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2478,8 +2497,8 @@ jobs:
     name: Multinode Integration Test (Run ${{ matrix.run }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     strategy:
       max-parallel: 1
       matrix:
@@ -2515,12 +2534,6 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -2561,8 +2574,10 @@ jobs:
           timeout 120 bash -c 'until nc -z localhost 10592; do sleep 1; done'
           echo "✓ Port 10592 is open"
 
-      - name: Build (ojp-jdbc-driver) with JDK 25
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: 25
 
       - name: Create temp directory for test logs
         run: mkdir -p temp
@@ -2572,7 +2587,7 @@ jobs:
       - name: Start MultinodeIntegrationTest with nohup
         run: |
           echo "Starting MultinodeIntegrationTest in background..."
-          nohup mvn test -pl ojp-jdbc-driver -Dtest=MultinodeIntegrationTest -DmultinodeTestsEnabled=true -Dgpg.skip=true > temp/MultinodeIntegrationTest.log 2>&1 &
+          nohup mvn surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeIntegrationTest -DmultinodeTestsEnabled=true -Dgpg.skip=true > temp/MultinodeIntegrationTest.log 2>&1 &
           echo $! > temp/multinode-test.pid
           echo "MultinodeIntegrationTest started with PID $(cat temp/multinode-test.pid)"
           # Wait until the test's SQL phase completes and the keepalive phase begins,
@@ -2891,8 +2906,8 @@ jobs:
     name: Multinode XA Integration Test (Run ${{ matrix.run }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     strategy:
       max-parallel: 1
       matrix:
@@ -2928,12 +2943,6 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -2976,8 +2985,10 @@ jobs:
           timeout 120 bash -c 'until nc -z localhost 10592; do sleep 1; done'
           echo "✓ Port 10592 is open"
 
-      - name: Build (ojp-jdbc-driver) with JDK 25
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: 25
 
       - name: Create temp directory for test logs
         run: mkdir -p temp
@@ -2988,7 +2999,7 @@ jobs:
       - name: Start MultinodeXAIntegrationTest with nohup
         run: |
           echo "Starting MultinodeXAIntegrationTest in background with DEBUG logging..."
-          nohup mvn test -pl ojp-jdbc-driver -Dtest=MultinodeXAIntegrationTest -DmultinodeXATestsEnabled=true -Dgpg.skip=true -Dorg.slf4j.simpleLogger.log.org.openjproxy=DEBUG -Dorg.slf4j.simpleLogger.log.org.openjproxy.jdbc.ResultSet=INFO -Dmultinode.ojp.connection.pool.enabled=false > temp/MultinodeXAIntegrationTest.log 2>&1 &
+          nohup mvn surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeXAIntegrationTest -DmultinodeXATestsEnabled=true -Dgpg.skip=true -Dorg.slf4j.simpleLogger.log.org.openjproxy=DEBUG -Dorg.slf4j.simpleLogger.log.org.openjproxy.jdbc.ResultSet=INFO -Dmultinode.ojp.connection.pool.enabled=false > temp/MultinodeXAIntegrationTest.log 2>&1 &
           echo $! > temp/multinode-xa-test.pid
           echo "MultinodeXAIntegrationTest started with DEBUG logging, PID $(cat temp/multinode-xa-test.pid)"
           # Wait until the test's SQL phase completes and the keepalive phase begins,
@@ -3338,8 +3349,8 @@ jobs:
     name: Oracle Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     
     permissions:
       contents: read
@@ -3431,12 +3442,6 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
-
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -3475,12 +3480,14 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run Oracle-specific tests with -DenableOracleTests flag
       - name: Test (ojp-jdbc-driver) with Oracle enabled
-        run: mvn test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -3503,8 +3510,8 @@ jobs:
     name: SQL Server Integration Tests (JDK ${{ matrix.java-version }})
     runs-on: ubuntu-latest
     # DEPENDENCY: This job waits until every selected Main CI H2 job succeeds.
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     
     permissions:
       contents: read
@@ -3526,12 +3533,6 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
-      - name: Install JDBC reactor dependencies with JDK 25
-        run: mvn clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
-
-      - name: Test (ojp-grpc-commons) with JDK 25
-        run: mvn test -pl ojp-grpc-commons -Dgpg.skip=true
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3563,15 +3564,17 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build (ojp-jdbc-driver) with JDK ${{ matrix.java-version }}
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java-version }}
 
       # Run SQL Server-specific tests
       # Uses -DenableSqlServerTests=true flag and filters to SQLServer* test classes
       # TestContainers will automatically start a SQL Server container for these tests
       - name: Run SQL Server Integration Tests
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -DenableSqlServerTests=true \
             -Dtest="SQLServer*"
 
@@ -4577,8 +4580,8 @@ jobs:
   jdbc-mtls-test:
     name: JDBC PostgreSQL mTLS Integration Test
     runs-on: ubuntu-latest
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     env:
       OJP_IMAGE: ${{ needs.resolve-version.outputs.ojp_image }}
     steps:
@@ -4652,8 +4655,10 @@ jobs:
             fi
           done
 
-      - name: Build JDBC driver
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: 25
 
       - name: Verify mTLS JDBC, session, and XA behavior
         run: |
@@ -4662,7 +4667,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -4682,7 +4687,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -4699,7 +4704,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -4733,8 +4738,8 @@ jobs:
   jdbc-mtls-multidb-test:
     name: JDBC ${{ matrix.database }} mTLS Integration Test
     runs-on: ubuntu-latest
-    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, resolve-version, build-ojp-image, build-jdbc]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.h2-integration-gate.result == 'success' && needs.resolve-version.result == 'success' && needs.build-ojp-image.result == 'success' && needs.build-jdbc.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -4903,12 +4908,14 @@ jobs:
             fi
           done
 
-      - name: Build JDBC driver
-        run: mvn clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
+      - name: Restore shared JDBC build
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: 25
 
       - name: Verify JDBC and XA over mTLS
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
@@ -4924,7 +4931,7 @@ jobs:
 
       - name: Reject clients without a certificate
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
@@ -4936,7 +4943,7 @@ jobs:
 
       - name: Reject untrusted client certificates
         run: |
-          mvn test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
@@ -4976,6 +4983,7 @@ jobs:
       - java-verify
       - resolve-version
       - build-ojp-image
+      - build-jdbc
       - build-test
       - dotnet-crud-test
       - ruby-dbi-test
@@ -5013,6 +5021,7 @@ jobs:
             'java-verify': 'java_build',
             'resolve-version': 'java',
             'build-ojp-image': 'java',
+            'build-jdbc': 'java',
             'build-test': 'java',
             'dotnet-crud-test': 'dotnet',
             'ruby-dbi-test': 'ruby',

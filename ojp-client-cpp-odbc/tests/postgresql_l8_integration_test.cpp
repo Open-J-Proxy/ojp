@@ -185,8 +185,7 @@ std::string blocking_aggregate_query(const std::string& database) {
     }
     if (database == "DB2") {
         return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
-            "SELECT SUM(d1.n + 10*d2.n + 100*d3.n + 1000*d4.n + 10000*d5.n + "
-            "100000*d6.n + 1000000*d7.n) FROM digits d1 CROSS JOIN digits d2 "
+            "SELECT SUM(d1.n) FROM digits d1 CROSS JOIN digits d2 "
             "CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5 "
             "CROSS JOIN digits d6 CROSS JOIN digits d7";
     }

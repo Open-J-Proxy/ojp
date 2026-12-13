@@ -31,6 +31,7 @@ class Db2MtlsIntegrationTest {
     void shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer() throws Exception {
         assumeMtlsTestsEnabled();
         String jdbcUrl = requiredProperty(JDBC_URL_PROPERTY);
+        assertMultinodeJdbcUrl(jdbcUrl);
         String user = requiredProperty(USER_PROPERTY);
         String password = requiredProperty(PASSWORD_PROPERTY);
         String tableName = tableName();
@@ -151,6 +152,20 @@ class Db2MtlsIntegrationTest {
             throw new IllegalArgumentException("Expected a multinode OJP JDBC URL");
         }
         return "jdbc:ojp[" + endpoint.trim() + "]" + jdbcUrl.substring(suffixIndex + 1);
+    }
+
+    private static void assertMultinodeJdbcUrl(String jdbcUrl) {
+        int suffixIndex = jdbcUrl.indexOf("]_");
+        long endpointCount = 0;
+        if (jdbcUrl.startsWith("jdbc:ojp[") && suffixIndex >= "jdbc:ojp[".length()) {
+            endpointCount = java.util.Arrays.stream(
+                            jdbcUrl.substring("jdbc:ojp[".length(), suffixIndex).split(","))
+                        .map(String::trim).filter(endpoint -> !endpoint.isEmpty()).distinct().count();
+        }
+        if (endpointCount < 2) {
+            throw new IllegalArgumentException(
+                    "DB2 L10 XA tests require a JDBC URL with at least two OJP endpoints");
+        }
     }
 
     private static Xid xid(int formatId, String globalId) {

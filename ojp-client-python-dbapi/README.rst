@@ -449,8 +449,9 @@ server and use ``tests/resources/h2_shared.csv`` or an equivalent CSV row.
 PostgreSQL CI creates a four-column CSV at runtime and reuses it for the database
 and mTLS suites. For L10, the complete applicable L1-L9 database suite is run
 again against the two mTLS endpoints, with the same backend CSV and client
-certificates; the L8 restart test starts its temporary OJP nodes with the same
-TLS trust configuration. H2's L1-L9 integration suite is the required CI gate
+certificates; XA tests also use the two-endpoint configuration themselves. The
+L8 restart test starts its temporary OJP nodes with the same TLS trust
+configuration. H2's L1-L9 integration suite is the required CI gate
 before any non-H2 database jobs start. Set
 ``OJP_TEST_DATABASE_ENDPOINT`` to override the OJP server endpoint (default
 ``localhost:1059``). The suite fails if the CSV is missing, empty or malformed,

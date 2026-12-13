@@ -351,6 +351,56 @@ same DB/user with separate connections, alias/option/credential changes and
 both pinned and normal modes where supported. Oracle and DB2 driver internals
 were not inspected here.
 
+### Comparison with PgBouncer and ProxySQL behind a load balancer
+
+**Short answer:** these are wire-protocol proxies, not JDBC XA resource
+implementations. The JDBC driver in the application answers `isSameRM`;
+the proxy does not receive that Java method call. A TCP load balancer normally
+selects a proxy for a connection, not separately for each SQL statement.
+Separate connections can land on different proxies; losing a proxy breaks its
+connections rather than transferring their live backend sessions.
+
+| Question | PgBouncer + PostgreSQL | ProxySQL + MySQL |
+|---|---|---|
+| Who answers `isSameRM`? | In [pgjdbc 42.7.8](https://github.com/pgjdbc/pgjdbc/blob/9a5492d99ce43507e318ce4bb56030f74b773d48/pgjdbc/src/main/java/org/postgresql/xa/PGXAConnection.java), only the same XA resource object returns `true`. A common proxy address does not change that. | [Connector/J 9.5.0](https://github.com/mysql/mysql-connector-j/blob/a7b3c94f50efbddb9f0dd69b3e0d1aaa25305cd6/src/main/user-impl/java/com/mysql/cj/jdbc/MysqlXAConnection.java) uses its connection identity heuristic in normal mode, or object identity in pinned mode, as described above. A shared load-balancer address can therefore yield `true` in normal mode; it is not proof of a shared backend RM. |
+| What holds a live transaction? | [Session pooling](https://www.pgbouncer.org/features.html) assigns a backend for the client session; transaction pooling assigns one for the transaction. This preserves neither the backend connection nor an active transaction after the proxy connection is lost. | The [multiplexing documentation](https://proxysql.com/documentation/multiplexing/) says multiplexing is disabled while a transaction is active. It also warns that disabling multiplexing does not disable query routing. Correct backend/hostgroup routing still matters. |
+| What about a prepared branch? | PostgreSQL's [`PREPARE TRANSACTION`](https://www.postgresql.org/docs/17/sql-prepare-transaction.html) detaches the prepared transaction from the session; a later session can complete it. [`COMMIT PREPARED`](https://www.postgresql.org/docs/17/sql-commit-prepared.html) requires the original user or a superuser and cannot run inside a transaction block. pgjdbc's recovery scans `pg_prepared_xacts`, and its two-phase commit requires an idle connection. | MySQL 8.4 documents [`XA RECOVER` and XA statements](https://dev.mysql.com/doc/refman/8.4/en/xa-statements.html) and [detached XA](https://dev.mysql.com/doc/refman/8.4/en/xa-states.html): with `xa_detach_on_prepare=ON` (the 8.4 default), another connection can complete a prepared branch. With it off, completion remains tied to the originating connection. Recovery requires `XA_RECOVER_ADMIN`. |
+
+These are **database and driver guarantees**, not proof that arbitrary proxy
+versions and configurations support the whole XA lifecycle. A recovery
+connection routed through another proxy must reach the database instance
+that holds the prepared branch, with suitable permissions and routing. A
+load balancer or replicated proxy configuration does not by itself replicate
+database prepared state, transfer a live session, or make a failed database
+instance's prepared transactions available on a different instance.
+PostgreSQL also requires prepared transactions to be enabled and warns that
+unresolved branches retain locks and impede vacuum.
+
+In particular, PgBouncer's [peering](https://github.com/pgbouncer/pgbouncer/blob/pgbouncer_1_25_1/doc/config.md)
+is documented for forwarding **query cancellation requests** between processes
+behind a TCP load balancer; it is not evidence of shared XA branch state.
+PgBouncer's protocol-level prepared-statement support concerns SQL statement
+plans, not PostgreSQL `PREPARE TRANSACTION`. Likewise, ProxySQL's prepared
+statement pooling should not be confused with XA `PREPARE`.
+
+**Joining is separate from recovery.** pgjdbc 42.7.8 permits `TMJOIN` only
+when the *same* resource is in the ended state for that Xid; it does not
+implement `TMRESUME`. MySQL 8.4 documents `JOIN` and `RESUME` on `XA START`
+as recognized but having no effect. These restrictions are not solved by
+placing proxies behind the same address. OJP pooled mode adds its own obstacle:
+even when the database could complete a prepared branch, OJP's other node can
+find it in `recover()` but its local registry can reject completion. Nor can
+matching hashes move the active backend session for a cross-node `TMJOIN`.
+
+**Confidence:** high in the cited driver methods and database rules; medium
+for their combined behavior through a particular proxy deployment. The
+ProxySQL multiplexing page states a general active-transaction rule, not a
+specific guarantee for every `XA START`/`END`/`PREPARE` transition. No
+cross-proxy XA integration test was run here. Verify both pooling modes where
+applicable, actual XA commands and routing, `isSameRM`, join, prepare,
+recovery and completion after proxy loss against the selected versions and
+transaction manager. Include different backends and load-balancer routes.
+
 ### Opinion
 
 - **Diagnostics come first.** We should prove the CI failure is cross-node

@@ -26,7 +26,7 @@ jobs:
         working-directory: ojp-node-driver
         run: npm ci
       - name: Build OJP server
-        run: MVN_COMMAND=./mvnw bash scripts/mvn-with-rate-limit-retry.sh -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+        run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
       - name: Download PostgreSQL JDBC driver
         run: |
           mkdir -p ojp-libs

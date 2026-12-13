@@ -46,12 +46,12 @@ jobs:
           npm run build
 
       - name: Build OJP server
-        run: MVN_COMMAND=./mvnw bash scripts/mvn-with-rate-limit-retry.sh -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+        run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
 
       - name: Download Oracle JDBC driver
         run: |
           mkdir -p ojp-libs
-          bash scripts/mvn-with-rate-limit-retry.sh -q dependency:copy \
+          mvn -q dependency:copy \
             -Dartifact=com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
             -DoutputDirectory=ojp-libs \
             -Dmdep.stripVersion=false

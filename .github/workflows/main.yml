@@ -93,9 +93,6 @@ jobs:
           distribution: temurin
           cache: maven
 
-      - name: Check Maven rate-limit retries
-        run: bash scripts/test-mvn-with-rate-limit-retry.sh
-
       # Also builds ojp-server when Java integration suites run, so the image
       # job reuses this JAR instead of resolving the reactor a second time.
       - name: Install selected reactor and dependencies
@@ -154,8 +151,7 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server -Doutput="$RUNNER_TEMP/ojp-version"
-          VERSION=$(cat "$RUNNER_TEMP/ojp-version")
+          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-server)
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "ojp_image=rrobetti/ojp:${VERSION}" >> $GITHUB_OUTPUT
 
@@ -446,12 +442,12 @@ jobs:
       # All other database tests are disabled by default
       - name: Test (ojp-jdbc-driver) with H2 only
         run: >-
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
       - name: Verify JDBC H2 L9 XA coverage
         run: >-
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true
           -DenableH2Tests=true -Dtest=H2XAIntegrationTest
 
       - name: Show ojp-server.log
@@ -483,7 +479,7 @@ jobs:
           cache: maven
 
       - name: Build and Install (ojp-grpc-commons)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -495,7 +491,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build OJP server
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v4
@@ -582,7 +578,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build OJP server
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -669,7 +665,7 @@ jobs:
           python-version: '3.12'
 
       - name: Build OJP server
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -946,7 +942,7 @@ jobs:
             'until docker exec ojp-python-postgres pg_isready -U testuser -d defaultdb; do sleep 2; done'
 
       - name: Build OJP server
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Download JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -1269,7 +1265,7 @@ jobs:
           python-version: '3.12'
 
       - name: Build OJP server
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Download JDBC drivers
         env:
@@ -1278,7 +1274,7 @@ jobs:
           bash ojp-server/download-drivers.sh ./ojp-libs
           case "$DATABASE" in
             oracle)
-              bash scripts/mvn-with-rate-limit-retry.sh -q dependency:copy -Dartifact=com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
+              mvn -q dependency:copy -Dartifact=com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
                 -DoutputDirectory=ojp-libs -Dmdep.stripVersion=false
               ;;
             sqlserver)
@@ -1640,11 +1636,11 @@ jobs:
 
       # Run PostgreSQL-specific tests with -DenablePostgresTests flag
       - name: Test (ojp-jdbc-driver) with PostgreSQL enabled
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true
 
       - name: Verify multinode budget with three healthy servers
         if: matrix.java-version == 25
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
 
       - name: Stop one multinode budget server
         if: matrix.java-version == 25
@@ -1652,7 +1648,7 @@ jobs:
 
       - name: Verify multinode budget is redistributed after server failure
         if: matrix.java-version == 25
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenablePostgresMultinodeBudgetTests=true -Dtest=PostgresMultinodeDatabaseConnectionBudgetIntegrationTest
 
       # ===================================================================
       # SQL Enhancer Integration Test
@@ -1667,7 +1663,7 @@ jobs:
 
       - name: Run SQL Enhancer Integration Test
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=PostgresSqlEnhancerIntegrationTest \
             -DenableSqlEnhancerIntegrationTest=true \
             -Dpostgres.host=localhost \
@@ -1805,7 +1801,7 @@ jobs:
 
       # Run MySQL-specific tests with -DenableMySQLTests flag
       - name: Test (ojp-jdbc-driver) with MySQL enabled
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1901,7 +1897,7 @@ jobs:
 
       # Run MariaDB-specific tests with -DenableMariaDBTests flag
       - name: Test (ojp-jdbc-driver) with MariaDB enabled
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1988,7 +1984,7 @@ jobs:
 
       # Run CockroachDB-specific tests with -DenableCockroachDBTests flag
       - name: Test (ojp-jdbc-driver) with CockroachDB enabled
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -2142,7 +2138,7 @@ jobs:
       # Run DB2-specific tests with -DenableDb2Tests flag
       - name: Test (ojp-jdbc-driver) with DB2 enabled
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
           test_pid=$!
           elapsed=0
 
@@ -2259,7 +2255,7 @@ jobs:
           test_store_password=ojp-test-only
           test_database_password=testpass
           db2_multinode_url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb'
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url="$db2_multinode_url" \
@@ -2273,7 +2269,7 @@ jobs:
             "-D${client_truststore_password_property}=${test_store_password}" \
             -Dojp.client.tls.truststore.type=PKCS12
 
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest,Db2SessionAffinityIntegrationTest \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url="$db2_multinode_url" \
@@ -2298,7 +2294,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2SessionAffinityIntegrationTest#testStickyDb2SessionFailsInsteadOfReroutingWhenItsServerStops \
             -DenableDb2Tests=true \
             -Dojp.db2.user=db2inst1 -Dojp.db2.password=testpass \
@@ -2351,7 +2347,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldCompleteStatelessRequestsWhileOneServerIsUnavailable \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2375,7 +2371,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldResumeOperationsAfterARecoveredServerReturns \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2398,7 +2394,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldCompleteStatelessRequestsWhileOneServerIsUnavailable \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2422,7 +2418,7 @@ jobs:
           test_store_password=ojp-test-only
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MultinodeIntegrationTest#shouldResumeOperationsAfterARecoveredServerReturns \
             -DenableDb2Tests=true \
             -Dojp.db2.multinode.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2442,7 +2438,7 @@ jobs:
         run: |
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2458,7 +2454,7 @@ jobs:
           client_keystore_password_property=ojp.client.tls.keystore.pass""word
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=Db2MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.db2.mtls.tests.enabled=true \
             -Dojp.db2.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_db2://localhost:50000/testdb' \
@@ -2592,14 +2588,14 @@ jobs:
       - name: Start MultinodeIntegrationTest with nohup
         run: |
           echo "Starting MultinodeIntegrationTest in background..."
-          nohup bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeIntegrationTest -DmultinodeTestsEnabled=true -Dgpg.skip=true > temp/MultinodeIntegrationTest.log 2>&1 &
+          nohup mvn surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeIntegrationTest -DmultinodeTestsEnabled=true -Dgpg.skip=true > temp/MultinodeIntegrationTest.log 2>&1 &
           echo $! > temp/multinode-test.pid
           echo "MultinodeIntegrationTest started with PID $(cat temp/multinode-test.pid)"
           # Wait until the test's SQL phase completes and the keepalive phase begins,
           # indicated by the sentinel file /tmp/multinode-queries-done.
           # This avoids a fixed sleep that may be too short on a slow runner.
           echo "Waiting for MultinodeIntegrationTest to enter keepalive phase..."
-          timeout 1200 bash -c 'until [ -f /tmp/multinode-queries-done ]; do sleep 5; done'
+          timeout 600 bash -c 'until [ -f /tmp/multinode-queries-done ]; do sleep 5; done'
           echo "✓ MultinodeIntegrationTest is in keepalive phase — connections are established"
 
       # Verify connection pooling is working correctly
@@ -3004,14 +3000,14 @@ jobs:
       - name: Start MultinodeXAIntegrationTest with nohup
         run: |
           echo "Starting MultinodeXAIntegrationTest in background with DEBUG logging..."
-          nohup bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeXAIntegrationTest -DmultinodeXATestsEnabled=true -Dgpg.skip=true -Dorg.slf4j.simpleLogger.log.org.openjproxy=DEBUG -Dorg.slf4j.simpleLogger.log.org.openjproxy.jdbc.ResultSet=INFO -Dmultinode.ojp.connection.pool.enabled=false > temp/MultinodeXAIntegrationTest.log 2>&1 &
+          nohup mvn surefire:test -pl ojp-jdbc-driver -Dtest=MultinodeXAIntegrationTest -DmultinodeXATestsEnabled=true -Dgpg.skip=true -Dorg.slf4j.simpleLogger.log.org.openjproxy=DEBUG -Dorg.slf4j.simpleLogger.log.org.openjproxy.jdbc.ResultSet=INFO -Dmultinode.ojp.connection.pool.enabled=false > temp/MultinodeXAIntegrationTest.log 2>&1 &
           echo $! > temp/multinode-xa-test.pid
           echo "MultinodeXAIntegrationTest started with DEBUG logging, PID $(cat temp/multinode-xa-test.pid)"
           # Wait until the test's SQL phase completes and the keepalive phase begins,
           # indicated by the sentinel file /tmp/multinode-xa-queries-done.
           # This avoids a fixed sleep that may be too short on a slow runner.
           echo "Waiting for MultinodeXAIntegrationTest to enter keepalive phase..."
-          timeout 1200 bash -c 'until [ -f /tmp/multinode-xa-queries-done ]; do sleep 5; done'
+          timeout 600 bash -c 'until [ -f /tmp/multinode-xa-queries-done ]; do sleep 5; done'
           echo "✓ MultinodeXAIntegrationTest is in keepalive phase — connections are established"
 
       # Verify XA connection pooling is working
@@ -3492,7 +3488,7 @@ jobs:
 
       # Run Oracle-specific tests with -DenableOracleTests flag
       - name: Test (ojp-jdbc-driver) with Oracle enabled
-        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -3579,7 +3575,7 @@ jobs:
       # TestContainers will automatically start a SQL Server container for these tests
       - name: Run SQL Server Integration Tests
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -DenableSqlServerTests=true \
             -Dtest="SQLServer*"
 
@@ -3615,7 +3611,7 @@ jobs:
           cache: maven
 
       - name: Build and Install (ojp-grpc-commons)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -3627,7 +3623,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build (ojp-server)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Install C++ gRPC and ODBC build dependencies
         run: |
@@ -3881,7 +3877,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build and Install (ojp-grpc-commons)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -3893,7 +3889,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build (ojp-server)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Install C++ gRPC and ODBC build dependencies
         run: |
@@ -4170,7 +4166,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build and Install (ojp-grpc-commons)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -4182,7 +4178,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build (ojp-server)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Install C++ gRPC and ODBC build dependencies
         run: |
@@ -4414,7 +4410,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build and Install (ojp-grpc-commons)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
@@ -4438,7 +4434,7 @@ jobs:
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build (ojp-server)
-        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Install C++ gRPC and ODBC build dependencies
         run: |
@@ -4757,7 +4753,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -4777,7 +4773,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -4794,7 +4790,7 @@ jobs:
           client_truststore_password_property=ojp.client.tls.truststore.pass""word
           test_store_password=ojp-test-only
           test_database_password=testpassword
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.mtls.tests.enabled=true \
             -Dojp.mtls.jdbc.url='jdbc:ojp[localhost:10591(multinode),localhost:10592(multinode)]_postgresql://localhost:5432/defaultdb' \
@@ -5005,7 +5001,7 @@ jobs:
 
       - name: Verify JDBC and XA over mTLS
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperationsAgainstEveryMutuallyAuthenticatedServer \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
@@ -5021,7 +5017,7 @@ jobs:
 
       - name: Reject clients without a certificate
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \
@@ -5033,7 +5029,7 @@ jobs:
 
       - name: Reject untrusted client certificates
         run: |
-          bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -Dtest=MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate \
             -Dojp.mtls.tests.enabled=true -Dojp.mtls.database="$DATABASE" \
             -Dojp.mtls.jdbc.url="$OJP_MTLS_JDBC_URL" \

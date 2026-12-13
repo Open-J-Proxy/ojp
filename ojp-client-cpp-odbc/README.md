@@ -20,6 +20,11 @@ functions and the remaining work.
 | DB2 | **L10** |
 | CockroachDB | **L8** |
 
+CI runs the selected H2 L1-L9 suites first. Only after the H2 gate passes does
+it run the registered PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, DB2 and
+CockroachDB integration suites. Oracle and DB2 run through L10; CockroachDB
+runs through L8 because it does not support the XA scenarios.
+
 ### MariaDB streamed CLOB limitation
 
 Large multi-chunk CLOB writes containing supplementary Unicode characters
@@ -733,7 +738,9 @@ Start each Java 25 server with UTC and these additional JVM properties
 The generated server certificate covers `localhost` and `127.0.0.1`.
 The L10 suites authenticate and query every endpoint, reject missing and
 untrusted client certificates, then run the combined failover, recovery,
-sticky-session, SQL-error and XA scenarios with the trusted identity.
+sticky-session, SQL-error and XA scenarios with the trusted identity. XA
+connections themselves include both OJP endpoints in the connection string;
+separate single-node XA coverage does not count as L10.
 The shared MariaDB suite runs both MySQL and MariaDB CSV rows. Main CI enables
 mTLS for all PostgreSQL, MariaDB/MySQL and SQL Server suites, not just L10.
 Enabled L10 suites fail if TLS settings or negative-test credentials are missing.

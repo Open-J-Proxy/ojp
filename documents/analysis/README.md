@@ -7,7 +7,23 @@ This directory contains technical analysis documents for various OJP features an
 [DOCKER_IMAGE_VARIANTS_ANALYSIS.md](./DOCKER_IMAGE_VARIANTS_ANALYSIS.md)
 describes the optimized Slim and extensible Full runtimes, release gates, measurements and Helm proposal.
 
-## Latest Analysis (November 2026)
+## Latest Analysis (December 2026)
+
+### Multinode XA Limitations
+
+**Question:** How can OJP handle `isSameRM` for XA sessions on different servers, and finish prepared branches after the owning server is lost?
+
+**Quick Answer:** Keep the current behavior: validate S1, return `false` when S2 is absent from the local session map, validate a locally found S2, then delegate to native `isSameRM`. A missing S2 is not proof of remote ownership. RM identity, live branch ownership and prepared-branch recovery are separate problems.
+
+**Documents:**
+- [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md) - Current behavior, hash-comparison gaps and owner-loss recovery
+- [MULTINODE_XA_RAFT_ANALYSIS.md](./MULTINODE_XA_RAFT_ANALYSIS.md) - Separate future analysis of RAFT-coordinated branch ownership
+
+**Key Takeaway:** The two-server H2/PostgreSQL integration test verifies separate XA branches and two-phase completion, but not transaction-manager interoperability or owner-loss recovery. RAFT can coordinate metadata; it cannot move a live JDBC connection or by itself fence an old owner.
+
+---
+
+## Previous Latest Analysis (November 2026)
 
 ### Transaction Multiplexing and JDBC Request Boundaries
 

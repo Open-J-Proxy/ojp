@@ -26,7 +26,7 @@ Level definitions: [`../documents/multi-language-client-spec/CLIENT_IMPLEMENTATI
 
 ## L10 mTLS integration tests
 
-The `jdbc-mtls-test` and `jdbc-mtls-multidb-test` jobs in Main CI run `MtlsIntegrationTest` for PostgreSQL, MySQL, MariaDB, Oracle, and SQL Server. They generate temporary certificates and start two OJP servers that require client certificates. The test checks that both servers accept a trusted client, JDBC session/transaction operations and XA commit/rollback/recovery work, and connections without a client certificate or with an untrusted one are rejected. PostgreSQL is configured with prepared transactions for XA; the multidatabase job configures XA for each backend.
+The `jdbc-mtls-test` and `jdbc-mtls-multidb-test` jobs in Main CI run `MtlsIntegrationTest` for PostgreSQL, MySQL, MariaDB, Oracle, and SQL Server. They generate temporary certificates and start two OJP servers that require client certificates. The test checks that both servers accept a trusted client, JDBC session/transaction operations and XA commit/rollback/recovery work, and connections without a client certificate or with an untrusted one are rejected. The XA data source uses the same OJP multinode JDBC URL, and the test fails if that URL contains fewer than two distinct OJP endpoints. PostgreSQL is configured with prepared transactions for XA; the multidatabase job configures XA for each backend.
 
 For example, to run the PostgreSQL case locally, start PostgreSQL with `max_prepared_transactions` enabled, then generate the test-only keystores and truststores:
 

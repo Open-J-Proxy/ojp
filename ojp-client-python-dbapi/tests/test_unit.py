@@ -65,6 +65,13 @@ class NotFoundRPCError(grpc.RpcError):
 
 
 class UnitTests(unittest.TestCase):
+    def test_rowid_decodes_opaque_bytes_and_rejects_invalid_base64(self):
+        self.assertIn(-8, dbapi_module._SCALAR_TYPES)
+        self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": "AP8="})), b"\x00\xff")
+        self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": ""})), b"")
+        with self.assertRaisesRegex(ojp.OperationalError, "invalid ROWID"):
+            decode(pb.ParameterValue(rowid_value={"value": "!!!"}))
+
     def test_admission_is_shared_across_workers_and_released_after_failure(self):
         session = pb.SessionInfo(
             connHash="unit-admission-shared", maxAdmission=2, clientCount=2,
@@ -193,6 +200,55 @@ class UnitTests(unittest.TestCase):
             connection._invoke("executeQuery", request)
         first.executeQuery.assert_called_once_with(request, timeout=1)
         second.executeQuery.assert_not_called()
+
+    def test_xa_start_requires_xa_connection_and_is_not_replayed(self):
+        with self.assertRaisesRegex(ojp.InterfaceError, "cannot use autocommit"):
+            ojp.connect("jdbc:h2:mem:unit", xa=True, autocommit=True)
+
+        non_xa = Connection.__new__(Connection)
+        non_xa._closed = False
+        non_xa._is_xa = False
+        with self.assertRaisesRegex(ojp.ProgrammingError, "xa=True"):
+            non_xa.xa_start(ojp.Xid(1, b"unit-xid"))
+
+        first = Mock()
+        first.xaStart.side_effect = UnavailableRPCError()
+        second = Mock()
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._is_xa = True
+        connection._timeout = 1
+        connection._session = pb.SessionInfo(
+            sessionUUID="xa-session",
+            targetServer="first:1059",
+        )
+        connection._stubs = {"first:1059": first, "second:1059": second}
+        connection._endpoints = ("first:1059", "second:1059")
+        connection._endpoint = "first:1059"
+        connection._mark_unhealthy = Mock()
+
+        with self.assertRaises(ojp.OperationalError):
+            connection.xa_start(ojp.Xid(1, b"unit-xid"))
+
+        first.xaStart.assert_called_once()
+        second.xaStart.assert_not_called()
+
+    def test_xa_forget_sends_xid_and_propagates_errors(self):
+        connection = Connection.__new__(Connection)
+        connection._closed = False
+        connection._is_xa = True
+        connection._session = pb.SessionInfo(sessionUUID="xa-session")
+        connection._invoke = Mock(return_value=pb.XaResponse(success=True))
+        xid = ojp.Xid(1, b"heuristic", b"branch")
+
+        connection.xa_forget(xid)
+        connection._invoke.assert_called_once_with("xaForget", pb.XaForgetRequest(
+            session=connection._session,
+            xid=pb.XidProto(formatId=1, globalTransactionId=b"heuristic", branchQualifier=b"branch"),
+        ))
+        connection._invoke.return_value = pb.XaResponse(success=False, message="not found")
+        with self.assertRaisesRegex(ojp.OperationalError, "not found"):
+            connection.xa_forget(xid)
 
     def test_endpoint_selection_prefers_lowest_load_and_round_robins_ties(self):
         endpoints = ("first:1059", "second:1059", "third:1059")

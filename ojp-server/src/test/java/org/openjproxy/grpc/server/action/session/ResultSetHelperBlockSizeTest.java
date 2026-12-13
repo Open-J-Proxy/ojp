@@ -1,6 +1,7 @@
 package org.openjproxy.grpc.server.action.session;
 
 import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.SessionInfo;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.AfterEach;
@@ -29,9 +30,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -150,6 +153,61 @@ class ResultSetHelperBlockSizeTest {
     // -------------------------------------------------------------------------
     // Tests
     // -------------------------------------------------------------------------
+
+    @Test
+    void shouldFetchMetadataResultSetWithoutStatement() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(2);
+        when(rs.getStatement()).thenReturn(null);
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+        ActionContext context = buildActionContext();
+        context.getDbNameMap().put("conn-hash", DbName.POSTGRES);
+
+        ResultSetHelper.handleResultSet(context, buildSession(), RS_UUID, responseObserver, 100);
+
+        ArgumentCaptor<OpResult> captor = ArgumentCaptor.forClass(OpResult.class);
+        verify(responseObserver).onNext(captor.capture());
+        verify(responseObserver).onCompleted();
+        assertEquals(2, countTotalRowsDelivered(captor.getAllValues()));
+    }
+
+    @Test
+    void shouldReportMissingDatabaseTypeForResultSetWithoutStatement() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(1);
+        when(rs.getStatement()).thenReturn(null);
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+
+        assertThrows(SQLException.class, () ->
+                ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver, 100));
+    }
+
+    @Test
+    void shouldCaptureDb2MetadataBeforeReadingAnEmptyResultSet() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(0);
+        when(rs.getStatement().getConnection().getMetaData().getURL()).thenReturn("jdbc:db2://localhost:50000/testdb");
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+
+        ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver);
+
+        ArgumentCaptor<org.openjproxy.grpc.server.HydratedResultSetMetadata> metadata =
+                ArgumentCaptor.forClass(org.openjproxy.grpc.server.HydratedResultSetMetadata.class);
+        verify(sessionManager).registerAttr(org.mockito.ArgumentMatchers.eq(buildSession()),
+                org.mockito.ArgumentMatchers.eq("rsMetadata|" + RS_UUID), metadata.capture());
+        assertEquals(1, metadata.getValue().getColumnCount());
+        verify(responseObserver).onCompleted();
+    }
+
+    @Test
+    void shouldReuseCachedDb2Metadata() throws SQLException {
+        java.sql.ResultSet rs = buildMockResultSet(0);
+        when(rs.getStatement().getConnection().getMetaData().getURL()).thenReturn("jdbc:db2://localhost:50000/testdb");
+        when(sessionManager.getResultSet(buildSession(), RS_UUID)).thenReturn(rs);
+        when(sessionManager.getAttr(buildSession(), "rsMetadata|" + RS_UUID)).thenReturn(mock(ResultSetMetaData.class));
+
+        ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver);
+
+        verify(sessionManager, never()).registerAttr(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
 
     @Test
     void shouldUseDefaultBlockSizeOf100() throws SQLException {

@@ -134,9 +134,10 @@ inline void verify_l10_mtls(const DatabaseConfig& config,
                                  SQL_HANDLE_DBC, connection);
             require_mtls_success(SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement),
                                  "SQLAllocHandle(mTLS statement)", SQL_HANDLE_DBC, connection);
-            SQLCHAR query[] = "SELECT 1";
-            require_mtls_success(SQLExecDirect(statement, query, SQL_NTS),
-                                 "mTLS SELECT 1 at " + endpoint, SQL_HANDLE_STMT, statement);
+            require_mtls_success(SQLExecDirect(statement,
+                                 reinterpret_cast<SQLCHAR*>(const_cast<char*>(scalar_query(config))),
+                                 SQL_NTS),
+                                 "mTLS scalar query at " + endpoint, SQL_HANDLE_STMT, statement);
             require_mtls_success(SQLFetch(statement), "mTLS SQLFetch at " + endpoint,
                                  SQL_HANDLE_STMT, statement);
             SQLINTEGER value = 0;

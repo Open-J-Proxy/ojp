@@ -1470,7 +1470,7 @@ A conformant client implementation must ship a test suite that exercises all the
 
 ### Certification by implementation level
 
-The scenarios above are a general test inventory. To claim an achieved level, a client must pass the cumulative per-level checklist in [`CLIENT_IMPLEMENTATION_LEVELS.md`](CLIENT_IMPLEMENTATION_LEVELS.md#6-certification-test-requirements-by-level) for each database reported at that level. A disabled, skipped, or unit-only test does not establish achieved coverage. L7 and above additionally require integration coverage with at least two OJP servers; L10 requires a combined multinode run with mTLS.
+The scenarios above are a general test inventory. To claim an achieved level, a client must pass the cumulative per-level checklist in [`CLIENT_IMPLEMENTATION_LEVELS.md`](CLIENT_IMPLEMENTATION_LEVELS.md#6-certification-test-requirements-by-level) for each database reported at that level. A disabled, skipped, or unit-only test does not establish achieved coverage. L7 and above additionally require integration coverage with at least two OJP servers; L10 requires a combined multinode run with mTLS, and its XA tests must themselves use OJP multinode URLs containing at least two server endpoints.
 
 ### Required Test Scenarios
 
@@ -1652,7 +1652,7 @@ To standardize implementation maturity across languages, OJP now defines a 10-le
 | L7 | Multinode load balancing + health + cluster sync |
 | L8 | Failover/recovery/redistribution operational resilience |
 | L9 | XA transaction support |
-| L10 | Full operational and mTLS conformance, including multinode scenarios |
+| L10 | Full operational and mTLS conformance, including multinode scenarios; XA tests must themselves connect via OJP multinode URLs |
 
 ### Current reference-client status
 

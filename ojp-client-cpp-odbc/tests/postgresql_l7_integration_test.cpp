@@ -179,7 +179,7 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, first_connection, &first_statement),
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, first_connection);
         execute_direct(first_statement, "CREATE TABLE " + table +
-                                       " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                       " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
         execute_direct(first_statement, "INSERT INTO " + table +
                                        " VALUES (1, 'first connection')");

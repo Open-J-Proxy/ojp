@@ -1,5 +1,7 @@
 """Scalar values for reflective JDBC setters and result getters."""
 
+import base64
+import binascii
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 import re
@@ -85,6 +87,11 @@ def decode(value):
             except ValueError as error:
                 raise OperationalError("BigInteger result exceeds Python's integer digit limit") from error
         raise OperationalError("invalid BigInteger wire value")
+    if field == "rowid_value":
+        try:
+            return base64.b64decode(value.rowid_value.value, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise OperationalError("invalid ROWID wire value") from error
     if field in ("bool_value", "int_value", "long_value", "float_value", "double_value", "string_value", "bytes_value"):
         return getattr(value, field)
     raise NotSupportedError(f"unsupported result wire type: {field}")

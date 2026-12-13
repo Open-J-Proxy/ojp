@@ -7,7 +7,33 @@ This directory contains technical analysis documents for various OJP features an
 [DOCKER_IMAGE_VARIANTS_ANALYSIS.md](./DOCKER_IMAGE_VARIANTS_ANALYSIS.md)
 describes the optimized Slim and extensible Full runtimes, release gates, measurements and Helm proposal.
 
-## Latest Analysis (November 2026)
+## Latest Analysis (December 2026)
+
+### Database Metadata Cache and DDL Invalidation
+
+**Question:** How can OJP accelerate database metadata reads while updating
+cached metadata after DDL on any OJP node?
+
+**Quick Answer:** Prefer an optional plugin caching bounded, immutable JDBC
+metadata snapshots in each server, with core-owned metadata/resource and
+execution-outcome integration. Invalidate on metadata-changing execution and
+transaction completion, and reload lazily. Clustered enablement depends on implementing the existing
+OJP messaging proposal, including cache recovery support. Broadcasts plus a
+hard maximum age provide bounded staleness, not strict cross-node consistency.
+
+**Document:** [DATABASE_METADATA_CACHE_ANALYSIS.md](./DATABASE_METADATA_CACHE_ANALYSIS.md)
+- Current driver/server behavior, safe keys and independent result-set ownership
+- DDL execution coverage, transaction semantics and invalidation/load races
+- Messaging dependency, dropped-event recovery, rollout and acceptance criteria
+- Plugin delivery using the open extension API PR, including current interface gaps
+
+**Related:** [OJP Messaging Protocol Analysis](./OJP_MESSAGING_PROTOCOL_ANALYSIS.md).
+Plugin integration reference: [PR #851](https://github.com/Open-J-Proxy/ojp/pull/851).
+Analysis only; no cache or messaging implementation is introduced.
+
+---
+
+## Previous Latest Analysis (November 2026)
 
 ### Transaction Multiplexing and JDBC Request Boundaries
 

@@ -66,8 +66,8 @@ jobs:
 
       - name: Download H2 JDBC driver
         run: |
-          mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar -o ojp-libs/h2.jar
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=h2 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
 
       - name: Start OJP nodes for H2 multinode suites
         run: |
@@ -249,12 +249,13 @@ jobs:
         run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
 
       - name: Download JDBC drivers
+        env:
+          DATABASE: ${{ matrix.database }}
         run: |
-          mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar -o ojp-libs/postgresql.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar -o ojp-libs/mysql-connector-j.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.3/mariadb-java-client-3.5.3.jar -o ojp-libs/mariadb-java-client.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar -o ojp-libs/mssql-jdbc.jar
+          if [ "$DATABASE" = postgres ]; then DATABASE=postgresql; fi
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            "-Dodbc.database=$DATABASE" -Dodbc.mysql.version=8.4.0 \
+            -Dodbc.mariadb.version=3.5.3 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
 
       - name: Start databases
         env:

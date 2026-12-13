@@ -348,7 +348,7 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Set release version (${{ steps.versions.outputs.release }})
         run: |
-          ./mvnw --batch-mode versions:set \
+          ./mvnw --batch-mode -Podbc-integration-tests,odbc-driver-versioning versions:set \
               -DnewVersion=${{ steps.versions.outputs.release }} \
               -DprocessAllModules=true \
               -DgenerateBackupPoms=false \
@@ -495,7 +495,7 @@ jobs:
       - name: Set next development version (${{ steps.versions.outputs.next }})
         if: ${{ steps.versions.outputs.is_prerelease == 'false' }}
         run: |
-          ./mvnw --batch-mode versions:set \
+          ./mvnw --batch-mode -Podbc-integration-tests,odbc-driver-versioning versions:set \
               -DnewVersion=${{ steps.versions.outputs.next }} \
               -DprocessAllModules=true \
               -DgenerateBackupPoms=false \

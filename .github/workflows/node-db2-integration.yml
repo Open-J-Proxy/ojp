@@ -48,8 +48,8 @@ jobs:
         run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
       - name: Download DB2 JDBC driver
         run: |
-          mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2-jcc.jar
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=db2 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
       - name: Start DB2
         run: |
           prefix="ojp-node-db2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

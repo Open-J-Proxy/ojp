@@ -206,6 +206,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
     SQLHSTMT overloaded_statement = SQL_NULL_HSTMT;
     std::atomic<bool> query_started{false};
     SQLRETURN long_query_result = SQL_ERROR;
+    std::chrono::milliseconds long_query_duration{0};
     std::thread long_query_thread;
     try {
         // Make load-aware routing prefer the busy endpoint, not a round-robin
@@ -226,8 +227,11 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
 
         const std::string long_query = blocking_aggregate_query(database);
         long_query_thread = std::thread([&] {
+            const auto start = std::chrono::steady_clock::now();
             query_started.store(true);
             long_query_result = SQLExecDirect(busy_statement, sql_text(long_query), SQL_NTS);
+            long_query_duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start);
         });
         while (!query_started.load()) {
             std::this_thread::yield();
@@ -248,6 +252,16 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
             error_detail = reinterpret_cast<const char*>(detail);
         }
         long_query_thread.join();
+        if (SQL_SUCCEEDED(overloaded_result) ||
+            error_detail.find("Server overloaded") == std::string::npos ||
+            !SQL_SUCCEEDED(long_query_result)) {
+            std::cerr << database << " L8 overload check: short query succeeded="
+                      << SQL_SUCCEEDED(overloaded_result)
+                      << ", expected overload reported="
+                      << (error_detail.find("Server overloaded") != std::string::npos)
+                      << ", long query succeeded=" << SQL_SUCCEEDED(long_query_result)
+                      << ", long query duration=" << long_query_duration.count() << "ms\n";
+        }
         expect(!SQL_SUCCEEDED(overloaded_result) &&
                    error_detail.find("Server overloaded") != std::string::npos &&
                    SQL_SUCCEEDED(long_query_result),

@@ -13,11 +13,13 @@ describes the optimized Slim and extensible Full runtimes, release gates, measur
 
 **Question:** How can OJP handle `isSameRM` for XA sessions on different servers, and finish prepared branches after the owning server is lost?
 
-**Quick Answer:** Add diagnostics first. Returning `false` when the sessions are on different servers is a possible interim workaround, not a true RM identity answer, because both servers may reach the same database. Cross-node RM identity remains open. For owner loss, allow commit/rollback of prepared Xids that are not in the local registry through the backend `XAResource`.
+**Quick Answer:** Keep the current behavior: validate S1, return `false` when S2 is absent from the local session map, validate a locally found S2, then delegate to native `isSameRM`. A missing S2 is not proof of remote ownership. RM identity, live branch ownership and prepared-branch recovery are separate problems.
 
-**Document:** [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md)
+**Documents:**
+- [MULTINODE_XA_LIMITATIONS_ANALYSIS.md](./MULTINODE_XA_LIMITATIONS_ANALYSIS.md) - Current behavior, hash-comparison gaps and owner-loss recovery
+- [MULTINODE_XA_RAFT_ANALYSIS.md](./MULTINODE_XA_RAFT_ANALYSIS.md) - Separate future analysis of RAFT-coordinated branch ownership
 
-**Key Takeaway:** Transaction managers call `isSameRM` at different lifecycle points. Cross-node `true` risks a failed join; `false` can misreport the RM, create extra branches or prevent resource matching.
+**Key Takeaway:** The two-server H2/PostgreSQL integration test verifies separate XA branches and two-phase completion, but not transaction-manager interoperability or owner-loss recovery. RAFT can coordinate metadata; it cannot move a live JDBC connection or by itself fence an old owner.
 
 ---
 

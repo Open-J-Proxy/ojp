@@ -28,6 +28,28 @@ open design question. Separately, allow
 commit/rollback of a prepared Xid that is not in the registry through the
 backend `XAResource`.
 
+### Decision and boundaries
+
+Keep the implemented `isSameRM` behavior:
+
+- Missing, invalid or non-XA S1 is an error.
+- If S2 is in this server's map, validate it and delegate to the native
+  `XAResource.isSameRM`.
+- If S2 is not in this server's map, return `false`.
+
+The last case means only “not found here.” It does not prove S2 belongs to
+another OJP server: it may be stale, closed or unknown. Do not silently replace
+this decision with a hash comparison. A connection hash is a pool key, not
+reliable RM identity and not proof that another server can join the branch.
+`XARecoveryExecutor` is a separate possible solution for prepared-branch
+owner loss; it does not fix `isSameRM` or `TMJOIN`.
+
+Keep three concerns separate: RM identity describes the database's XA domain;
+branch ownership describes which OJP server holds the live XA context; recovery
+lets a server complete a prepared branch after its original owner is lost. A
+future cluster ownership design is discussed in the separate
+[RAFT analysis](./MULTINODE_XA_RAFT_ANALYSIS.md).
+
 ## 2. What happens today
 
 ```mermaid
@@ -73,6 +95,8 @@ TCP database at `localhost:9092`, and run the test with
 Endpoints can be overridden with `ojp.test.xa.server1`, `ojp.test.xa.server2`
 and `ojp.test.xa.h2Url`. PostgreSQL must allow prepared transactions. This
 scenario directly drives XA resources; it does not establish TM compatibility.
+It is the current multi-server integration coverage for this behavior; it does
+not test crash recovery, XARecoveryExecutor, or a JTA transaction manager.
 
 ## 3. Key point: RM identity affects more than joining
 

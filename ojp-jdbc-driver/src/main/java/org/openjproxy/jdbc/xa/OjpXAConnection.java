@@ -173,11 +173,6 @@ public class OjpXAConnection implements XAConnection, ServerHealthListener {
         return xaResource;
     }
 
-    boolean isSameRmByHashEnabled() {
-        return properties != null && Boolean.parseBoolean(
-                properties.getProperty("ojp.xa.experimental.sameRmByHash", "false"));
-    }
-
     @Override
     public Connection getConnection() throws SQLException {
         log.debug("getConnection called");

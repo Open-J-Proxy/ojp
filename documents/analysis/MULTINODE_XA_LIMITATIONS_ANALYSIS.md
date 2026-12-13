@@ -1,14 +1,15 @@
 # Multinode XA Limitations: `isSameRM` Across Nodes and Owner Loss
 
-**Status:** Analysis only. No runtime change is proposed in this PR.
+**Status:** A server-side missing-session fallback is implemented. The remaining
+limitations and options below still need investigation.
 
 ## 1. Summary
 
 Two separate limitations exist when OJP runs with more than one server:
 
 1. **Cross-node `isSameRM`.** If XA session S1 is on server A and S2 is on
-   server B, `isSameRM(S1, S2)` is sent to A. A cannot find S2, so the call
-   fails. Both sessions are healthy.
+   server B, `isSameRM(S1, S2)` is sent to A. A cannot find S2, so it
+   returns `false`, even if both sessions are healthy and reach the same RM.
 2. **Owner loss.** If server A dies while S1 has an active or prepared branch,
    nothing on B can finish that branch. A recovery scan can list the prepared
    Xid, but pooled commit/rollback rejects it because the branch is not in B's
@@ -18,9 +19,9 @@ A session stays on its server, but even an application using one XA session
 can be affected if its transaction manager compares it with a separate
 recovery resource on another server.
 
-**Recommendation in short:** first add diagnostics and test the target
-transaction managers. Returning `false` when the two sessions are on different
-nodes is a risky interim workaround, not a true resource-manager identity
+**Recommendation in short:** test the target transaction managers and databases.
+Returning `false` when the second session is not found locally is an interim
+workaround, not a true resource-manager identity
 answer: both nodes may reach the same database, and some managers may fail to
 match a registered resource. How to compare RM identity across nodes stays an
 open design question. Separately, allow
@@ -42,8 +43,8 @@ sequenceDiagram
     TM->>D: S1.isSameRM(S2)
     D->>A: xaIsSameRM(S1, S2) (routed by S1)
     A->>A: lookup S1 = ok, lookup S2 = not found
-    A-->>D: SQLException "Session2 is not an XA session"
-    D-->>TM: XAException(XAER_RMERR)
+    A-->>D: isSame = false
+    D-->>TM: false
 ```
 
 Code checkpoints:
@@ -53,12 +54,25 @@ Code checkpoints:
 | JDBC routes by session 1 | `MultinodeStatementService.xaIsSameRM` |
 | ODBC routes by session 1 | `OjpXAIsSameRM` → `perform_xa_rpc(target, ...)` in `ojp_odbc_driver.cpp` |
 | Server looks up both IDs locally | `XaIsSameRMAction.execute` |
-| Same message for "not found", "not XA", "no XA resource" | `XaIsSameRMAction.execute` |
+| Missing second ID returns false; empty ID or invalid local XA session returns an error | `XaIsSameRMAction.execute` |
 | `TMJOIN` / commit / rollback need the local registry entry | `XATransactionRegistry.xaStart`, `xaCommit`, `xaRollback` (`XAER_NOTA`) |
 | Recovery scan uses the backend directly | `XaRecoverAction.execute` |
 
-Commit `4880e1c` places both test sessions on A. It avoids the case; it does not
-fix it.
+The fallback applies to all clients of this RPC. A missing second session can
+also be closed, stale or unknown, not necessarily on another server. In those
+cases `false` can mask a liveness or invalid-session error. A missing or invalid
+first session still returns an error; if both are local and valid the backend
+decides.
+
+`MultinodeXASameRMIntegrationTest` exercises both directions and two separate
+two-phase branches against each enabled H2 and PostgreSQL fixture row. Start
+two OJP servers at `localhost:10591` and `localhost:10592` with distinct
+Prometheus ports, provide the H2
+TCP database at `localhost:9092`, and run the test with
+`-DenableMultinodeXaTests=true -DenableH2Tests=true -DenablePostgresTests=true`.
+Endpoints can be overridden with `ojp.test.xa.server1`, `ojp.test.xa.server2`
+and `ojp.test.xa.h2Url`. PostgreSQL must allow prepared transactions. This
+scenario directly drives XA resources; it does not establish TM compatibility.
 
 ## 3. Key point: RM identity affects more than joining
 
@@ -91,8 +105,8 @@ So, for OJP today:
   design (see Questions).
 
 The backend answer differs by driver and configuration; it is not always
-`true` for two connections to the same database. OJP currently forwards the
-backend answer. See the versioned source comparison below.
+`true` for two connections to the same database. OJP forwards the backend
+answer only when both sessions are local. See the versioned source comparison below.
 
 ### 3.1 How often do transaction managers call it?
 
@@ -154,6 +168,7 @@ raw Xids. Do not introduce client-side connection pooling for these tests.
 |---|--------|------|------|
 | A | Keep as is, document it | No work | TMs that compare resources on different nodes get `XAER_RMERR`. Some TMs treat it as fatal for enlistment |
 | B | Driver returns `false` when bound servers differ (no RPC). **Workaround, not an identity answer** | Small, client-only. No proto change. Avoids a failed cross-node join | May be wrong: both nodes can reach the same DB. Can prevent resource matching or cause extra 2PC work, lost 1PC optimisation, lock waits and different recovery grouping |
+| B2 | Server returns `false` when the second session is not found locally (**implemented**) | Applies to RPC clients without client changes | Same identity and TM risks as B; also masks stale or unknown second sessions and still requires an RPC |
 | C | Server returns an RM identity token at connect; driver compares tokens | No RPC per call. Works when servers are down | Identity ≠ joinable. Still must add "and same node". Token must match vendor semantics (e.g. PostgreSQL), easy to over-claim `true`. Proto change in every client |
 | D | Server A forwards to server B | Looks "complete" | Vendor `isSameRM` needs both Java objects in one JVM; B cannot hand its `XAResource` to A. Needs server-to-server calls. Still cannot join across nodes. Not viable |
 | E | XA node affinity: put related XA sessions on one node | `isSameRM` and `TMJOIN` work as on single node if all compared resources are colocated | Must include manager-held recovery resources, not just application sessions. Uneven load; one node failure hits all colocated XA work. Changes balancing rules |
@@ -257,8 +272,8 @@ If, for illustration only, 80 of 100 comparable calls in a workload had equal
 nonempty hashes, the unguarded rule would avoid 80% of those 100 RPCs. The
 other 20 still use the RPC. **80% is an example, not an observed result**;
 it says nothing about correctness or end-to-end speed. For cross-node
-comparisons, avoiding today's failing RPC can make the immediate call appear
-successful while a later `TMJOIN` fails. These are not verified successes.
+comparisons, a shortcut can return `true` while a later `TMJOIN` fails.
+These are not verified successes.
 
 The benefit is real in principle: the matching path replaces a synchronous
 network round trip, server lookup and backend comparison with local string
@@ -273,14 +288,14 @@ possible, but a switch and documentation do not make a wrong `true` safe.
 In particular, cross-node pooled joins can fail because the Xid is not in the
 other node's registry; matching hashes also change the H2/PostgreSQL answer
 even on one node. The same pool/owner alone does not reproduce vendor identity
-or prove a session is live. A cross-node nonmatch currently fails through the
-RPC; the flag does not fix that case or owner-loss recovery.
+or prove a session is live. The server fallback handles a nonlocal second
+session with `false`; a hash flag would not fix owner-loss recovery.
 
-The JDBC-only proof of concept is **opt-in, default off**. Its
-[`ojp.xa.experimental.sameRmByHash`](../configuration/ojp-jdbc-configuration.md#experimental-xa-resource-hash-comparison)
-setting must be enabled for both resources; otherwise, or if hashes are missing
-or unequal, the existing RPC is used. It changes XA semantics and can mask
-liveness errors and fail or misgroup transactions. Older clients do not use it.
+For a future experiment, prefer **opt-in, default off** rather than a default-on
+shortcut that users must discover and disable. Specify the flag's client
+scope and mixed-client/version behavior, preserve existing behavior when off
+or when hashes are missing or unequal, and document that enabling it changes
+XA semantics, can mask liveness errors and may fail or misgroup transactions.
 Do not silently enable it as a general optimization. Before considering a
 production option, demonstrate correct `start`/join, end, prepare, commit,
 rollback and recovery for each supported driver/TM/configuration, including
@@ -296,7 +311,7 @@ shadow mode that **still returns the existing result**, count:
    eligible denominators separately, including zero-call workloads.
 2. Same-node matching-hash calls where the normal RPC returns `true`, `false`
    or an error. Report disagreement as `false / matching calls with a boolean
-   result`, with errors reported separately. Cross-node failures have no
+   result`, with errors reported separately. Cross-node comparisons have no
    backend comparison result under today's routing and must be reported as
    **unknown**, not agreement. Use controlled single-node reference tests
    for vendor comparisons, without claiming they prove cross-node joinability.
@@ -414,9 +429,7 @@ transaction manager. Include different backends and load-balancer routes.
 
 ### Opinion
 
-- **Diagnostics come first.** We should prove the CI failure is cross-node
-  placement before changing behaviour.
-- **B is a possible interim workaround, not a fix.** It hides a limitation of
+- **B2 is an interim workaround, not a fix.** Like B, it hides a limitation of
   OJP (no cross-node join) behind an answer that can be wrong about the
   database. It can even prevent Atomikos from matching a registered resource.
   If we consider it, test the actual manager, configuration and backend first;
@@ -434,8 +447,8 @@ transaction manager. Include different backends and load-balancer routes.
 - Split the server error into "session not found on this server", "not XA",
   and "no XA resource". Include both session IDs and the server endpoint.
 - Log the bound server of both sessions in the drivers on `isSameRM` failure.
-- Add a multinode test: S1 on A, S2 on B. Today it should show the error
-  clearly; if B is adopted, expect `false` instead.
+- Exercise the fallback with the actual transaction managers and databases,
+  including recovery and stale-session scenarios.
 
 ## 5. Owner loss (server A dies)
 
@@ -480,15 +493,13 @@ The database still has the prepared branch. Only OJP's bookkeeping is missing.
 
 ```mermaid
 flowchart LR
-    p1["1. Diagnostics<br/>split errors, log owners"] --> p2["2. Decide: workaround B,<br/>affinity E, or identity design"]
+    p1["1. Test implemented fallback B2<br/>with target managers"] --> p2["2. Evaluate affinity E<br/>or identity design"]
     p2 --> p3["3. Server: recovery commit/rollback<br/>on registry miss (R1)"]
 ```
 
-1. Diagnostics (small, no behaviour change).
-2. Decide the cross-node answer after step 1 and after checking target TMs:
-   - B as a documented workaround (all XA drivers, multinode test), or
-   - E (XA node affinity) covering all compared resources, or
-   - a real cross-node RM identity design (C plus a join rule).
+1. Test the implemented B2 fallback with target TMs and add diagnostics.
+2. Evaluate E (XA node affinity), covering all compared resources, or a real
+   cross-node RM identity design (C plus a join rule).
 3. R1 with tests: prepare on A, kill A, recover + commit on B. Independent of
    step 2.
 
@@ -507,7 +518,7 @@ flowchart LR
   server of *both* sessions. JDBC and ODBC already track it; check the other
   clients.
 - **CI evidence.** The L9 failure is most likely cross-node placement, but
-  logs did not print both owners. Step 1 removes that doubt.
+  logs did not print both owners, so its root cause remains unconfirmed.
 - **DB2 L10 timeout** is a separate issue; do not attribute it to `isSameRM`.
 
 ## 8. Questions

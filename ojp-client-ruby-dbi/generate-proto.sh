@@ -15,7 +15,7 @@ output_dir="$module_dir/lib"
 temporary_dir="$(mktemp -d)"
 trap 'rm -rf "$temporary_dir"' EXIT
 
-mvn -q -f "$repo_root/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
+bash "/scripts/mvn-with-rate-limit-retry.sh" -q -f "/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
 
 includes=(-I"$proto_dir")
 for dependency_dir in "$target_dir"/protoc-dependencies/*; do

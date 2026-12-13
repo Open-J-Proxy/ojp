@@ -15,7 +15,7 @@ generated_dir="$module_dir/gen"
 temporary_dir="$(mktemp -d)"
 trap 'rm -rf "$temporary_dir"' EXIT
 
-mvn -q -f "$repo_root/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
+bash "/scripts/mvn-with-rate-limit-retry.sh" -q -f "/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
 
 protoc="$(find "$maven_target/protoc-plugins" -maxdepth 1 -type f -name 'protoc-*.exe' ! -name 'protoc-gen-*' -print -quit)"
 if [[ -z "$protoc" ]]; then

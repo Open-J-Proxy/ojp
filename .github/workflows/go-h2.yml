@@ -54,13 +54,13 @@ jobs:
           cache: maven
 
       - name: Build and Install (ojp-grpc-commons)
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build (ojp-server)
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Set up Go
         uses: actions/setup-go@v5

@@ -46,7 +46,7 @@ jobs:
         run: npm ci
 
       - name: Build OJP server
-        run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+        run: MVN_COMMAND=./mvnw bash scripts/mvn-with-rate-limit-retry.sh -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
 
       - name: Download H2 JDBC driver
         run: |
@@ -222,7 +222,7 @@ jobs:
           npm test -- --runInBand
 
       - name: Build OJP server
-        run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+        run: MVN_COMMAND=./mvnw bash scripts/mvn-with-rate-limit-retry.sh -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
 
       - name: Download JDBC drivers
         run: |

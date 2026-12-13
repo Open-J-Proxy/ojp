@@ -12,7 +12,7 @@ if ! command -v protoc-gen-dart >/dev/null 2>&1; then
   exit 1
 fi
 
-mvn -q -f "$repo_root/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
+bash "/scripts/mvn-with-rate-limit-retry.sh" -q -f "/pom.xml" -pl ojp-grpc-commons generate-sources -DskipTests
 protoc="$(find "$maven_target/protoc-plugins" -maxdepth 1 -type f -name 'protoc-*.exe' ! -name 'protoc-gen-*' -print -quit)"
 if [[ -z "$protoc" ]]; then
   echo "Maven did not provide the expected protoc binary under $maven_target/protoc-plugins" >&2

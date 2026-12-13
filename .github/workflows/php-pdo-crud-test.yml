@@ -41,13 +41,13 @@ jobs:
           cache: maven
 
       - name: Build and install shared protocol module
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 
       - name: Download open-source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
 
       - name: Build OJP server
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
 
       - name: Set up PHP with gRPC extension
         uses: shivammathur/setup-php@v2

@@ -105,12 +105,68 @@ class MirrorSetupTest(unittest.TestCase):
                     self.env["MAVEN_MIRROR_USERNAME"], self.env["MAVEN_MIRROR_TOKEN"]
                 )
 
-    def test_should_reject_both_pull_request_events_even_on_trusted_refs(self):
-        for event in ("pull_request", "pull_request_target", "schedule", "", "release"):
+    def test_should_reject_untrusted_events_even_on_trusted_refs(self):
+        for event in ("pull_request_target", "schedule", "", "release"):
             for ref in ("refs/heads/main", "refs/heads/lts/1.0"):
                 with self.subTest(event=event, ref=ref):
                     self.env.update(GITHUB_EVENT_NAME=event, GITHUB_REF=ref)
                     self.assert_direct_untouched("untrusted")
+
+    def test_pull_requests_reuse_only_existing_mirror_artifacts(self):
+        self.env.update(GITHUB_EVENT_NAME="pull_request", MAVEN_MIRROR_DISABLED="true")
+        artifact_dir = self.home / ".m2/repository/example/library/1.0"
+        artifact_dir.mkdir(parents=True)
+        tracking = artifact_dir / "_remote.repositories"
+        original = (b"# Maven tracking\nlibrary-1.0.pom>ojp-cache=\n"
+                    b"library-1.0.jar>ojp-cache=\nother.jar>other-repo=\n"
+                    b"absent.jar>ojp-cache=\n")
+        tracking.write_bytes(original)
+        for name in ("library-1.0.pom", "library-1.0.jar", "other.jar"):
+            (artifact_dir / name).touch()
+        log, probe = self.invoke()
+        probe.assert_not_called()
+        self.assertIn("registered 2 mirror artifacts", log)
+        self.assertEqual(
+            original + b"library-1.0.pom>central=\nlibrary-1.0.jar>central=\n",
+            tracking.read_bytes(),
+        )
+        self.assertFalse(self.settings.exists())
+        self.assertEqual("", self.env_file.read_text())
+        log, _ = self.invoke()
+        self.assertIn("registered 0 mirror artifacts", log)
+
+    def test_pull_request_rejects_existing_central_mirror_before_reusing_cache(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        self.write_settings(
+            "<settings><mirrors><mirror><id>other</id>"
+            "<mirrorOf>central</mirrorOf><url>https://example.test</url>"
+            "</mirror></mirrors></settings>"
+        )
+        self.assert_direct_untouched("configuration unavailable")
+
+    def test_pull_request_handles_missing_cache_and_tracking_without_final_newline(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        log, _ = self.invoke()
+        self.assertIn("registered 0 mirror artifacts", log)
+        artifact_dir = self.home / ".m2/repository/example/library/1.0"
+        artifact_dir.mkdir(parents=True)
+        (artifact_dir / "library-1.0.jar").touch()
+        tracking = artifact_dir / "_remote.repositories"
+        tracking.write_bytes(b"library-1.0.jar>ojp-cache=")
+        self.invoke()
+        self.assertEqual(
+            b"library-1.0.jar>ojp-cache=\nlibrary-1.0.jar>central=\n",
+            tracking.read_bytes(),
+        )
+
+    def test_trusted_push_does_not_change_cache_tracking(self):
+        artifact_dir = self.home / ".m2/repository/example/library/1.0"
+        artifact_dir.mkdir(parents=True)
+        (artifact_dir / "library-1.0.jar").touch()
+        tracking = artifact_dir / "_remote.repositories"
+        tracking.write_bytes(b"library-1.0.jar>ojp-cache=\n")
+        self.invoke()
+        self.assertEqual(b"library-1.0.jar>ojp-cache=\n", tracking.read_bytes())
 
     def test_should_not_read_credentials_for_untrusted_context(self):
         class ProtectedEnvironment(dict):

@@ -1,5 +1,5 @@
 name: Set up trusted Maven mirror
-description: Use the authenticated OJP Central cache only on trusted branches when it is available.
+description: Use the trusted Maven mirror or reuse its cached artifacts in pull requests.
 inputs:
   username:
     description: Maven cache username

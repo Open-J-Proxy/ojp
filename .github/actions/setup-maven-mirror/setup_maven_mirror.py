@@ -4,6 +4,7 @@ import base64
 import io
 import os
 from pathlib import Path
+import re
 import ssl
 import urllib.request
 import uuid
@@ -153,6 +154,35 @@ def settings_content(original):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def reuse_mirror_artifacts(home):
+    repository = Path(home) / ".m2" / "repository"
+    count = 0
+    for tracking in repository.rglob("_remote.repositories"):
+        if tracking.is_symlink() or not tracking.is_file():
+            continue
+        content = tracking.read_bytes()
+        lines = content.splitlines()
+        existing = set(lines)
+        additions = []
+        for line in lines:
+            match = re.fullmatch(rb"([^\\\s:=#!/>]+)>ojp-cache=", line)
+            if not match:
+                continue
+            filename = os.fsdecode(match.group(1))
+            artifact = tracking.parent / filename
+            central = match.group(1) + b">central="
+            if artifact.is_file() and not artifact.is_symlink() and central not in existing:
+                additions.append(central)
+                existing.add(central)
+        if additions:
+            with tracking.open("ab") as stream:
+                if content and not content.endswith((b"\n", b"\r")):
+                    stream.write(b"\n")
+                stream.write(b"\n".join(additions) + b"\n")
+            count += len(additions)
+    print(f"PR Maven cache: registered {count} mirror artifacts for Central")
+
+
 def run(environ=None, home=None):
     environ = os.environ if environ is None else environ
     settings = Path(home or Path.home()) / ".m2" / "settings.xml"
@@ -183,6 +213,10 @@ def run(environ=None, home=None):
         if fallback:
             print("::warning::Maven cache setup unavailable; using Maven Central before the build.")
 
+    if environ.get("GITHUB_EVENT_NAME", "") == "pull_request":
+        direct()
+        reuse_mirror_artifacts(home or Path.home())
+        return
     if environ.get("MAVEN_MIRROR_DISABLED", "").lower() == "true":
         direct()
         return

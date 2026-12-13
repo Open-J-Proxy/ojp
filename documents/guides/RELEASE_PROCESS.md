@@ -167,9 +167,14 @@ use the mirror: dependency resolution and publishing use Maven Central as before
 
 Only push or manually dispatched runs on `main` or an `lts/*` branch use the
 mirror. Pull requests, including fork pull requests, use Maven Central directly
-without credentials.
+without credentials. After restoring the Maven cache, PR jobs register artifacts
+previously downloaded from the OJP Central mirror as available from Central too.
+This trusts that the mirror serves the same artifacts as Central and avoids
+Maven rechecking those cached files. Missing artifacts and any required metadata
+are still fetched normally, so Central rate limits remain possible on cache misses.
 Set the repository Actions variable `MAVEN_CACHE_DISABLED` to `true` to disable
-the mirror globally; missing credentials also select direct Central access.
+the mirror globally; missing credentials also select direct Central access. This
+variable does not disable PR cache reuse.
 
 Before Maven runs, the workflow checks the mirror using the configured
 credentials. An unavailable mirror or failed authentication selects Central for

@@ -1,0 +1,24 @@
+name: Set up trusted Maven mirror
+description: Use the authenticated OJP Central cache only on trusted branches when it is available.
+inputs:
+  username:
+    description: Maven cache username
+    required: false
+    default: ''
+  token:
+    description: Maven cache token
+    required: false
+    default: ''
+  disabled:
+    description: Set to true to use Maven Central directly
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MAVEN_MIRROR_USERNAME: ${{ inputs.username }}
+        MAVEN_MIRROR_TOKEN: ${{ inputs.token }}
+        MAVEN_MIRROR_DISABLED: ${{ inputs.disabled }}
+      run: python3 "$GITHUB_ACTION_PATH/setup_maven_mirror.py"

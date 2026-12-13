@@ -1332,10 +1332,10 @@ jobs:
                 -DoutputDirectory=ojp-libs -Dmdep.stripVersion=false
               ;;
             sqlserver)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar -o ojp-libs/mssql-jdbc.jar
+              python3 scripts/download-maven-artifact.py com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar ojp-libs/mssql-jdbc.jar
               ;;
             db2)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2-jcc.jar
+              python3 scripts/download-maven-artifact.py com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar ojp-libs/db2-jcc.jar
               ;;
           esac
 

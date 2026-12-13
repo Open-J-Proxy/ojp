@@ -67,7 +67,7 @@ jobs:
       - name: Download H2 JDBC driver
         run: |
           mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar -o ojp-libs/h2.jar
+          python3 scripts/download-maven-artifact.py com/h2database/h2/2.3.232/h2-2.3.232.jar ojp-libs/h2.jar
 
       - name: Start OJP nodes for H2 multinode suites
         run: |
@@ -251,10 +251,10 @@ jobs:
       - name: Download JDBC drivers
         run: |
           mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar -o ojp-libs/postgresql.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar -o ojp-libs/mysql-connector-j.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.3/mariadb-java-client-3.5.3.jar -o ojp-libs/mariadb-java-client.jar
-          curl -fsSL https://repo.maven.apache.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar -o ojp-libs/mssql-jdbc.jar
+          python3 scripts/download-maven-artifact.py org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar ojp-libs/postgresql.jar
+          python3 scripts/download-maven-artifact.py com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar ojp-libs/mysql-connector-j.jar
+          python3 scripts/download-maven-artifact.py org/mariadb/jdbc/mariadb-java-client/3.5.3/mariadb-java-client-3.5.3.jar ojp-libs/mariadb-java-client.jar
+          python3 scripts/download-maven-artifact.py com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar ojp-libs/mssql-jdbc.jar
 
       - name: Start databases
         env:

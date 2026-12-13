@@ -179,6 +179,9 @@ def run(environ=None, home=None):
         except Exception:
             print("::error::Cannot safely use direct Maven Central with existing settings.")
             raise SystemExit(1) from None
+        if environ.get("GITHUB_ENV"):
+            with Path(environ["GITHUB_ENV"]).open("a", encoding="utf-8") as stream:
+                stream.write("\nMAVEN_CACHE_ACTIVE=false\n")
         print("Fallback to Maven Central" if fallback else "Direct Maven Central")
         if fallback:
             print("::warning::Maven cache setup unavailable; using Maven Central before the build.")
@@ -225,7 +228,8 @@ def run(environ=None, home=None):
         with env_path.open("a", encoding="utf-8") as stream:
             stream.write(
                 "\nMAVEN_CACHE_USER=" + username
-                + "\nMAVEN_CACHE_TOKEN=" + token + "\n"
+                + "\nMAVEN_CACHE_TOKEN=" + token
+                + "\nMAVEN_CACHE_ACTIVE=true\n"
             )
     except Exception:
         if installed:

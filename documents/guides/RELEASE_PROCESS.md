@@ -170,6 +170,10 @@ mirror. Pull requests, including fork pull requests, use Maven Central directly
 without credentials.
 Set the repository Actions variable `MAVEN_CACHE_DISABLED` to `true` to disable
 the mirror globally; missing credentials also select direct Central access.
+The same selection applies to JDBC driver and Unix Maven wrapper downloads.
+These downloads verify the repository's published SHA-1 checksum and retry
+transient failures, including HTTP 429, a limited number of times. Python 3 is
+required for the JDBC driver downloader.
 
 Before Maven runs, the workflow checks the mirror using the configured
 credentials. An unavailable mirror or failed authentication selects Central for
@@ -177,6 +181,10 @@ that job. The log identifies the mode as **Private Maven Central mirror**,
 **Direct Maven Central**, or **Fallback to Maven Central**. Maven builds and
 tests are not retried as part of this fallback. If the mirror fails after the
 check, the build fails normally; fix the mirror or disable it and rerun the job.
+Maven's default user settings and credential environment variables are inherited
+by nested Maven processes. Javadoc 3.6.3 forwards global settings, but not a
+custom `-s` user settings file; CI therefore installs its mirror in the default
+`~/.m2/settings.xml`, which nested Maven processes load automatically.
 If fallback is unexpected, check mirror availability, authentication and both
 secret values without printing them.
 

@@ -56,6 +56,7 @@ class MirrorSetupTest(unittest.TestCase):
 
     def assert_direct_untouched(self, reason):
         original = self.settings.read_bytes() if self.settings.exists() else None
+        original_env = self.env_file.read_text()
         if reason == "configuration unavailable":
             with mock.patch.object(mirror, "probe") as probe:
                 output = io.StringIO()
@@ -68,7 +69,10 @@ class MirrorSetupTest(unittest.TestCase):
             log, probe = self.invoke()
             self.assertEqual("Direct Maven Central\n", log)
         probe.assert_not_called()
-        self.assertEqual("", self.env_file.read_text())
+        expected_env = original_env
+        if reason != "configuration unavailable":
+            expected_env += "\nMAVEN_CACHE_ACTIVE=false\n"
+        self.assertEqual(expected_env, self.env_file.read_text())
         self.assertEqual(
             original, self.settings.read_bytes() if self.settings.exists() else None
         )
@@ -90,7 +94,8 @@ class MirrorSetupTest(unittest.TestCase):
         self.assertEqual(mirror.TOKEN_REFERENCE, root.findtext("servers/server/password"))
         self.assertEqual(
             "\nMAVEN_CACHE_USER=" + self.env["MAVEN_MIRROR_USERNAME"]
-            + "\nMAVEN_CACHE_TOKEN=" + self.env["MAVEN_MIRROR_TOKEN"] + "\n",
+            + "\nMAVEN_CACHE_TOKEN=" + self.env["MAVEN_MIRROR_TOKEN"]
+            + "\nMAVEN_CACHE_ACTIVE=true\n",
             self.env_file.read_text(),
         )
         self.assertEqual(0o600, self.settings.stat().st_mode & 0o777)
@@ -162,7 +167,7 @@ class MirrorSetupTest(unittest.TestCase):
         self.assertTrue(log.startswith("Fallback to Maven Central\n::warning::"))
         probe.assert_called_once()
         self.assertEqual(original, self.settings.read_bytes())
-        self.assertEqual("", self.env_file.read_text())
+        self.assertEqual("\nMAVEN_CACHE_ACTIVE=false\n", self.env_file.read_text())
 
     def test_should_preserve_setup_java_signing_profiles_and_unrelated_mirrors(self):
         for prefix, declaration in (

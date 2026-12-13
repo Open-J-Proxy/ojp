@@ -191,7 +191,13 @@ case "${MVNW_PASSWORD:+has-password}" in
 has-password) [ -n "${MVNW_USERNAME-}" ] || MVNW_USERNAME='' MVNW_PASSWORD='' ;;
 esac
 
-if [ -z "${MVNW_USERNAME-}" ] && command -v wget >/dev/null; then
+if [ -z "${MVNW_REPOURL-}" ] && \
+  [ "${distributionUrl#https://repo.maven.apache.org/maven2/org/apache/maven/}" != "$distributionUrl" ] && \
+  [ -f "$scriptDir/scripts/download-maven-artifact.py" ] && command -v python3 >/dev/null; then
+  python3 "$scriptDir/scripts/download-maven-artifact.py" \
+    "org/apache/maven/${distributionUrl#*"/org/apache/maven/"}" "$TMP_DOWNLOAD_DIR/$distributionUrlName" \
+    || die "Failed to fetch Maven distribution"
+elif [ -z "${MVNW_USERNAME-}" ] && command -v wget >/dev/null; then
   verbose "Found wget ... using wget"
   wget ${__MVNW_QUIET_WGET:+"$__MVNW_QUIET_WGET"} "$distributionUrl" -O "$TMP_DOWNLOAD_DIR/$distributionUrlName" || die "wget: Failed to fetch $distributionUrl"
 elif [ -z "${MVNW_USERNAME-}" ] && command -v curl >/dev/null; then

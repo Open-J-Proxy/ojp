@@ -49,7 +49,7 @@ jobs:
       - name: Download DB2 JDBC driver
         run: |
           mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2-jcc.jar
+          python3 scripts/download-maven-artifact.py com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar ojp-libs/db2-jcc.jar
       - name: Start DB2
         run: |
           prefix="ojp-node-db2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

@@ -13,6 +13,7 @@
 # Arguments:
 #   target-directory  Optional. Directory where drivers will be downloaded.
 #                     Default: ./ojp-libs
+# Requires Python 3 and the repository's scripts/download-maven-artifact.py.
 #
 # Examples:
 #   ./download-drivers.sh              # Downloads to ./ojp-libs
@@ -23,7 +24,6 @@
 set -e  # Exit on error
 
 # Color output
-RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
@@ -34,8 +34,7 @@ POSTGRESQL_VERSION="42.7.8"
 MYSQL_VERSION="9.5.0"
 MARIADB_VERSION="3.5.2"
 
-# Maven Central base URL
-MAVEN_CENTRAL="https://repo1.maven.org/maven2"
+DOWNLOADER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/download-maven-artifact.py"
 
 # Target directory (default or from argument)
 TARGET_DIR="${1:-./ojp-libs}"
@@ -60,38 +59,12 @@ download_driver() {
     local artifact=$3
     local version=$4
     local jar_name="${artifact}-${version}.jar"
-    local url="${MAVEN_CENTRAL}/${group_path}/${artifact}/${version}/${jar_name}"
+    local path="${group_path}/${artifact}/${version}/${jar_name}"
     local target_file="${TARGET_DIR}/${jar_name}"
     
     echo -e "Downloading ${GREEN}${name}${NC} driver (v${version})..."
     
-    # Check if file already exists
-    if [ -f "$target_file" ]; then
-        echo -e "  ${YELLOW}Already exists: $target_file${NC}"
-        echo -e "  ${YELLOW}Skipping download.${NC}"
-    else
-        # Download using curl or wget
-        if command -v curl &> /dev/null; then
-            if curl -f -L -o "$target_file" "$url" 2>/dev/null; then
-                echo -e "  ${GREEN}✓ Downloaded: $target_file${NC}"
-            else
-                echo -e "  ${RED}✗ Failed to download from: $url${NC}"
-                rm -f "$target_file"
-                return 1
-            fi
-        elif command -v wget &> /dev/null; then
-            if wget -q -O "$target_file" "$url" 2>/dev/null; then
-                echo -e "  ${GREEN}✓ Downloaded: $target_file${NC}"
-            else
-                echo -e "  ${RED}✗ Failed to download from: $url${NC}"
-                rm -f "$target_file"
-                return 1
-            fi
-        else
-            echo -e "  ${RED}✗ Error: Neither curl nor wget is available${NC}"
-            return 1
-        fi
-    fi
+    python3 "$DOWNLOADER" "$path" "$target_file"
     
     echo ""
 }

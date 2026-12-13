@@ -86,12 +86,33 @@ jobs:
       - name: Git checkout
         uses: actions/checkout@v5
 
+      - name: Test Maven mirror configuration
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s .github/actions/setup-maven-mirror -p 'test_*.py' -v
+
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - &setup-maven-mirror-trusted
+        name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
+      - &setup-maven-mirror-direct
+        name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
 
       # Also builds ojp-server when Java integration suites run, so the image
       # job reuses this JAR instead of resolving the reactor a second time.
@@ -148,6 +169,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Resolve version
         id: version
         run: |
@@ -172,6 +196,9 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Download OJP Server JAR
         uses: actions/download-artifact@v4.3.0
@@ -320,6 +347,9 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Install JDBC reactor dependencies
         run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
 
@@ -333,6 +363,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Build JDBC driver and test classes
         run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
@@ -389,6 +422,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         if: matrix.image-variant == 'slim'
         uses: actions/download-artifact@v4.3.0
@@ -432,6 +468,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -477,6 +516,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
@@ -568,6 +610,9 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Restore JDBC driver cache
         uses: actions/cache@v4
         with:
@@ -658,6 +703,9 @@ jobs:
           java-version: '25'
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -925,6 +973,9 @@ jobs:
           java-version: '25'
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -1259,6 +1310,9 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -1565,6 +1619,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1628,6 +1685,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -1747,6 +1807,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1776,6 +1839,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -1860,6 +1926,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1889,6 +1958,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -1947,6 +2019,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -1976,6 +2051,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -2100,6 +2178,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -2129,6 +2210,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -2535,6 +2619,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -2944,6 +3031,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3443,6 +3533,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -3480,6 +3573,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -3535,6 +3631,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
         with:
@@ -3564,6 +3663,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -3609,6 +3711,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Build and Install (ojp-grpc-commons)
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
@@ -3858,6 +3963,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Configure required mTLS for OJP servers and C++ ODBC tests
         run: |
@@ -4148,6 +4256,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
       - name: Configure required mTLS for OJP servers and C++ ODBC tests
         run: |
           cert_dir="$RUNNER_TEMP/ojp-odbc-mtls-certs"
@@ -4391,6 +4502,9 @@ jobs:
           java-version: 25
           distribution: 'temurin'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Configure required mTLS for OJP servers and C++ ODBC tests
         run: |
@@ -4649,6 +4763,9 @@ jobs:
     uses: ./.github/workflows/cpp-odbc-database-integration.yml
     with:
       database: ${{ matrix.database }}
+    secrets:
+      MAVEN_CACHE_USER: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+      MAVEN_CACHE_TOKEN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
 
   # Notify the integration repository only after the selected H2 suites pass.
   notify-integration:
@@ -4680,6 +4797,9 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Start PostgreSQL with XA support
         run: |
@@ -4843,6 +4963,9 @@ jobs:
           java-version: 25
           distribution: temurin
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - name: Download OJP Server image
         uses: actions/download-artifact@v4.3.0

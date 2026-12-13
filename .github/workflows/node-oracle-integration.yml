@@ -2,6 +2,11 @@ name: Node Oracle integration
 
 on:
   workflow_call:
+    secrets:
+      MAVEN_CACHE_USER:
+        required: false
+      MAVEN_CACHE_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -32,6 +37,20 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      - name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
+      - name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
 
       - uses: actions/setup-node@v5
         with:

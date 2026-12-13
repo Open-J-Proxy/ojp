@@ -256,6 +256,11 @@ jobs:
           ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
             "-Dodbc.database=$DATABASE" -Dodbc.mysql.version=8.4.0 \
             -Dodbc.mariadb.version=3.5.3 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+          if [ "$DATABASE" = mysql ]; then
+            ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+              -Dodbc.database=mariadb -Dodbc.mariadb.version=3.5.3 \
+              -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+          fi
 
       - name: Start databases
         env:

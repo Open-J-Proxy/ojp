@@ -17,6 +17,17 @@ def load_connections(path):
     return cases
 
 
+def require_l10_multinode_endpoints(value):
+    endpoints = [endpoint.strip() for endpoint in value.split(",")]
+    if (
+        len(endpoints) < 2
+        or any(not endpoint for endpoint in endpoints)
+        or len(set(endpoints)) != len(endpoints)
+    ):
+        raise ValueError("L10 mTLS integration tests require at least two distinct OJP endpoints")
+    return endpoints
+
+
 def for_each_connection(test):
     @wraps(test)
     def run(self):

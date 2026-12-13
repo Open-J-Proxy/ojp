@@ -18,7 +18,11 @@ import ojp
 import ojp.dbapi as dbapi_module
 from ojp import _admission
 from ojp.dbapi import pb
-from tests.database_fixtures import for_each_connection, load_connections
+from tests.database_fixtures import (
+    for_each_connection,
+    load_connections,
+    require_l10_multinode_endpoints,
+)
 from tests.l8_servers import Server
 
 
@@ -48,6 +52,17 @@ class DatabaseFixtureTests(unittest.TestCase):
                     path.write_text(content, encoding="utf-8")
                     with self.assertRaises((ValueError, csv.Error)):
                         load_connections(path)
+
+    def test_l10_requires_two_distinct_ojp_endpoints(self):
+        self.assertEqual(
+            require_l10_multinode_endpoints("localhost:1059,localhost:1060"),
+            ["localhost:1059", "localhost:1060"],
+        )
+        for endpoints in ("localhost:1059", "localhost:1059,localhost:1059", "localhost:1059,"):
+            with self.subTest(endpoints=endpoints), self.assertRaisesRegex(
+                ValueError, "at least two distinct"
+            ):
+                require_l10_multinode_endpoints(endpoints)
 
     def test_each_connection_runs_even_after_a_failure(self):
         visited = []
@@ -304,6 +319,8 @@ class DatabaseIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.cases = load_connections(os.environ["OJP_TEST_DATABASE_CSV"])
         cls.endpoint = os.environ.get("OJP_TEST_DATABASE_ENDPOINT", "localhost:1059")
+        if os.environ.get("OJP_TEST_MTLS", "").lower() == "true":
+            cls.endpoint = ",".join(require_l10_multinode_endpoints(cls.endpoint))
 
     def connect(self, **kwargs):
         tls = {}

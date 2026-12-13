@@ -5,7 +5,11 @@ from pathlib import Path
 import unittest
 
 import ojp
-from tests.database_fixtures import for_each_connection, load_connections
+from tests.database_fixtures import (
+    for_each_connection,
+    load_connections,
+    require_l10_multinode_endpoints,
+)
 
 
 @unittest.skipUnless(os.environ.get("OJP_TEST_MTLS", "").lower() == "true",
@@ -26,7 +30,9 @@ class MtlsIntegrationTests(unittest.TestCase):
         if missing:
             raise ValueError(f"missing mTLS test settings: {', '.join(missing)}")
         cls.cases = load_connections(os.environ["OJP_TEST_DATABASE_CSV"])
-        cls.endpoint = os.environ["OJP_TEST_MTLS_ENDPOINT"]
+        cls.endpoint = ",".join(
+            require_l10_multinode_endpoints(os.environ["OJP_TEST_MTLS_ENDPOINT"])
+        )
         cls.root = Path(os.environ["OJP_TEST_MTLS_ROOT_CERT"]).read_bytes()
         cls.client_certificate = Path(os.environ["OJP_TEST_MTLS_CLIENT_CERT"]).read_bytes()
         cls.client_key = Path(os.environ["OJP_TEST_MTLS_CLIENT_KEY"]).read_bytes()

@@ -400,11 +400,13 @@ int run_connection(const DatabaseConfig& config,
         failover_connection = open_connection(environment, config,
                                               endpoints[0] + "," + endpoints[1]);
         stage("open XA connection");
-        xa_connection = open_connection(environment, config, endpoints[0], true);
+        xa_connection = open_connection(environment, config,
+                                        endpoints[0] + "," + endpoints[1], true);
         // DB2 may leave a branch prepared if its own XA resource scans recovery.
         if (config.url.rfind("jdbc:db2:", 0) == 0) {
             stage("open recovery connection");
-            recovery_connection = open_connection(environment, config, endpoints[0], true);
+            recovery_connection = open_connection(environment, config,
+                                                  endpoints[0] + "," + endpoints[1], true);
         }
         stage("open surviving connection");
         surviving_connection = open_connection(environment, config, endpoints[1]);

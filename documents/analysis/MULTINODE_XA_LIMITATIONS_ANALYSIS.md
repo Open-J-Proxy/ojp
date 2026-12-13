@@ -383,6 +383,17 @@ PgBouncer's protocol-level prepared-statement support concerns SQL statement
 plans, not PostgreSQL `PREPARE TRANSACTION`. Likewise, ProxySQL's prepared
 statement pooling should not be confused with XA `PREPARE`.
 
+PgBouncer's feature table does not explicitly establish XA support;
+statement pooling disallows multi-statement transactions. For ProxySQL, the
+inspected [v3.0 source snapshot](https://github.com/sysown/proxysql/blob/2db173fe8174c8336aed075ecf81c6870038c9c3/lib/mysql_connection.cpp)
+checks the server's `SERVER_STATUS_IN_TRANS`, an unknown-status latch, and
+configured autocommit behavior when deciding whether a transaction is active.
+Its [session code](https://github.com/sysown/proxysql/blob/2db173fe8174c8336aed075ecf81c6870038c9c3/lib/MySQL_Session.cpp)
+uses that check, among others, when returning a backend connection to the pool.
+The MySQL status reported at each XA transition and the resulting proxy
+behavior have not been verified here; ordinary transaction pinning alone is
+not evidence that the full XA sequence is safe.
+
 **Joining is separate from recovery.** pgjdbc 42.7.8 permits `TMJOIN` only
 when the *same* resource is in the ended state for that Xid; it does not
 implement `TMRESUME`. MySQL 8.4 documents `JOIN` and `RESUME` on `XA START`
@@ -457,9 +468,10 @@ The database still has the prepared branch. Only OJP's bookkeeping is missing.
 
 ### Opinion
 
-- **R1 is the right fix** and is independent of `isSameRM`. It is what a normal
-  XA resource does: recover returns Xids, commit/rollback on any connection
-  completes them.
+- **R1 is the right direction** and is independent of `isSameRM`. For each
+  backend, verify that a fresh, appropriately routed and authorized XA
+  resource can complete a recovered branch; this is not guaranteed for every
+  database, driver or configuration.
 - Active (not prepared) branches on a dead node are usually rolled back by the
   database when the physical connection drops. That is correct XA behaviour; no
   migration is needed.

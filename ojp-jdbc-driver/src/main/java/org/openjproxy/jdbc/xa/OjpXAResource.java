@@ -31,7 +31,7 @@ import javax.transaction.xa.Xid;
 import java.sql.SQLException;
 
 /**
- * Implementation of XAResource that delegates all operations to the OJP server via StatementService.
+ * Implementation of XAResource backed by the OJP server via StatementService.
  *
  * Phase 1: Implements retry logic for xaStart() to handle server failures gracefully.
  */
@@ -353,6 +353,12 @@ public class OjpXAResource implements XAResource {
         }
         try {
             OjpXAResource other = (OjpXAResource) xares;
+            if (xaConnection != null && other.xaConnection != null
+                    && xaConnection.isSameRmByHashEnabled() && other.xaConnection.isSameRmByHashEnabled()
+                    && !sessionInfo.getConnHash().isEmpty()
+                    && sessionInfo.getConnHash().equals(other.sessionInfo.getConnHash())) {
+                return true;
+            }
             XaIsSameRMRequest request = XaIsSameRMRequest.newBuilder()
                     .setSession1(sessionInfo)
                     .setSession2(other.sessionInfo)

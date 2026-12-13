@@ -276,11 +276,11 @@ even on one node. The same pool/owner alone does not reproduce vendor identity
 or prove a session is live. A cross-node nonmatch currently fails through the
 RPC; the flag does not fix that case or owner-loss recovery.
 
-For a future experiment, prefer **opt-in, default off** rather than a default-on
-shortcut that users must discover and disable. Specify the flag's client
-scope and mixed-client/version behavior, preserve existing behavior when off
-or when hashes are missing or unequal, and document that enabling it changes
-XA semantics, can mask liveness errors and may fail or misgroup transactions.
+The JDBC-only proof of concept is **opt-in, default off**. Its
+[`ojp.xa.experimental.sameRmByHash`](../configuration/ojp-jdbc-configuration.md#experimental-xa-resource-hash-comparison)
+setting must be enabled for both resources; otherwise, or if hashes are missing
+or unequal, the existing RPC is used. It changes XA semantics and can mask
+liveness errors and fail or misgroup transactions. Older clients do not use it.
 Do not silently enable it as a general optimization. Before considering a
 production option, demonstrate correct `start`/join, end, prepare, commit,
 rollback and recovery for each supported driver/TM/configuration, including

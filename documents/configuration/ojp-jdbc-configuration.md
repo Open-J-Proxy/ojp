@@ -34,6 +34,46 @@ the preferred server is busy.
 See the [multinode guide](../multinode/README.md#server-priority-tiers) for
 deployment tradeoffs and the integration-test command.
 
+## Experimental XA resource hash comparison
+
+The JDBC XA datasource has an **opt-in proof of concept**, disabled by default:
+
+```java
+xaDataSource.setProperty("ojp.xa.experimental.sameRmByHash", "true");
+```
+
+It may also be set in `ojp.properties`, including with a datasource prefix.
+When both OJP XA resources have the setting enabled and have equal, nonempty
+server-supplied connection hashes, `isSameRM` returns `true` locally. Otherwise
+the existing server comparison is used. Configure it consistently across
+datasources and clients; older clients do not use this shortcut.
+
+**Do not use this as a production XA guarantee.** The hash identifies
+connection parameters, not a proven resource manager or a joinable branch.
+It can disagree with the backend driver, bypass session-liveness checks, and
+return `true` across servers even though `TMJOIN` fails because the second
+server has no branch in its local registry. It does not fix owner-loss
+recovery. Different hashes can still identify the same resource manager.
+See the [XA analysis](../analysis/MULTINODE_XA_LIMITATIONS_ANALYSIS.md) before
+experimenting.
+
+The `MultinodeXAHashIntegrationTest` comparison scenario uses two distinct
+OJP servers and the existing H2 and PostgreSQL CSV credentials. Start both
+servers with XA pooling enabled and access to the same database. For H2,
+start a TCP server allowing database creation; its default test URL is
+`h2:tcp://localhost:9092/mem:xa_hash`. Override it with
+`-Dojp.test.xaHash.h2Url=...` if necessary. Override the OJP endpoints with
+`ojp.test.xaHash.server1` and `ojp.test.xaHash.server2`. Then run:
+
+```bash
+mvn -pl ojp-jdbc-driver -am test -Dtest=MultinodeXAHashIntegrationTest \
+  -Dsurefire.failIfNoSpecifiedTests=false -DenableMultinodeXaHashTests=true \
+  -DenableH2Tests=true -DenablePostgresTests=true
+```
+
+The scenario demonstrates the existing cross-node join failure; it is not a
+test of successful cross-node XA transactions or recovery.
+
 ## Connection Close Behavior
 
 When application code calls `Connection.close()`, the OJP JDBC driver performs session termination **synchronously by default**.

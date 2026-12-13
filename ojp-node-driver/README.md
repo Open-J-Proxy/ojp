@@ -17,6 +17,12 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 
 Levels are cumulative: partial support for a higher level does not make it achieved.
 
+CI runs the H2 integration suites before the PostgreSQL, MySQL, MariaDB,
+SQL Server, Oracle, DB2 and CockroachDB suites. The DB2 and Oracle workflows
+are called by the H2-gated Node workflow rather than run independently. The
+Oracle suite includes skipped placeholders documenting JDBC-only or unsupported
+API features; these placeholders are not executable integration scenarios.
+
 CockroachDB L1–L8 uses the PostgreSQL JDBC driver and the fixture
 `testdata/cockroachdb_connections.csv`. The integration suites cover CRUD, typed
 parameters and native type boundaries, statements and generated keys, cursors,

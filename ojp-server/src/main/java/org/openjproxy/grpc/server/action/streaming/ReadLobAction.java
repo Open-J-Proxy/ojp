@@ -253,6 +253,9 @@ public class ReadLobAction implements Action<ReadLobRequest, LobDataBlock> {
         long lobLength = clob.length();
         int availableLength = (request.getPosition() + request.getLength()) < lobLength ? request.getLength()
                 : (int) (lobLength - request.getPosition() + 1);
+        if (availableLength <= 0) {
+            return InputStream.nullInputStream();
+        }
         readLobContextBuilder.lobLength(Optional.empty());
         readLobContextBuilder.availableLength(Optional.empty());
         Reader reader = clob.getCharacterStream(request.getPosition(), availableLength);

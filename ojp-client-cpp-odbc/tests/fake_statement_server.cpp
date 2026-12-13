@@ -190,13 +190,16 @@ public:
         return grpc::Status::OK;
     }
 
-    // Returns the rows of the last metadata call on the first fetch and no rows afterwards.
-    grpc::Status fetchNextRows(grpc::ServerContext*, const proto::ResultSetFetchRequest*,
+    // Returns the rows of the last metadata call on the first fetch.
+    grpc::Status fetchNextRows(grpc::ServerContext*, const proto::ResultSetFetchRequest* request,
                                proto::OpResult* response) override {
         std::string method;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             method.swap(pending_metadata_);
+        }
+        if (method.empty() && request->resultsetuuid() == "rs-Tables") {
+            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "result set is closed");
         }
         auto* result = response->mutable_query_result();
         auto add_row = [result](std::initializer_list<proto::ParameterValue> values) {
@@ -235,7 +238,14 @@ public:
         } else if (method == "TableTypes") {
             result->add_labels("TABLE_TYPE");
             add_row({text("TABLE")});
+        } else if (method == "TypeInfo") {
+            result->add_labels("TYPE_NAME");
+            result->add_labels("DATA_TYPE");
+            add_row({text("vendor_type"), text("-104")});
+            add_row({text("integer"), text("4")});
+            add_row({text("varchar"), number(12)});
         } else if (method == "Tables") {
+            response->set_flag("RESULT_SET_LAST_BLOCK");
             for (const char* label : {"TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "TABLE_TYPE",
                                       "REMARKS", "TYPE_CAT"}) {
                 result->add_labels(label);

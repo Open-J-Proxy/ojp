@@ -20,6 +20,11 @@ functions and the remaining work.
 | DB2 | **L10** |
 | CockroachDB | **L8** |
 
+CI runs the selected H2 L1-L9 suites first. Only after the H2 gate passes does
+it run the registered PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, DB2 and
+CockroachDB integration suites. Oracle and DB2 run through L10; CockroachDB
+runs through L8 because it does not support the XA scenarios.
+
 ### MariaDB streamed CLOB limitation
 
 Large multi-chunk CLOB writes containing supplementary Unicode characters

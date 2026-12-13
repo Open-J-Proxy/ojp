@@ -127,12 +127,23 @@ Write-Verbose "Couldn't find MAVEN_HOME, downloading and installing it ..."
 Write-Verbose "Downloading from: $distributionUrl"
 Write-Verbose "Downloading to: $TMP_DOWNLOAD_DIR/$distributionUrlName"
 
-$webclient = New-Object System.Net.WebClient
-if ($env:MVNW_USERNAME -and $env:MVNW_PASSWORD) {
-  $webclient.Credentials = New-Object System.Net.NetworkCredential($env:MVNW_USERNAME, $env:MVNW_PASSWORD)
+if ($env:MAVEN_CACHE_ACTIVE -eq 'true' -and !$env:MVNW_REPOURL -and !$env:MVNW_USERNAME -and
+    (!(Test-Path "$scriptDir/scripts/download-maven-artifact.py") -or !(Get-Command python -ErrorAction SilentlyContinue))) {
+  throw "Python 3 and the artifact downloader are required for the Maven mirror"
 }
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$webclient.DownloadFile($distributionUrl, "$TMP_DOWNLOAD_DIR/$distributionUrlName") | Out-Null
+if (!$env:MVNW_REPOURL -and !$env:MVNW_USERNAME -and $distributionUrl.StartsWith('https://repo.maven.apache.org/maven2/org/apache/maven/') -and
+    (Test-Path "$scriptDir/scripts/download-maven-artifact.py") -and (Get-Command python -ErrorAction SilentlyContinue)) {
+  $artifactPath = $distributionUrl.Substring('https://repo.maven.apache.org/maven2/'.Length)
+  & python "$scriptDir/scripts/download-maven-artifact.py" $artifactPath "$TMP_DOWNLOAD_DIR/$distributionUrlName"
+  if ($LASTEXITCODE -ne 0) { throw "Failed to fetch Maven distribution" }
+} else {
+  $webclient = New-Object System.Net.WebClient
+  if ($env:MVNW_USERNAME -and $env:MVNW_PASSWORD) {
+    $webclient.Credentials = New-Object System.Net.NetworkCredential($env:MVNW_USERNAME, $env:MVNW_PASSWORD)
+  }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $webclient.DownloadFile($distributionUrl, "$TMP_DOWNLOAD_DIR/$distributionUrlName") | Out-Null
+}
 
 # If specified, validate the SHA-256 sum of the Maven distribution zip file
 $distributionSha256Sum = (Get-Content -Raw "$scriptDir/.mvn/wrapper/maven-wrapper.properties" | ConvertFrom-StringData).distributionSha256Sum

@@ -103,6 +103,14 @@ class ArtifactDownloadTests(unittest.TestCase):
             artifact.download(PATH, self.destination, {})
         self.assertEqual(1, opener.open.call_count)
 
+    def test_download_permissions_respect_umask(self):
+        original = artifact.os.umask(0o027)
+        try:
+            self.run_download({})
+            self.assertEqual(0o640, self.destination.stat().st_mode & 0o777)
+        finally:
+            artifact.os.umask(original)
+
     def test_rate_limit_retries_are_bounded(self):
         opener = mock.Mock()
         opener.open.side_effect = urllib.error.HTTPError("url", 429, "limited", {}, None)

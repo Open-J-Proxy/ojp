@@ -170,7 +170,8 @@ mirror. Pull requests, including fork pull requests, use Maven Central directly
 without credentials.
 Set the repository Actions variable `MAVEN_CACHE_DISABLED` to `true` to disable
 the mirror globally; missing credentials also select direct Central access.
-The same selection applies to JDBC driver and Unix Maven wrapper downloads.
+The same selection applies to JDBC driver and Maven wrapper downloads when
+Python 3 is available.
 These downloads verify the repository's published SHA-1 checksum and retry
 transient failures, including HTTP 429, a limited number of times. Python 3 is
 required for the JDBC driver downloader.

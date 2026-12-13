@@ -191,7 +191,12 @@ case "${MVNW_PASSWORD:+has-password}" in
 has-password) [ -n "${MVNW_USERNAME-}" ] || MVNW_USERNAME='' MVNW_PASSWORD='' ;;
 esac
 
-if [ -z "${MVNW_REPOURL-}" ] && \
+if [ "${MAVEN_CACHE_ACTIVE-}" = true ] && [ -z "${MVNW_REPOURL-}" ] && [ -z "${MVNW_USERNAME-}" ] && \
+  { [ ! -f "$scriptDir/scripts/download-maven-artifact.py" ] || ! command -v python3 >/dev/null; }; then
+  die "Python 3 and the artifact downloader are required for the Maven mirror"
+fi
+
+if [ -z "${MVNW_REPOURL-}" ] && [ -z "${MVNW_USERNAME-}" ] && \
   [ "${distributionUrl#https://repo.maven.apache.org/maven2/org/apache/maven/}" != "$distributionUrl" ] && \
   [ -f "$scriptDir/scripts/download-maven-artifact.py" ] && command -v python3 >/dev/null; then
   python3 "$scriptDir/scripts/download-maven-artifact.py" \

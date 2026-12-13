@@ -71,6 +71,9 @@ def download(path, destination, environ=os.environ):
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as file:
             pending = Path(file.name)
             file.write(content)
+        mask = os.umask(0)
+        os.umask(mask)
+        pending.chmod(0o666 & ~mask)
         pending.replace(destination)
     finally:
         if pending is not None:

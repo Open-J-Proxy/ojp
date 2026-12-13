@@ -643,6 +643,60 @@ connection strings. See the [ebook integration chapter](../documents/ebook/part2
 
 ## Integration tests
 
+### Maven orchestration
+
+From the repository root, on Linux:
+
+```sh
+# All supported databases, sequentially
+./mvnw verify -Podbc-integration-tests
+# One database
+./mvnw verify -Podbc-integration-tests -Dodbc.database=oracle
+./mvnw verify -Podbc-integration-tests -Dodbc.database=postgresql
+# CI-style run: build only the server reactor and skip its Java tests
+./mvnw verify -Podbc-integration-tests -Dodbc.database=h2 \
+  -pl ojp-odbc-integration -am -DskipTests
+```
+
+Selections are `all` (the default), `h2`, `postgresql`, `mariadb`, `mysql`,
+`sqlserver`, `oracle`, `db2`, and `cockroachdb`. The `mysql` and `mariadb`
+selections both run the shared fixture against **both** databases. Maven builds
+the OJP server and native driver, resolves only the selected JDBC drivers using
+its normal settings and mirrors, starts the databases and two OJP servers, and
+runs the existing CTest suites. The drivers remain external to the server JAR.
+Failures fail Maven; test containers, server processes, and temporary TLS
+credentials are cleaned up on normal exit, failure, or termination.
+
+The runner requires Java 25, Maven Wrapper network access, CMake, a C++ compiler,
+protobuf and gRPC compiler/development packages, Google API proto definitions,
+unixODBC development files, Python with `pyodbc`, OpenSSL, and standard Unix
+utilities. On Ubuntu install `golang-github-gogo-googleapis-dev`,
+`libgrpc++-dev`, `libprotobuf-dev`, `protobuf-compiler`,
+`protobuf-compiler-grpc`, and `unixodbc-dev`; the Google APIs path defaults to
+`/usr/share/gocode/src/github.com/gogo/googleapis` and can be overridden with
+`-Dodbc.googleapis.proto=/path/to/googleapis`. The automated provisioning
+runner is Linux-only; native build instructions above also cover other platforms.
+The native H2 suite does not require Docker, but the full root `verify` command
+also runs Java reactor tests, some of which use Docker. The CI-style command above
+skips those Java tests, not the native tests. All other ODBC selections require a
+working Docker daemon and permission to run containers. DB2 additionally requires
+privileged containers. Use disposable test infrastructure; these images use public
+test-only credentials.
+
+Ports 1059, 1060, 9159 and 9160 must be free, as must the selected database
+ports (PostgreSQL 5432, MySQL/MariaDB 3306 and 3307, SQL Server 1433, Oracle
+1521, DB2 50000, or CockroachDB 26257 and 8080). JUnit XML and OJP server logs
+are written to `ojp-odbc-integration/target/odbc-results/`. Re-running a database
+replaces its reports; reports for other selections remain until `mvn clean`.
+An ordinary Maven build without this profile does not invoke native tools or
+provision databases.
+
+The standalone `ojp-server/download-drivers.sh` uses the same Maven resolver
+when run from a source checkout; a packaged standalone copy retains its
+curl/wget fallback for installations without Maven or the source tree.
+
+### Native test fixtures
+
 The H2, PostgreSQL, MariaDB, MySQL, and SQL Server tests read backend connection details from
 their respective fixtures:
 [`h2_l1_connection.csv`](tests/testdata/h2_l1_connection.csv),
@@ -706,6 +760,17 @@ records cannot hide it.
 Start OJP using Java 25 and UTC, with each database reachable at the address in
 its CSV fixture. SQL Server must have `defaultdb` and a `testuser` login with
 database-owner permissions, as in the JDBC integration-test container setup.
+To copy a JDBC driver using Maven's configured
+repositories and credentials, run from the repository root:
+
+```sh
+./mvnw -f scripts/odbc-jdbc-drivers/pom.xml \
+  -Dodbc.database=oracle process-resources
+```
+
+Replace `oracle` with `h2`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `db2`,
+or `cockroachdb` as needed. The selected driver is
+copied to `ojp-libs/` for external loading; it is not included in the server JAR.
 For L10, both OJP servers must require trusted client certificates, including
 after supervisor restarts. Generate disposable credentials with the same
 fixture used by the [JDBC mTLS test](../ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/MtlsIntegrationTest.java).

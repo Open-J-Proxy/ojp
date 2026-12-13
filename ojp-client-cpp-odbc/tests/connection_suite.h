@@ -31,6 +31,27 @@ struct DatabaseConfig {
     std::size_t row;
 };
 
+template <typename OpenConnection>
+SQLHDBC connect_to_endpoint(const std::string& expected, OpenConnection open) {
+    // The driver uses round-robin selection even when load-aware routing is disabled.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SQLHDBC connection = open();
+        SQLCHAR server[1024] = {};
+        const SQLRETURN result = SQLGetInfo(connection, SQL_SERVER_NAME, server,
+                                            sizeof(server), nullptr);
+        if (result == SQL_SUCCESS &&
+            std::string(reinterpret_cast<const char*>(server)) == expected) {
+            return connection;
+        }
+        SQLDisconnect(connection);
+        SQLFreeHandle(SQL_HANDLE_DBC, connection);
+        if (result != SQL_SUCCESS) {
+            throw std::runtime_error("cannot determine selected OJP endpoint");
+        }
+    }
+    throw std::runtime_error("cannot connect to the OJP endpoint selected for failure");
+}
+
 inline const char* scalar_query(const DatabaseConfig& config) {
     if (config.url.rfind("jdbc:oracle:", 0) == 0) {
         return "SELECT 1 FROM DUAL";

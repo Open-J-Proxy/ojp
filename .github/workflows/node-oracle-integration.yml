@@ -69,12 +69,9 @@ jobs:
 
       - name: Download Oracle JDBC driver
         run: |
-          mkdir -p ojp-libs
-          mvn -q dependency:copy \
-            -Dartifact=com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
-            -DoutputDirectory=ojp-libs \
-            -Dmdep.stripVersion=false
-          test -s ojp-libs/ojdbc11-23.8.0.25.04.jar
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=oracle -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+          test -s ojp-libs/oracle.jar
 
       - name: Grant Oracle XA permissions to the integration user
         env:

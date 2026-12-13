@@ -443,5 +443,13 @@ class ProbeTest(unittest.TestCase):
             server.server_close()
 
 
+class ReleaseWorkflowTest(unittest.TestCase):
+    def test_should_use_central_directly_for_release(self):
+        release = (DIRECTORY.parents[2] / ".github" / "workflows" / "release.yml").read_text()
+        self.assertNotIn("./.github/actions/setup-maven-mirror", release)
+        self.assertIn("server-id: central", release)
+        self.assertIn("./mvnw --batch-mode deploy", release)
+
+
 if __name__ == "__main__":
     unittest.main()

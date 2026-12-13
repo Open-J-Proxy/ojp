@@ -158,11 +158,12 @@ and add the following **Repository secrets**:
 
 ### Optional Maven Central cache
 
-CI and release jobs can use the private Maven Central mirror at
+CI jobs can use the private Maven Central mirror at
 `https://maven-cache.openjproxy.org/central`. Configure the repository Actions
 secrets `MAVEN_CACHE_USER` and `MAVEN_CACHE_TOKEN` for HTTP Basic authentication.
-The mirror only replaces Maven repository `central`; publishing credentials,
-other repositories, signing and existing Maven dependency caches are unchanged.
+The mirror only replaces Maven repository `central`; other repositories and
+existing Maven dependency caches are unchanged. The release workflow does not
+use the mirror: dependency resolution and publishing use Maven Central as before.
 
 Only push or manually dispatched runs on `main` or an `lts/*` branch use the
 mirror. Pull requests, including fork pull requests, use Maven Central directly

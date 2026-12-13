@@ -55,16 +55,12 @@ jobs:
           cmake --build ojp-client-cpp-odbc/build --parallel 2
       - name: Download JDBC driver
         run: |
-          mkdir -p ojp-libs
           case "$DATABASE" in
-            oracle)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/oracle/database/jdbc/ojdbc11/23.8.0.25.04/ojdbc11-23.8.0.25.04.jar -o ojp-libs/oracle.jar ;;
-            db2)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2.jar ;;
-            cockroachdb)
-              curl -fsSL https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar -o ojp-libs/postgresql.jar ;;
+            oracle|db2|cockroachdb) ;;
             *) echo "Unsupported database: $DATABASE" >&2; exit 1 ;;
           esac
+          ./mvnw --batch-mode -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database="$DATABASE" process-resources
       - name: Start database
         run: |
           name="ojp-odbc-$DATABASE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

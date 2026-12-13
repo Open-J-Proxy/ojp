@@ -706,6 +706,16 @@ records cannot hide it.
 Start OJP using Java 25 and UTC, with each database reachable at the address in
 its CSV fixture. SQL Server must have `defaultdb` and a `testuser` login with
 database-owner permissions, as in the JDBC integration-test container setup.
+To copy just the Oracle, DB2, or CockroachDB JDBC driver using Maven's configured
+repositories and credentials, run from the repository root:
+
+```sh
+./mvnw -f scripts/odbc-jdbc-drivers/pom.xml \
+  -Dodbc.database=oracle process-resources
+```
+
+Replace `oracle` with `db2` or `cockroachdb` as needed. The selected driver is
+copied to `ojp-libs/` for external loading; it is not included in the server JAR.
 For L10, both OJP servers must require trusted client certificates, including
 after supervisor restarts. Generate disposable credentials with the same
 fixture used by the [JDBC mTLS test](../ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/MtlsIntegrationTest.java).

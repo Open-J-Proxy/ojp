@@ -47,6 +47,18 @@ if bash "$repo_root/scripts/mvn-with-rate-limit-retry.sh" test > "$test_dir/outp
 fi
 [[ $(cat "$COUNT_FILE") == 1 ]]
 
+ln -s "$test_dir/mvn" "$test_dir/protoc-gen-dart"
+export PATH="$test_dir:$PATH" FAILURES=1
+for module in ojp-client-dart-drift ojp-client-go-database-sql ojp-client-php-pdo ojp-client-ruby-dbi; do
+    rm "$COUNT_FILE" "$ARGS_FILE"
+    if bash "$repo_root/$module/generate-proto.sh" --check > "$test_dir/output" 2>&1; then
+        echo "Expected $module generation to report Maven failure" >&2
+        exit 1
+    fi
+    [[ $(cat "$COUNT_FILE") == 1 ]]
+    grep -Fq -- "-f $repo_root/pom.xml -pl ojp-grpc-commons generate-sources" "$ARGS_FILE"
+done
+
 if MVN_RATE_LIMIT_ATTEMPTS=0 bash "$repo_root/scripts/mvn-with-rate-limit-retry.sh" test > "$test_dir/output" 2>&1; then
     echo "Expected invalid attempt count to fail" >&2
     exit 1

@@ -16,6 +16,10 @@ esac
 results="$root/ojp-odbc-integration/target/odbc-results"
 libs="$root/ojp-odbc-integration/target/ojp-libs/$database"
 mkdir -p "$results"
+for db in "${databases[@]}"; do
+    rm -f "$results/$db-l1-l7.xml" "$results/$db-l8.xml" "$results/$db-l9-l10.xml" \
+        "$results/$db-server-1.log" "$results/$db-server-2.log"
+done
 jar=$(find "$root/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' \
     ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
 if [[ -z "$jar" || ! -d "$libs" ]]; then
@@ -68,8 +72,6 @@ run_database() (
         containers+=("$id")
         docker start "$id" >/dev/null
     }
-
-    rm -f "$results/$db-l1-l7.xml" "$results/$db-l8.xml" "$results/$db-l9-l10.xml"
 
     if [[ "$db" != h2 ]]; then
         docker info >/dev/null

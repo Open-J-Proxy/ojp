@@ -653,6 +653,9 @@ From the repository root, on Linux:
 # One database
 ./mvnw verify -Podbc-integration-tests -Dodbc.database=oracle
 ./mvnw verify -Podbc-integration-tests -Dodbc.database=postgresql
+# CI-style run: build only the server reactor and skip its Java tests
+./mvnw verify -Podbc-integration-tests -Dodbc.database=h2 \
+  -pl ojp-odbc-integration -am -DskipTests
 ```
 
 Selections are `all` (the default), `h2`, `postgresql`, `mariadb`, `mysql`,
@@ -673,9 +676,12 @@ utilities. On Ubuntu install `golang-github-gogo-googleapis-dev`,
 `/usr/share/gocode/src/github.com/gogo/googleapis` and can be overridden with
 `-Dodbc.googleapis.proto=/path/to/googleapis`. The automated provisioning
 runner is Linux-only; native build instructions above also cover other platforms.
-All selections other than H2 require a working Docker daemon and permission to
-run containers. DB2 additionally requires privileged containers. Use disposable
-test infrastructure; these images use public test-only credentials.
+The native H2 suite does not require Docker, but the full root `verify` command
+also runs Java reactor tests, some of which use Docker. The CI-style command above
+skips those Java tests, not the native tests. All other ODBC selections require a
+working Docker daemon and permission to run containers. DB2 additionally requires
+privileged containers. Use disposable test infrastructure; these images use public
+test-only credentials.
 
 Ports 1059, 1060, 9159 and 9160 must be free, as must the selected database
 ports (PostgreSQL 5432, MySQL/MariaDB 3306 and 3307, SQL Server 1433, Oracle

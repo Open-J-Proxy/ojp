@@ -289,6 +289,10 @@ int run_connection(const DatabaseConfig& config,
                    const std::vector<std::string>& endpoints,
                    const std::string& pid_file,
                    char** argv) {
+    const auto stage = [&config](const char* name) {
+        std::cout << ojp::test::backend_label(config.url) << " L9 stage: "
+                  << name << '\n' << std::flush;
+    };
     const std::string table = "ojp_cpp_pg_l9_" + random_suffix();
     SQLHENV environment = SQL_NULL_HENV;
     SQLHDBC xa_connection = SQL_NULL_HDBC;
@@ -307,8 +311,11 @@ int run_connection(const DatabaseConfig& config,
                                       reinterpret_cast<SQLPOINTER>(SQL_OV_ODBC3), SQL_IS_INTEGER),
                         "SQLSetEnvAttr", SQL_HANDLE_ENV, environment);
 
+        stage("open XA connection");
         xa_connection = open_connection(environment, config, endpoints.front(), true);
+        stage("open second XA connection");
         same_rm_connection = open_connection(environment, config, endpoints.front(), true);
+        stage("open regular connection");
         regular_connection = open_connection(environment, config, endpoints.back(), false);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, xa_connection,
                                        reinterpret_cast<SQLHANDLE*>(&xa_statement)),
@@ -316,6 +323,7 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, regular_connection,
                                        reinterpret_cast<SQLHANDLE*>(&regular_statement)),
                         "SQLAllocHandle(regular statement)", SQL_HANDLE_DBC, regular_connection);
+        stage("create table");
         execute_direct(regular_statement, "CREATE TABLE " + table +
                                            " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
@@ -328,6 +336,7 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("OJP XA connections must have autocommit disabled");
         }
 
+        stage("compare XA resources");
         driver_module = dlopen(argv[5], RTLD_NOW | RTLD_LOCAL);
         if (driver_module == nullptr) {
             throw std::runtime_error(std::string("cannot load OJP driver XA API: ") + dlerror());
@@ -348,14 +357,18 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("XA resources returned an unexpected resource-manager identity");
         }
 
+        stage("start two-phase transaction");
         const OjpXid two_phase_xid = xid_for(table + "_two_phase", "branch-1");
         require_success(xa.start(xa_connection, &two_phase_xid, OJP_XA_TMNOFLAGS),
                         "OjpXAStart(two-phase)", SQL_HANDLE_DBC, xa_connection);
+        stage("insert two-phase row");
         execute_direct(xa_statement, "INSERT INTO " + table +
                                      " VALUES (1, 'two-phase')");
+        stage("end two-phase transaction");
         require_success(xa.end(xa_connection, &two_phase_xid, OJP_XA_TMSUCCESS),
                         "OjpXAEnd(two-phase)", SQL_HANDLE_DBC, xa_connection);
         SQLINTEGER prepare_result = -1;
+        stage("prepare two-phase transaction");
         require_success(xa.prepare(xa_connection, &two_phase_xid, &prepare_result),
                         "OjpXAPrepare", SQL_HANDLE_DBC, xa_connection);
         if (prepare_result != OJP_XA_XA_OK && prepare_result != OJP_XA_XA_RDONLY) {
@@ -363,9 +376,13 @@ int run_connection(const DatabaseConfig& config,
         }
         OjpXid recovered_xids[16]{};
         SQLSMALLINT recovered_count = 0;
-        require_success(xa.recover(xa_connection, OJP_XA_TMSTARTRSCAN,
+        // DB2 may leave a branch prepared if its own XA resource scans recovery.
+        SQLHDBC recovery_connection = config.url.rfind("jdbc:db2:", 0) == 0
+            ? same_rm_connection : xa_connection;
+        stage("scan prepared transactions");
+        require_success(xa.recover(recovery_connection, OJP_XA_TMSTARTRSCAN,
                                    recovered_xids, 16, &recovered_count),
-                        "OjpXARecover(start scan)", SQL_HANDLE_DBC, xa_connection);
+                        "OjpXARecover(start scan)", SQL_HANDLE_DBC, recovery_connection);
         if (prepare_result == OJP_XA_XA_OK &&
             std::none_of(recovered_xids, recovered_xids + recovered_count,
                          [&two_phase_xid](const OjpXid& recovered) {
@@ -373,17 +390,35 @@ int run_connection(const DatabaseConfig& config,
                          })) {
             throw std::runtime_error("XA recovery scan did not return the prepared XID");
         }
-        require_success(xa.recover(xa_connection, OJP_XA_TMENDRSCAN,
+        stage("end recovery scan");
+        require_success(xa.recover(recovery_connection, OJP_XA_TMENDRSCAN,
                                    recovered_xids, 16, &recovered_count),
-                        "OjpXARecover(end scan)", SQL_HANDLE_DBC, xa_connection);
+                        "OjpXARecover(end scan)", SQL_HANDLE_DBC, recovery_connection);
         if (prepare_result == OJP_XA_XA_OK) {
+            stage("commit two-phase transaction");
             require_success(xa.commit(xa_connection, &two_phase_xid, SQL_FALSE),
                             "OjpXACommit(two-phase)", SQL_HANDLE_DBC, xa_connection);
         }
+        if (recovery_connection != xa_connection) {
+            stage("verify committed branch is no longer prepared");
+            require_success(xa.recover(recovery_connection, OJP_XA_TMSTARTRSCAN,
+                                       recovered_xids, 16, &recovered_count),
+                            "OjpXARecover(after commit)", SQL_HANDLE_DBC, recovery_connection);
+            const bool still_prepared = std::any_of(recovered_xids, recovered_xids + recovered_count,
+                [&two_phase_xid](const OjpXid& recovered) { return same_xid(two_phase_xid, recovered); });
+            require_success(xa.recover(recovery_connection, OJP_XA_TMENDRSCAN,
+                                       recovered_xids, 16, &recovered_count),
+                            "OjpXARecover(end scan)", SQL_HANDLE_DBC, recovery_connection);
+            if (still_prepared) {
+                throw std::runtime_error("committed XA branch remains prepared");
+            }
+        }
+        stage("verify two-phase commit");
         if (row_count(regular_statement, table, 1) != 1) {
             throw std::runtime_error("two-phase XA commit did not persist the inserted row");
         }
 
+        stage("verify rollback");
         const OjpXid rollback_xid = xid_for(table + "_rollback", "branch-2");
         require_success(xa.start(xa_connection, &rollback_xid, OJP_XA_TMNOFLAGS),
                         "OjpXAStart(rollback)", SQL_HANDLE_DBC, xa_connection);
@@ -397,6 +432,7 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("XA rollback left the inserted row visible");
         }
 
+        stage("verify one-phase commit");
         const OjpXid one_phase_xid = xid_for(table + "_one_phase", "branch-3");
         require_success(xa.start(xa_connection, &one_phase_xid, OJP_XA_TMNOFLAGS),
                         "OjpXAStart(one-phase)", SQL_HANDLE_DBC, xa_connection);
@@ -410,6 +446,7 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("one-phase XA commit did not persist the inserted row");
         }
 
+        stage("verify XA timeout and forget");
         SQLSMALLINT timeout_set = SQL_FALSE;
         require_success(xa.set_timeout(xa_connection, 30, &timeout_set),
                         "OjpXASetTransactionTimeout", SQL_HANDLE_DBC, xa_connection);
@@ -436,6 +473,7 @@ int run_connection(const DatabaseConfig& config,
             throw std::runtime_error("OjpXAForget returned an unexpected status");
         }
 
+        stage("verify XA server affinity");
         const OjpXid unavailable_branch = xid_for(table + "_unavailable", "branch-4");
         require_success(xa.start(xa_connection, &unavailable_branch, OJP_XA_TMNOFLAGS),
                         "OjpXAStart(unavailable server)", SQL_HANDLE_DBC, xa_connection);
@@ -456,6 +494,7 @@ int run_connection(const DatabaseConfig& config,
         }
         verify_endpoint_available(regular_statement, config);
 
+        stage("drop table and close connections");
         execute_direct(regular_statement, "DROP TABLE " + table);
         table_created = false;
         require_success(SQLFreeHandle(SQL_HANDLE_STMT, xa_statement),
@@ -473,6 +512,7 @@ int run_connection(const DatabaseConfig& config,
         dlclose(driver_module);
         driver_module = nullptr;
     } catch (...) {
+        stage("cleanup after failure");
         if (table_created && regular_statement != SQL_NULL_HSTMT) {
             const std::string drop = "DROP TABLE IF EXISTS " + table;
             SQLExecDirect(regular_statement, sql_text(drop), SQL_NTS);
@@ -494,6 +534,7 @@ int run_connection(const DatabaseConfig& config,
         }
         throw;
     }
+    stage("wait for server restart");
     ojp::test::wait_for_restart(pid_file, stopped_process_id,
         "DRIVER={OJP};SERVER=" + brace_value(endpoints.front()) +
         ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +

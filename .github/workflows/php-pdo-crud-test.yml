@@ -40,6 +40,20 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
+      - name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
       - name: Build and install shared protocol module
         run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
 

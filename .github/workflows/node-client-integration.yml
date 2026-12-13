@@ -35,6 +35,22 @@ jobs:
           java-version: '25'
           cache: maven
 
+      - &setup-maven-mirror-trusted
+        name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
+      - &setup-maven-mirror-direct
+        name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
@@ -129,18 +145,23 @@ jobs:
     needs: [detect-changes, h2-integration]
     if: needs.detect-changes.outputs.node == 'true'
     uses: ./.github/workflows/node-oracle-integration.yml
+    secrets: &maven-mirror-secrets
+      MAVEN_CACHE_USER: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+      MAVEN_CACHE_TOKEN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
 
   db2-integration:
     name: DB2 integration
     needs: [detect-changes, h2-integration]
     if: needs.detect-changes.outputs.node == 'true'
     uses: ./.github/workflows/node-db2-integration.yml
+    secrets: *maven-mirror-secrets
 
   cockroachdb-integration:
     name: CockroachDB integration
     needs: [detect-changes, h2-integration]
     if: needs.detect-changes.outputs.node == 'true'
     uses: ./.github/workflows/node-cockroachdb-integration.yml
+    secrets: *maven-mirror-secrets
 
   integration:
     name: ${{ matrix.database }} integration
@@ -189,6 +210,9 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
 
       - uses: actions/setup-node@v5
         with:

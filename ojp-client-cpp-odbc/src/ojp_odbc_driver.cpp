@@ -5577,7 +5577,7 @@ SQLRETURN get_sql_info_text(ConnectionHandle* connection, HandleBase* handle,
             *text = current_catalog_from_url(connection->url);
             return SQL_SUCCESS;
         case SQL_DRIVER_NAME: *text = "libojp_odbc"; return SQL_SUCCESS;
-        case SQL_DRIVER_VER: *text = "00.01.0000"; return SQL_SUCCESS;
+        case SQL_DRIVER_VER: *text = OJP_ODBC_DRIVER_VERSION; return SQL_SUCCESS;
         case SQL_DRIVER_ODBC_VER:
         case SQL_ODBC_VER: *text = "03.80"; return SQL_SUCCESS;
         case SQL_DBMS_NAME:

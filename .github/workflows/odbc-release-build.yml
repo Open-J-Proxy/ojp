@@ -1,0 +1,155 @@
+name: ODBC release archives
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: OJP release version
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/odbc-release-build.yml'
+      - '.github/workflows/release.yml'
+      - 'ojp-client-cpp-odbc/**'
+      - 'ojp-grpc-contract/proto/**'
+      - 'scripts/odbc-release-plan.py'
+      - 'scripts/package-odbc-release.py'
+      - 'scripts/checksum-odbc-release.py'
+      - 'scripts/test*odbc-release*.py'
+
+permissions:
+  contents: read
+
+jobs:
+  packaging-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          python3 scripts/test-odbc-release-plan.py
+          python3 scripts/test-package-odbc-release.py
+          python3 scripts/test-checksum-odbc-release.py
+
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04, triplet: x64-linux }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, triplet: arm64-linux }
+          - { platform: macos-x86_64, runner: macos-15-intel, triplet: x64-osx }
+          - { platform: macos-arm64, runner: macos-15, triplet: arm64-osx }
+          - { platform: windows-x64, runner: windows-2022, triplet: x64-windows-static, arch: x64 }
+          - { platform: windows-x86, runner: windows-2022, triplet: x86-windows-static, arch: x86 }
+    env:
+      OJP_RELEASE_VERSION: ${{ inputs.version || '1.2.0-PR1' }}
+      TRIPLET: ${{ matrix.triplet }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: microsoft/vcpkg
+          ref: 0170365f2ac2048e9ef5ab5faffa4064d803867d
+          path: .release-deps/vcpkg
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: googleapis/googleapis
+          ref: 6567f8c52f3efe3d02fa971c9233c2a0c7fca190
+          path: .release-deps/googleapis
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch }}
+      - name: Install Linux ODBC headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unixodbc-dev ninja-build
+      - name: Install macOS ODBC headers
+        if: runner.os == 'macOS'
+        run: brew install unixodbc ninja
+      - name: Build pinned dependencies
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE '.release-deps/vcpkg'
+          if ($env:RUNNER_OS -eq 'Windows') {
+            & "$root/bootstrap-vcpkg.bat" -disableMetrics
+            $vcpkg = "$root/vcpkg.exe"
+          } else {
+            & "$root/bootstrap-vcpkg.sh" -disableMetrics
+            $vcpkg = "$root/vcpkg"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $vcpkg install "grpc:$env:TRIPLET" "protobuf:$env:TRIPLET"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure and build driver
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE '.release-deps/vcpkg'
+          $googleapis = Join-Path $env:GITHUB_WORKSPACE '.release-deps/googleapis'
+          $args = @(
+            '-S', 'ojp-client-cpp-odbc', '-B', 'odbc-release-build', '-G', 'Ninja',
+            '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF',
+            '-DOJP_ODBC_RELEASE_SMOKE_TEST=ON', '-DOJP_ODBC_REQUIRE_ODBCINST=ON',
+            "-DOJP_ODBC_RELEASE_VERSION=$env:OJP_RELEASE_VERSION",
+            "-DGOOGLEAPIS_PROTO_DIR=$googleapis",
+            "-DCMAKE_TOOLCHAIN_FILE=$root/scripts/buildsystems/vcpkg.cmake",
+            "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET"
+          )
+          if ($env:RUNNER_OS -eq 'macOS') {
+            $odbc = brew --prefix unixodbc
+            $args += "-DODBC_INCLUDE_DIR=$odbc/include", "-DODBC_LIBRARY=$odbc/lib/libodbc.dylib",
+                     "-DCMAKE_PREFIX_PATH=$odbc"
+          }
+          cmake @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $targets = @('ojp_odbc', 'ojp_odbc_release_smoke')
+          if ($env:RUNNER_OS -eq 'Windows') { $targets += 'ojp_odbc_setup' }
+          cmake --build odbc-release-build --parallel 2 --target @targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vcpkg = if ($env:RUNNER_OS -eq 'Windows') { "$root/vcpkg.exe" } else { "$root/vcpkg" }
+          & $vcpkg list | Out-File -Encoding utf8 odbc-release-build/vcpkg-dependencies.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package
+        shell: pwsh
+        run: |
+          python scripts/package-odbc-release.py --version "$env:OJP_RELEASE_VERSION" `
+            --platform "$env:PLATFORM" --build odbc-release-build `
+            --vcpkg-installed ".release-deps/vcpkg/installed/$env:TRIPLET" `
+            --googleapis .release-deps/googleapis --output dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test packaged driver
+        shell: pwsh
+        run: |
+          $name = "ojp-odbc-$env:OJP_RELEASE_VERSION-$env:PLATFORM"
+          if ($env:RUNNER_OS -eq 'Windows') {
+            Expand-Archive "dist/$name.zip" -DestinationPath extracted
+            Copy-Item odbc-release-build/ojp_odbc_release_smoke.exe "extracted/$name/"
+            & "./extracted/$name/ojp_odbc_release_smoke.exe"
+          } else {
+            New-Item -ItemType Directory extracted | Out-Null
+            tar -xzf "dist/$name.tar.gz" -C extracted
+            $env:LD_LIBRARY_PATH = (Resolve-Path "extracted/$name").Path
+            $env:DYLD_LIBRARY_PATH = $env:LD_LIBRARY_PATH
+            & ./odbc-release-build/ojp_odbc_release_smoke
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: odbc-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

@@ -2,6 +2,9 @@
 
 **Status:** 📋 Draft (October 2026)
 
+This is a historical analysis. For the current release process and platform
+status, see [Releasing ODBC](../../ojp-client-cpp-odbc/RELEASING.md).
+
 ## Executive Summary
 
 **Question:** Users must currently clone the repository and compile

@@ -68,6 +68,7 @@
 #   DOCKERHUB_USER      Docker Hub username (currently: rrobetti)
 #   DOCKERHUB_TOKEN     Docker Hub access token (Settings → Security → Access Tokens)
 #   RELEASE_TOKEN       PAT with repo+workflow scope (required to push workflow file changes)
+#   ODBC_RELEASES_TOKEN Fine-grained PAT with Contents:write on ojp-odbc-releases (only when Include ODBC release is selected)
 #
 # HOW TO TRIGGER
 # --------------
@@ -75,6 +76,8 @@
 #   Check "Dry run" to validate the version calculation and build without publishing.
 #   Check "Skip Maven Central deployment" to continue the release without publishing
 #   to Maven Central; Docker Hub publishing and the remaining release steps still run.
+#   Check "Include ODBC release" to call the separate ODBC release workflow with
+#   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #
@@ -95,6 +98,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      include_odbc:
+        description: 'Also publish ODBC binaries for the same release version'
+        required: false
+        default: 'false'
+        type: boolean
       release_version:
         description: 'Optional release version override (e.g. 1.2.0, 2.0.0). Leave blank to auto-derive from the current pom SNAPSHOT version.'
         required: false
@@ -102,9 +110,53 @@ on:
         type: string
 
 jobs:
+  plan-odbc:
+    name: Validate optional ODBC release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate ODBC version and publishing access when requested
+        id: plan
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          INCLUDE_ODBC: ${{ inputs.include_odbc }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ODBC_RELEASES_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          if [[ -z "$version" ]]; then
+            current=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").getroot().findtext("{http://maven.apache.org/POM/4.0.0}version"))')
+            version="${current%-SNAPSHOT}"
+          fi
+          if [[ "$INCLUDE_ODBC" == "true" ]]; then
+            python3 scripts/odbc-release-plan.py --version "$version" > "$RUNNER_TEMP/odbc-plan.json"
+            python3 -c '
+          import json, os, sys
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "odbc-plan.json"), encoding="utf-8") as plan_file:
+              plan = json.load(plan_file)
+          if not plan["enabled"]:
+              sys.exit("ODBC archives are only available for major and feature releases (X.Y.0)")
+          '
+            if [[ "$DRY_RUN" != "true" && -z "$ODBC_RELEASES_TOKEN" ]]; then
+              echo "::error::Set ODBC_RELEASES_TOKEN before enabling Include ODBC release."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   release:
     name: Release OJP
+    needs: plan-odbc
     runs-on: ubuntu-latest
+    outputs:
+      release_version: ${{ steps.versions.outputs.release }}
     # Requires manual approval by rrobetti before the job starts.
     # Configure the "release" environment in repository Settings → Environments
     # with rrobetti as a required reviewer.
@@ -342,6 +394,17 @@ jobs:
           echo "branch=${BRANCH}"              >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "is_lts=${LTS_BRANCH}"          >> "$GITHUB_OUTPUT"
+
+      - name: Verify ODBC release version
+        if: ${{ inputs.include_odbc == true }}
+        env:
+          PLANNED_VERSION: ${{ needs.plan-odbc.outputs.version }}
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
+            echo "::error::ODBC and Maven release versions differ; nothing will be published."
+            exit 1
+          fi
 
       # -----------------------------------------------------------------------
       # 6. Set release version in all pom.xml files
@@ -588,6 +651,19 @@ jobs:
           echo "| Previous version | \`${{ steps.versions.outputs.current }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Released version | \`${{ steps.versions.outputs.release }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ODBC release requested | \`${{ inputs.include_odbc }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Maven Central:** https://central.sonatype.com/search?q=org.openjproxy" >> "$GITHUB_STEP_SUMMARY"
           echo "**Docker Hub:** https://hub.docker.com/r/rrobetti/ojp" >> "$GITHUB_STEP_SUMMARY"
+
+  release-odbc:
+    name: Release ODBC
+    needs: [plan-odbc, release]
+    if: ${{ inputs.include_odbc == true }}
+    uses: ./.github/workflows/release-odbc.yml
+    with:
+      version: ${{ needs.release.outputs.release_version }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit
+    permissions:
+      contents: read

@@ -768,7 +768,7 @@ An ODBC bridge is a **different route**: an existing language wrapper loads the 
 
 The driver currently exports ANSI functions only, not `SQLDriverConnectW`, `SQLPrepareW`, or other `W` entry points. It lacks `SQLGetStmtAttr`, `SQLMoreResults`, `SQLColAttribute`, `SQLTables`, and `SQLColumns`; `SQLGetInfo` supports only a subset of capability requests. Even `SQLSetStmtAttr` accepts only a single-row fetch array, not general statement options. Many wrappers call these functions during connection initialization or fetch setup, so **successful C++ tests do not guarantee any wrapper below works**.
 
-Use the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements), register `OJP`, and match application/driver/Driver Manager bitness. No prebuilt OJP ODBC binaries are currently published. Prefer DSN-less `SQLDriverConnect`; the driver's `SQLConnect` implementation rejects DSN-only use.
+Build using the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements), or use an ODBC archive if available in the matching [release](../../ojp-client-cpp-odbc/RELEASING.md). Register `OJP` and match application/driver/Driver Manager bitness.
 
 The C++ README documents the portable CMake/Ninja `release` preset, optional installation to a user-chosen prefix, per-OS registration, and the [ODBC compatibility table](../../ojp-client-cpp-odbc/README.md#using-other-languages-through-odbc). The preset disables integration tests; building the shared library is not an integration-test result.
 

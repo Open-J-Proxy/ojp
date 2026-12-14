@@ -1,33 +1,63 @@
 # Releasing ODBC
 
-The existing **Release to Maven Central & Docker Hub** workflow can also
-publish ODBC archives to the same GitHub Release. ODBC uses the exact server
-and JDBC release version, including qualifiers such as `-RC1`.
+ODBC binaries are published to the separate
+[ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases),
+using the same version as the Java release, including qualifiers such as
+`-RC1`. The **Release ODBC** workflow can be run on its own or called by the
+**Release to Maven Central & Docker Hub** workflow.
 
 ## Choosing a release
 
-| Version | ODBC by default |
+| Version | ODBC release |
 |---|---|
 | `2.0.0` | Yes: major release |
 | `1.2.0` or `1.2.0-RC1` | Yes: feature release or its preview |
 | `1.2.1` or `1.2.1-RC1` | No: patch release or its preview |
 
 OJP calls a feature release a *minor* version in
-[its version policy](../documents/VERSIONING.md). Check **Skip ODBC archives
-for this release** to disable ODBC for an eligible version. This does not
-change the Maven or Docker release. Patch releases never publish ODBC.
+[its version policy](../documents/VERSIONING.md). Patch versions are not
+eligible for ODBC archives.
 
-Select **Dry run** to build and check the archives without publishing them.
-For example:
+To publish ODBC with a Java/server release, select **Include ODBC release** in
+the main release workflow. It passes the exact version calculated for the Java
+artifacts. Select **Dry run** there to build and verify ODBC without publishing.
+The Java/server release completes first. If ODBC publishing then fails, rerun
+**Release ODBC** for that version; the Java artifacts will not be published a
+second time.
+
+To publish ODBC separately, run **Actions → Release ODBC → Run workflow** and
+provide the release version. Select **Dry run** to build and verify the
+archives without publishing. For example:
 
 ```bash
-gh workflow run release.yml -f release_version=2.0.0 -f dry_run=true
-gh workflow run release.yml -f release_version=2.0.0 -f dry_run=true -f skip_odbc=true
+gh workflow run release-odbc.yml -f version=2.0.0 -f dry_run=true
 ```
 
-ODBC builds run before Maven or Docker publication. A failed platform build,
-missing archive or mismatched version stops the release. A dry run still needs
-the normal release workflow's build prerequisites and permissions.
+Only `rrobetti` can start the workflow, and the `release` environment may
+require approval before publishing. A failed platform build, missing archive
+or mismatched version prevents publication.
+
+## Publishing access setup
+
+The workflow needs a credential that can create releases and upload assets to
+`Open-J-Proxy/ojp-odbc-releases`:
+
+1. Initialize the destination repository with a README and a default branch.
+   The workflow creates version tags/releases there; no release needs to be
+   created manually.
+2. Create a fine-grained personal access token owned by `rrobetti`, with
+   resource owner **Open-J-Proxy**, repository access limited to
+   `ojp-odbc-releases`, and **Contents: Read and write** permission. This
+   permission is used by GitHub's Releases API to create releases and upload
+   their assets. If organization policy requires approval for fine-grained
+   tokens, approve it before use.
+3. In the **ojp** repository, open **Settings → Secrets and variables →
+   Actions → New repository secret**. Name it `ODBC_RELEASES_TOKEN` and paste
+   the token value. Do not put the token in workflow inputs or commit it.
+
+The ODBC workflow uses this token only for the destination repository. Dry
+runs do not require it. The main release's existing `RELEASE_TOKEN` does not
+grant access to this separate repository and is not used for ODBC publishing.
 
 ## What is published
 
@@ -56,10 +86,12 @@ every ODBC application.
 
 ## Download and install
 
-If the matching [GitHub Release](https://github.com/Open-J-Proxy/ojp/releases)
-contains ODBC assets, download the archive for your OS and your
+Download the archive from the
+[ODBC releases page](https://github.com/Open-J-Proxy/ojp-odbc-releases/releases)
+for your OS and your
 **application's** architecture, along with `SHA256SUMS`. Older releases and
-releases where ODBC was skipped do not have these assets. For example, on Linux:
+versions that are not major or feature releases do not have ODBC assets. For
+example, on Linux:
 
 ```bash
 grep 'ojp-odbc-1.2.0-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
@@ -82,9 +114,7 @@ Keep the extracted library at the registered path.
 
 ## If upload fails
 
-The GitHub Release is created before its assets are attached. If an upload
-fails, Maven and Docker may already be published. Do not rerun the whole
-release blindly: download the six `odbc-*` artifacts from the same Actions run
-while they are retained, regenerate `SHA256SUMS` using
-`scripts/checksum-odbc-release.py`, and attach the archives and checksum file
-to the existing release after verifying the version.
+If the destination release exists but an asset upload failed, rerun **Release
+ODBC** for the same version. The workflow verifies the complete archive set
+and replaces same-named assets on the existing release. This does not rerun
+the Maven or Docker release.

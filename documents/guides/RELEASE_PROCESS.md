@@ -56,6 +56,11 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
+ODBC releases use the same version as the server and JDBC driver. Under the
+[versioning policy](../VERSIONING.md), major and feature releases have a
+zero patch number (for example `2.0.0` and `1.2.0`); patch releases such as
+`1.2.1` are bug-fix releases. ODBC publication can be disabled for a release.
+
 The workflow builds Slim and Full from the same server artifact and validates
 both before publishing to Docker Hub. The unsuffixed version and `-slim` tags
 refer to Slim; `-full` refers to Full. Only non-LTS GA releases move `latest`,

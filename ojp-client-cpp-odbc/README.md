@@ -48,6 +48,9 @@ Level definitions: [client implementation levels](../documents/multi-language-cl
 - The full OJP source tree: the build also reads
   `ojp-grpc-contract/proto/StatementService.proto`
 
+For prebuilt preview archives and release instructions, see
+[Releasing ODBC](RELEASING.md).
+
 **CMake is the cross-platform build tool**, rather than Maven or a separate
 shell script for each OS. The checked-in `release` preset runs the same
 configure/build steps from Bash, PowerShell, or a Windows developer terminal.

@@ -95,6 +95,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      skip_odbc:
+        description: 'Skip ODBC archives for this release'
+        required: false
+        default: 'false'
+        type: boolean
       release_version:
         description: 'Optional release version override (e.g. 1.2.0, 2.0.0). Leave blank to auto-derive from the current pom SNAPSHOT version.'
         required: false
@@ -102,8 +107,42 @@ on:
         type: string
 
 jobs:
+  plan-odbc:
+    name: Plan ODBC release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      enabled: ${{ steps.plan.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Determine ODBC release eligibility
+        id: plan
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SKIP_ODBC: ${{ inputs.skip_odbc }}
+        run: |
+          set -euo pipefail
+          args=(--version "$RELEASE_VERSION")
+          if [[ "$SKIP_ODBC" == "true" ]]; then args+=(--skip); fi
+          python3 scripts/odbc-release-plan.py "${args[@]}" > "$RUNNER_TEMP/odbc-plan.json"
+          python3 -c 'import json, os; p=json.load(open(os.environ["RUNNER_TEMP"] + "/odbc-plan.json")); print("version=" + p["version"]); print("enabled=" + str(p["enabled"]).lower())' >> "$GITHUB_OUTPUT"
+
+  build-odbc:
+    name: Build ODBC archives
+    needs: plan-odbc
+    if: ${{ needs.plan-odbc.outputs.enabled == 'true' }}
+    uses: ./.github/workflows/odbc-release-build.yml
+    with:
+      version: ${{ needs.plan-odbc.outputs.version }}
+    permissions:
+      contents: read
+
   release:
     name: Release OJP
+    needs: [plan-odbc, build-odbc]
+    if: ${{ !cancelled() && needs.plan-odbc.result == 'success' && (needs.build-odbc.result == 'success' || needs.build-odbc.result == 'skipped') }}
     runs-on: ubuntu-latest
     # Requires manual approval by rrobetti before the job starts.
     # Configure the "release" environment in repository Settings → Environments
@@ -343,6 +382,30 @@ jobs:
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "is_lts=${LTS_BRANCH}"          >> "$GITHUB_OUTPUT"
 
+      - name: Check planned ODBC version
+        env:
+          PLANNED_VERSION: ${{ needs.plan-odbc.outputs.version }}
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
+            echo "::error::ODBC and Maven release versions differ; nothing will be published."
+            exit 1
+          fi
+
+      - name: Download ODBC archives
+        if: ${{ needs.plan-odbc.outputs.enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: odbc-*
+          path: ${{ runner.temp }}/odbc-release
+          merge-multiple: true
+
+      - name: Verify ODBC archive set and checksums
+        if: ${{ needs.plan-odbc.outputs.enabled == 'true' }}
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: python3 scripts/checksum-odbc-release.py --version "$RELEASE_VERSION" --directory "$RUNNER_TEMP/odbc-release"
+
       # -----------------------------------------------------------------------
       # 6. Set release version in all pom.xml files
       # -----------------------------------------------------------------------
@@ -570,6 +633,12 @@ jobs:
               make_latest: (isPrerelease || isLts) ? 'false' : 'true',
             });
 
+      - name: Upload ODBC archives to GitHub Release
+        if: ${{ inputs.dry_run == false && needs.plan-odbc.outputs.enabled == 'true' }}
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: gh release upload "v${RELEASE_VERSION}" "$RUNNER_TEMP"/odbc-release/*
+
       # -----------------------------------------------------------------------
       # Summary
       # -----------------------------------------------------------------------
@@ -588,6 +657,7 @@ jobs:
           echo "| Previous version | \`${{ steps.versions.outputs.current }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Released version | \`${{ steps.versions.outputs.release }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ODBC archives | \`${{ needs.plan-odbc.outputs.enabled }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Maven Central:** https://central.sonatype.com/search?q=org.openjproxy" >> "$GITHUB_STEP_SUMMARY"
           echo "**Docker Hub:** https://hub.docker.com/r/rrobetti/ojp" >> "$GITHUB_STEP_SUMMARY"

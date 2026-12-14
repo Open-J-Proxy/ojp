@@ -115,6 +115,14 @@ set_target_properties(ojp_odbc PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN YES)
 
+if(APPLE)
+    target_link_options(ojp_odbc PRIVATE
+        "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+elseif(UNIX)
+    target_link_options(ojp_odbc PRIVATE
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+endif()
+
 option(OJP_ODBC_RELEASE_SMOKE_TEST "Build the release archive smoke test" OFF)
 if(OJP_ODBC_RELEASE_SMOKE_TEST)
     add_executable(ojp_odbc_release_smoke tests/release_smoke.cpp)

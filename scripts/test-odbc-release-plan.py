@@ -23,10 +23,13 @@ class ReleasePlanTest(unittest.TestCase):
     def test_automatic_version_and_invalid_inputs(self):
         self.assertEqual(module.plan("1.2.0-SNAPSHOT", "", False)["version"], "1.2.0")
         for current, override in (("1.2.0", ""), ("1.2.0-SNAPSHOT", "1.2"),
-                                  ("1.2.0-SNAPSHOT", "1.2.0;echo")):
+                                  ("1.2.0-SNAPSHOT", "1.2.0;echo"),
+                                  ("1.2.0-SNAPSHOT", "100.0.0"),
+                                  ("1.2.0-SNAPSHOT", "1.100.0")):
             with self.subTest(current=current, override=override):
                 with self.assertRaises(ValueError):
                     module.plan(current, override, False)
+        self.assertFalse(module.plan("1.2.0-SNAPSHOT", "100.0.0", True)["enabled"])
 
 
 if __name__ == "__main__":

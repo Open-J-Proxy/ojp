@@ -19,8 +19,11 @@ def plan(current, override, skip):
         raise ValueError(f"Current version {current!r} is not a SNAPSHOT; provide a release version")
     if not VERSION.fullmatch(version):
         raise ValueError(f"Invalid release version: {version!r}")
-    patch = int(version.split("-", 1)[0].split(".")[2])
-    return {"version": version, "enabled": not skip and patch == 0}
+    major, minor, patch = (int(part) for part in version.split("-", 1)[0].split("."))
+    enabled = not skip and patch == 0
+    if enabled and (major > 99 or minor > 99):
+        raise ValueError("ODBC SQL_DRIVER_VER requires major and minor versions <= 99; skip ODBC")
+    return {"version": version, "enabled": enabled}
 
 
 def main():

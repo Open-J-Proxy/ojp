@@ -175,6 +175,28 @@ void check_fetch_pointers(SQLHSTMT statement) {
     success(SQLCloseCursor(statement), "SQLCloseCursor");
 }
 
+void check_floating_point_parameters(SQLHSTMT statement) {
+    success(SQLPrepare(statement, text("UPDATE items SET amount = ?"), SQL_NTS),
+            "Prepare floating-point parameter");
+    for (const std::string input : {"  -1.25e2  ", "", "1.25extra", "1,25", "1e9999"}) {
+        std::string value = input;
+        SQLLEN length = static_cast<SQLLEN>(value.size());
+        success(SQLBindParameter(statement, 1, SQL_PARAM_INPUT, SQL_C_CHAR,
+                                  SQL_DOUBLE, 0, 0, value.data(), value.size() + 1, &length),
+                "Bind string as double");
+        const auto result = SQLExecute(statement);
+        if (input == "  -1.25e2  ") {
+            success(result, "Convert numeric string to double");
+        } else {
+            require(result == SQL_ERROR, "Invalid numeric string must fail: " + input);
+            std::string message;
+            require(diagnostic_state(SQL_HANDLE_STMT, statement, &message) == "22018",
+                    "Invalid numeric string must report 22018");
+        }
+    }
+    success(SQLFreeStmt(statement, SQL_RESET_PARAMS), "Reset floating-point binding");
+}
+
 void run(const std::string& connection_string) {
     SQLHENV environment = SQL_NULL_HENV;
     SQLHDBC connection = SQL_NULL_HDBC;
@@ -193,6 +215,7 @@ void run(const std::string& connection_string) {
     check_connection_attributes(connection);
     check_wide_info_and_functions(connection);
     check_parameter_bindings(statement);
+    check_floating_point_parameters(statement);
     check_fetch_pointers(statement);
 
     SQLFreeHandle(SQL_HANDLE_STMT, statement);
@@ -218,6 +241,8 @@ int main(int argc, char** argv) {
                 "The first execution must send only the parameter with a marker");
         require(contains_line(calls, "parameters " + sql + ": 1=8"),
                 "The binding must persist and be read again on the second execution");
+        require(contains_line(calls, "parameters UPDATE items SET amount = ?: 1=-125.000000"),
+                "Numeric text must be sent as a double, not a string");
 
         std::ifstream input(log_path, std::ios::binary);
         require(static_cast<bool>(input), "OJP_ODBC_LOG_FILE was not written");

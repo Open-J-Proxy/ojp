@@ -30,6 +30,7 @@ std::string describe(const proto::ParameterValue& value) {
     switch (value.value_case()) {
         case proto::ParameterValue::kIntValue: return std::to_string(value.int_value());
         case proto::ParameterValue::kLongValue: return std::to_string(value.long_value());
+        case proto::ParameterValue::kDoubleValue: return std::to_string(value.double_value());
         case proto::ParameterValue::kStringValue: return "'" + value.string_value() + "'";
         default: return std::string("<other>");
     }

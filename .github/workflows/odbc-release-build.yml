@@ -51,6 +51,7 @@ jobs:
       OJP_RELEASE_VERSION: ${{ inputs.version || '1.2.0-PR1' }}
       TRIPLET: ${{ matrix.triplet }}
       PLATFORM: ${{ matrix.platform }}
+      HOST_TRIPLET: ${{ startsWith(matrix.platform, 'windows-') && 'x64-windows-static' || matrix.triplet }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -79,6 +80,36 @@ jobs:
       - name: Install macOS ODBC headers
         if: runner.os == 'macOS'
         run: brew install unixodbc ninja
+      - name: Prepare release-only dependency triplets
+        id: dependencies
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE '.release-deps/vcpkg'
+          $cache = Join-Path $env:RUNNER_TEMP 'odbc-vcpkg-cache'
+          $triplets = Join-Path $env:RUNNER_TEMP 'odbc-vcpkg-triplets'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          New-Item -ItemType Directory -Force $triplets | Out-Null
+          foreach ($triplet in (@($env:TRIPLET, $env:HOST_TRIPLET) | Select-Object -Unique)) {
+            $source = "$root/triplets/$triplet.cmake"
+            if (-not (Test-Path $source)) {
+              $source = "$root/triplets/community/$triplet.cmake"
+            }
+            $content = Get-Content $source -Raw
+            $content + "`nset(VCPKG_BUILD_TYPE release)`n" |
+              Set-Content "$triplets/$triplet.cmake"
+          }
+          "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
+          "VCPKG_OVERLAY_TRIPLETS=$triplets" >> $env:GITHUB_ENV
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: Restore dependency binaries
+        id: dependency-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: odbc-vcpkg-v1-${{ matrix.runner }}-${{ matrix.triplet }}-${{ steps.dependencies.outputs.image }}-${{ hashFiles('.github/workflows/odbc-release-build.yml') }}
+          restore-keys: |
+            odbc-vcpkg-v1-${{ matrix.runner }}-${{ matrix.triplet }}-
       - name: Build pinned dependencies
         shell: pwsh
         run: |
@@ -91,8 +122,14 @@ jobs:
             $vcpkg = "$root/vcpkg"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $vcpkg install "grpc:$env:TRIPLET" "protobuf:$env:TRIPLET"
+          & $vcpkg install "grpc:$env:TRIPLET" "protobuf:$env:TRIPLET" "--host-triplet=$env:HOST_TRIPLET"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save dependency binaries
+        if: ${{ steps.dependency-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.dependency-cache.outputs.cache-primary-key }}
       - name: Configure and build driver
         shell: pwsh
         run: |
@@ -105,7 +142,9 @@ jobs:
             "-DOJP_ODBC_RELEASE_VERSION=$env:OJP_RELEASE_VERSION",
             "-DGOOGLEAPIS_PROTO_DIR=$googleapis",
             "-DCMAKE_TOOLCHAIN_FILE=$root/scripts/buildsystems/vcpkg.cmake",
-            "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET"
+            "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET",
+            "-DVCPKG_HOST_TRIPLET=$env:HOST_TRIPLET",
+            "-DVCPKG_OVERLAY_TRIPLETS=$env:VCPKG_OVERLAY_TRIPLETS"
           )
           if ($env:RUNNER_OS -eq 'macOS') {
             $odbc = brew --prefix unixodbc

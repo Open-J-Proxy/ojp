@@ -1,6 +1,30 @@
 cmake_minimum_required(VERSION 3.20)
 project(ojp_client_cpp_odbc VERSION 0.1.0 LANGUAGES CXX)
 
+set(OJP_ODBC_RELEASE_VERSION "${PROJECT_VERSION}" CACHE STRING "OJP release version")
+if(NOT OJP_ODBC_RELEASE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[A-Za-z][A-Za-z0-9]*)?$")
+    message(FATAL_ERROR "Invalid OJP_ODBC_RELEASE_VERSION: ${OJP_ODBC_RELEASE_VERSION}")
+endif()
+set(OJP_VERSION_MAJOR "${CMAKE_MATCH_1}")
+set(OJP_VERSION_MINOR "${CMAKE_MATCH_2}")
+set(OJP_VERSION_PATCH "${CMAKE_MATCH_3}")
+if(OJP_VERSION_MAJOR GREATER 99 OR OJP_VERSION_MINOR GREATER 99 OR OJP_VERSION_PATCH GREATER 9999)
+    message(FATAL_ERROR "ODBC SQL_DRIVER_VER requires major/minor <= 99 and patch <= 9999")
+endif()
+foreach(PART IN ITEMS MAJOR MINOR PATCH)
+    if(PART STREQUAL "PATCH")
+        set(WIDTH 4)
+    else()
+        set(WIDTH 2)
+    endif()
+    string(LENGTH "${OJP_VERSION_${PART}}" LENGTH)
+    while(LENGTH LESS WIDTH)
+        set(OJP_VERSION_${PART} "0${OJP_VERSION_${PART}}")
+        string(LENGTH "${OJP_VERSION_${PART}}" LENGTH)
+    endwhile()
+endforeach()
+set(OJP_ODBC_DRIVER_VERSION "${OJP_VERSION_MAJOR}.${OJP_VERSION_MINOR}.${OJP_VERSION_PATCH}")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -64,7 +88,8 @@ add_library(ojp_odbc SHARED
     ${PROTO_HDRS})
 target_include_directories(ojp_odbc PRIVATE "${GENERATED_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(ojp_odbc PRIVATE ${ODBC_INCLUDE_DIRS})
-target_compile_definitions(ojp_odbc PRIVATE OJP_ODBC_BUILD_DLL)
+target_compile_definitions(ojp_odbc PRIVATE OJP_ODBC_BUILD_DLL
+    OJP_ODBC_DRIVER_VERSION="${OJP_ODBC_DRIVER_VERSION}")
 target_link_libraries(ojp_odbc PRIVATE
     gRPC::grpc++
     protobuf::libprotobuf)
@@ -89,6 +114,16 @@ set_target_properties(ojp_odbc PROPERTIES
     WINDOWS_EXPORT_ALL_SYMBOLS ON
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN YES)
+
+option(OJP_ODBC_RELEASE_SMOKE_TEST "Build the release archive smoke test" OFF)
+if(OJP_ODBC_RELEASE_SMOKE_TEST)
+    add_executable(ojp_odbc_release_smoke tests/release_smoke.cpp)
+    target_include_directories(ojp_odbc_release_smoke PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" ${ODBC_INCLUDE_DIRS})
+    target_link_libraries(ojp_odbc_release_smoke PRIVATE ojp_odbc)
+    target_compile_definitions(ojp_odbc_release_smoke PRIVATE
+        OJP_EXPECTED_DRIVER_VERSION="${OJP_ODBC_DRIVER_VERSION}")
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS ojp_odbc

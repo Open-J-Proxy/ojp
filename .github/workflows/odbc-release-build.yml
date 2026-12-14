@@ -101,7 +101,7 @@ jobs:
           $args = @(
             '-S', 'ojp-client-cpp-odbc', '-B', 'odbc-release-build', '-G', 'Ninja',
             '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF',
-            '-DOJP_ODBC_RELEASE_SMOKE_TEST=ON',
+            '-DOJP_ODBC_RELEASE_SMOKE_TEST=ON', '-DOJP_ODBC_REQUIRE_ODBCINST=ON',
             "-DOJP_ODBC_RELEASE_VERSION=$env:OJP_RELEASE_VERSION",
             "-DGOOGLEAPIS_PROTO_DIR=$googleapis",
             "-DCMAKE_TOOLCHAIN_FILE=$root/scripts/buildsystems/vcpkg.cmake",

@@ -94,6 +94,8 @@ target_link_libraries(ojp_odbc PRIVATE
     gRPC::grpc++
     protobuf::libprotobuf)
 
+option(OJP_ODBC_REQUIRE_ODBCINST "Require DSN support" OFF)
+
 # DSN resolution reads odbc.ini/registry through the ODBC installer library.
 if(WIN32)
     target_compile_definitions(ojp_odbc PRIVATE OJP_ODBC_HAVE_ODBCINST)
@@ -105,6 +107,8 @@ else()
         target_compile_definitions(ojp_odbc PRIVATE OJP_ODBC_HAVE_ODBCINST)
         target_include_directories(ojp_odbc PRIVATE "${OJP_ODBCINST_INCLUDE_DIR}")
         target_link_libraries(ojp_odbc PRIVATE "${OJP_ODBCINST_LIBRARY}")
+    elseif(OJP_ODBC_REQUIRE_ODBCINST)
+        message(FATAL_ERROR "odbcinst is required for DSN support")
     else()
         message(WARNING "odbcinst not found: DSN connections will be unavailable")
     endif()
@@ -119,7 +123,7 @@ if(APPLE)
     target_link_options(ojp_odbc PRIVATE
         "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
     set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
-elseif(UNIX)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(ojp_odbc PRIVATE
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
     set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")

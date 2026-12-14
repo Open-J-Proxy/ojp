@@ -666,4 +666,5 @@ jobs:
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
     permissions:
+      actions: read
       contents: read

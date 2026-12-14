@@ -33,9 +33,14 @@ archives without publishing. For example:
 gh workflow run release-odbc.yml -f version=2.0.0 -f dry_run=true
 ```
 
-Only `rrobetti` can start the workflow, and the `release` environment may
-require approval before publishing. A failed platform build, missing archive
-or mismatched version prevents publication.
+Standalone runs, including dry runs, wait for `rrobetti` to approve the
+`release` environment before building. When called by the main release
+workflow, ODBC runs automatically if `rrobetti` has already approved that
+workflow's `release` environment; otherwise it requests approval separately.
+Configure `rrobetti` as the required reviewer for the `release` environment
+in **Settings → Environments**, and disable administrator bypass if approval
+must never be bypassed. A failed platform build, missing archive or mismatched
+version prevents publication.
 
 ## Publishing access setup
 

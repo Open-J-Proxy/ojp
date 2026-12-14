@@ -25,22 +25,43 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  authorize:
-    name: Authorize ODBC release
+  check-approval:
+    name: Check existing release approval
     runs-on: ubuntu-latest
+    outputs:
+      approved: ${{ steps.approval.outputs.approved }}
     steps:
-      - name: Require authorized release user
-        if: ${{ github.actor != 'rrobetti' }}
+      - name: Check main release approval
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/release.yml@{1}', github.repository, github.ref) }}
         run: |
-          echo "::error::Only rrobetti is authorized to run ODBC releases."
-          exit 1
+          set -euo pipefail
+          approved=false
+          if [[ "$MAIN_RELEASE" == "true" ]]; then
+            approved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+              jq -r 'any(.[]; .state == "approved" and .user.login == "rrobetti" and any(.environments[]; .name == "release"))')
+          fi
+          echo "approved=$approved" >> "$GITHUB_OUTPUT"
+
+  approve:
+    name: Approve ODBC release
+    needs: check-approval
+    if: ${{ needs.check-approval.outputs.approved != 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "ODBC release approved."
 
   plan:
     name: Validate ODBC release version
-    needs: authorize
+    needs: [check-approval, approve]
+    if: ${{ !cancelled() && needs.check-approval.result == 'success' && (needs.check-approval.outputs.approved == 'true' || needs.approve.result == 'success') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -107,7 +128,6 @@ jobs:
     needs: [plan, verify]
     if: ${{ inputs.dry_run == false }}
     runs-on: ubuntu-latest
-    environment: release
     steps:
       - uses: actions/download-artifact@v4
         with:

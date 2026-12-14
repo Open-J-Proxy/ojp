@@ -19,6 +19,7 @@ def main():
         "windows-x64", "windows-x86"))
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--vcpkg-installed", required=True, type=Path)
+    parser.add_argument("--googleapis", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z][A-Za-z0-9]*)?", args.version):
@@ -38,6 +39,8 @@ def main():
             shutil.copy2(ROOT / "ojp-client-cpp-odbc" / "installer" / "windows" / script, stage / script)
     shutil.copy2(ROOT / "ojp-client-cpp-odbc" / "include" / "ojp_odbc_xa.h", stage)
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
+    (stage / "licenses" / "googleapis").mkdir(parents=True)
+    shutil.copy2(args.googleapis / "LICENSE", stage / "licenses" / "googleapis" / "LICENSE")
     notices = list((args.vcpkg_installed / "share").glob("*/copyright"))
     if not notices:
         raise RuntimeError("No vcpkg dependency licenses found")
@@ -45,6 +48,7 @@ def main():
         destination = stage / "licenses" / notice.parent.name
         destination.mkdir(parents=True)
         shutil.copy2(notice, destination / "copyright")
+        shutil.copy2(notice.parent / "vcpkg.spdx.json", destination / "vcpkg.spdx.json")
     shutil.copy2(args.build / "vcpkg-dependencies.txt", stage)
     (stage / "README.txt").write_text(
         f"OJP ODBC {args.version} ({args.platform})\n\n"

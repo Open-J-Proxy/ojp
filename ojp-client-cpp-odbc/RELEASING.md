@@ -37,17 +37,22 @@ One archive is created for each platform:
 - macOS: Intel and Apple Silicon (`.tar.gz`), built on macOS 15.
 - Windows: x64 and x86 (`.zip`), built on Windows Server 2022.
 
-Each archive contains the driver, XA header, license notices and a dependency
-list. Windows archives also include the DSN setup DLL and installation scripts.
+Each archive contains the driver, XA header, license notices, a dependency
+list and vcpkg's SPDX documents for individual dependencies. Windows archives
+also include the DSN setup DLL and installation scripts.
 The workflow builds gRPC and its dependencies from a pinned vcpkg revision;
 the host C/C++ runtime and ODBC Driver Manager remain system prerequisites.
 Compatibility with older OS versions, musl/Alpine and Windows ARM64 is not
 established. These are **unsigned preview archives**, not signed installers or
-notarized macOS packages. They are not SBOMs or provenance attestations.
+notarized macOS packages. The dependency SPDX documents are not a complete
+driver SBOM or a provenance attestation.
 
 The workflow checks the extracted library can load, reports the numeric ODBC
-driver version and exposes an XA function. It does not replace database
-integration tests or prove compatibility with every ODBC application.
+driver version and exposes an XA function. On Windows it also loads the setup
+DLL and checks its DSN entry points. Linux and macOS restrict exports to ODBC
+and OJP XA entry points; Windows still uses automatic symbol export. These
+checks do not replace database integration tests or prove compatibility with
+every ODBC application.
 
 ## Download and install
 

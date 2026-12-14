@@ -21,6 +21,9 @@ class PackageTest(unittest.TestCase):
                 build.mkdir()
                 (share / "grpc").mkdir(parents=True)
                 (share / "grpc" / "copyright").write_text("license")
+                (share / "grpc" / "vcpkg.spdx.json").write_text("{}")
+                (root / "googleapis").mkdir()
+                (root / "googleapis" / "LICENSE").write_text("googleapis license")
                 (build / driver).write_text("driver")
                 (build / "vcpkg-dependencies.txt").write_text("grpc")
                 if platform.startswith("windows"):
@@ -28,6 +31,7 @@ class PackageTest(unittest.TestCase):
                 subprocess.run([sys.executable, str(SCRIPT), "--version", "1.2.0-RC1",
                                 "--platform", platform, "--build", str(build),
                                 "--vcpkg-installed", str(root / "installed"),
+                                "--googleapis", str(root / "googleapis"),
                                 "--output", str(output)], check=True, capture_output=True)
                 name = f"ojp-odbc-1.2.0-RC1-{platform}"
                 if platform.startswith("windows"):
@@ -39,7 +43,8 @@ class PackageTest(unittest.TestCase):
                     with tarfile.open(output / f"{name}.tar.gz") as archive:
                         names = set(archive.getnames())
                 for file in (driver, "README.txt", "LICENSE", "ojp_odbc_xa.h",
-                             "vcpkg-dependencies.txt", "licenses/grpc/copyright"):
+                             "vcpkg-dependencies.txt", "licenses/grpc/copyright",
+                             "licenses/grpc/vcpkg.spdx.json", "licenses/googleapis/LICENSE"):
                     self.assertIn(f"{name}/{file}", names)
 
 

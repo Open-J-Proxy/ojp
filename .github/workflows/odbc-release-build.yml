@@ -126,7 +126,8 @@ jobs:
         run: |
           python scripts/package-odbc-release.py --version "$env:OJP_RELEASE_VERSION" `
             --platform "$env:PLATFORM" --build odbc-release-build `
-            --vcpkg-installed ".release-deps/vcpkg/installed/$env:TRIPLET" --output dist
+            --vcpkg-installed ".release-deps/vcpkg/installed/$env:TRIPLET" `
+            --googleapis .release-deps/googleapis --output dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test packaged driver
         shell: pwsh

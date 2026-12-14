@@ -1,3 +1,10 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include <sql.h>
 #include <sqlext.h>
 
@@ -25,5 +32,17 @@ int main() {
         std::cerr << "XA API smoke test failed\n";
         return 1;
     }
+#ifdef _WIN32
+    HMODULE setup = LoadLibraryA("ojp_odbc_setup.dll");
+    if (setup == nullptr || GetProcAddress(setup, "ConfigDSN") == nullptr ||
+        GetProcAddress(setup, "ConfigDSNW") == nullptr) {
+        std::cerr << "DSN setup DLL smoke test failed\n";
+        if (setup != nullptr) {
+            FreeLibrary(setup);
+        }
+        return 1;
+    }
+    FreeLibrary(setup);
+#endif
     std::cout << "ODBC driver " << version << " loaded successfully\n";
 }

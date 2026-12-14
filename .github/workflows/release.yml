@@ -665,3 +665,5 @@ jobs:
       version: ${{ needs.release.outputs.release_version }}
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
+    permissions:
+      contents: read

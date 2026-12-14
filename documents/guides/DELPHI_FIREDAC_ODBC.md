@@ -31,7 +31,7 @@ The C++ driver's H2 and SQL Server integration suites have passed through L9; it
 ## Prerequisites for an isolated trial
 
 1. Start `ojp-server` on Java 25 with `-Duser.timezone=UTC`. Supply the backend JDBC driver in `ojp-libs/` and leave the experimental SQL enhancer disabled.
-2. Build the ODBC driver using the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements). No prebuilt OJP ODBC binaries are currently published. Register the built library as **OJP** with your platform's Driver Manager.
+2. Build the ODBC driver using the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements), or use an archive if one is available in the matching [release](../../ojp-client-cpp-odbc/RELEASING.md). Register the library as **OJP** with your platform's Driver Manager.
 3. Match the Delphi application, Driver Manager, and OJP driver architecture (for example, all 64-bit). Confirm the driver's gRPC/Protobuf runtime libraries can be loaded. FireDAC platform support and a successful driver build are separate requirements.
 4. Disable FireDAC/application pooling (`Pooled=False`) and any Driver Manager pooling separately. FireDAC's connection-definition pooling setting does not universally control the manager's process-level pool.
 5. Use a trusted local/private environment or an externally secured transport. The C++ driver currently uses plaintext gRPC; this example does not configure TLS.

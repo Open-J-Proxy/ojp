@@ -51,9 +51,10 @@ integration tests or prove compatibility with every ODBC application.
 
 ## Download and install
 
-Download the archive for your OS and your **application's** architecture from
-the matching [GitHub Release](https://github.com/Open-J-Proxy/ojp/releases),
-along with `SHA256SUMS`. For example, on Linux:
+If the matching [GitHub Release](https://github.com/Open-J-Proxy/ojp/releases)
+contains ODBC assets, download the archive for your OS and your
+**application's** architecture, along with `SHA256SUMS`. Older releases and
+releases where ODBC was skipped do not have these assets. For example, on Linux:
 
 ```bash
 grep 'ojp-odbc-1.2.0-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -

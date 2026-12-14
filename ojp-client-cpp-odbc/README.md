@@ -165,9 +165,8 @@ find gRPC or Protobuf, supply `CMAKE_PREFIX_PATH` or a package-manager toolchain
 ensure `protoc`, its headers/libraries, and `grpc_cpp_plugin` come from compatible
 installations.
 
-Prebuilt binaries are not published yet. See the
-[ODBC driver distribution analysis](../documents/analysis/ODBC_DRIVER_DISTRIBUTION_ANALYSIS.md)
-for the proposed per-OS delivery plan.
+Eligible releases can include prebuilt preview archives; availability depends
+on the release. See [Releasing ODBC](RELEASING.md).
 
 ### Register the installed driver
 

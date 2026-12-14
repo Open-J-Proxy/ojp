@@ -16,7 +16,7 @@ on:
       - 'scripts/odbc-release-plan.py'
       - 'scripts/package-odbc-release.py'
       - 'scripts/checksum-odbc-release.py'
-      - 'scripts/test-*-odbc-release*.py'
+      - 'scripts/test*odbc-release*.py'
 
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - run: |
           python3 scripts/test-odbc-release-plan.py
           python3 scripts/test-package-odbc-release.py
@@ -51,16 +53,20 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v5
         with:
           repository: microsoft/vcpkg
           ref: 0170365f2ac2048e9ef5ab5faffa4064d803867d
           path: .release-deps/vcpkg
+          persist-credentials: false
       - uses: actions/checkout@v5
         with:
           repository: googleapis/googleapis
           ref: 6567f8c52f3efe3d02fa971c9233c2a0c7fca190
           path: .release-deps/googleapis
+          persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
         with:

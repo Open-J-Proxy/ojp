@@ -118,9 +118,11 @@ set_target_properties(ojp_odbc PROPERTIES
 if(APPLE)
     target_link_options(ojp_odbc PRIVATE
         "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
 elseif(UNIX)
     target_link_options(ojp_odbc PRIVATE
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
 endif()
 
 option(OJP_ODBC_RELEASE_SMOKE_TEST "Build the release archive smoke test" OFF)

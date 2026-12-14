@@ -45,6 +45,19 @@ DRIVER_POM="$REPO_ROOT/scripts/odbc-jdbc-drivers/pom.xml"
 if [[ -x "$REPO_ROOT/mvnw" && -f "$DRIVER_POM" ]]; then
     mkdir -p "$TARGET_DIR"
     TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+    required_drivers=(
+        "h2-${H2_VERSION}.jar"
+        "postgresql-${POSTGRESQL_VERSION}.jar"
+        "mysql-connector-j-${MYSQL_VERSION}.jar"
+        "mariadb-java-client-${MARIADB_VERSION}.jar"
+    )
+    if [[ -f "$TARGET_DIR/${required_drivers[0]}" \
+        && -f "$TARGET_DIR/${required_drivers[1]}" \
+        && -f "$TARGET_DIR/${required_drivers[2]}" \
+        && -f "$TARGET_DIR/${required_drivers[3]}" ]]; then
+        echo "JDBC drivers already exist in $TARGET_DIR; skipping Maven."
+        exit 0
+    fi
     for driver in h2 postgresql mysql mariadb; do
         "$REPO_ROOT/mvnw" --batch-mode -f "$DRIVER_POM" \
             "-Dodbc.database=$driver" "-Dodbc.drivers.directory=$TARGET_DIR" process-resources

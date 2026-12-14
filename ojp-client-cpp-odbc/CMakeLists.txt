@@ -37,6 +37,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Protobuf REQUIRED)
 find_package(gRPC CONFIG REQUIRED)
+find_package(absl CONFIG REQUIRED)
 find_package(ODBC REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -97,6 +98,7 @@ target_include_directories(ojp_odbc PRIVATE ${ODBC_INCLUDE_DIRS})
 target_compile_definitions(ojp_odbc PRIVATE OJP_ODBC_BUILD_DLL
     OJP_ODBC_DRIVER_VERSION="${OJP_ODBC_DRIVER_VERSION}")
 target_link_libraries(ojp_odbc PRIVATE
+    absl::strings
     gRPC::grpc++
     protobuf::libprotobuf)
 

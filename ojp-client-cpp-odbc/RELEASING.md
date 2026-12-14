@@ -71,7 +71,15 @@ Each archive contains the driver, XA header, license notices, a dependency
 list and vcpkg's SPDX documents for individual dependencies. Windows archives
 also include the DSN setup DLL and installation scripts.
 The workflow builds gRPC and its dependencies from a pinned vcpkg revision;
-the host C/C++ runtime and ODBC Driver Manager remain system prerequisites.
+only Release libraries are built. On Windows, host tools use the
+`x64-windows-static` triplet so the x64 driver reuses those libraries instead
+of building another copy. The x86 driver still needs separate target libraries.
+Dependency binaries are cached by runner image, platform and build configuration;
+vcpkg checks package ABI compatibility before reuse. The cache is saved before
+compiling the driver, so a driver build failure does not discard it. Cold
+builds still compile dependencies from source.
+
+The host C/C++ runtime and ODBC Driver Manager remain system prerequisites.
 Compatibility with older OS versions, musl/Alpine and Windows ARM64 is not
 established. These are **unsigned preview archives**, not signed installers or
 notarized macOS packages. The dependency SPDX documents are not a complete

@@ -1953,7 +1953,7 @@ jobs:
 
       # Run MariaDB-specific tests with -DenableMariaDBTests flag
       - name: Test (ojp-jdbc-driver) with MariaDB enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
 
       - name: Show ojp-server.log
         if: always()
@@ -3568,7 +3568,7 @@ jobs:
 
       # Run Oracle-specific tests with -DenableOracleTests flag
       - name: Test (ojp-jdbc-driver) with Oracle enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
+        run: bash scripts/mvn-with-rate-limit-retry.sh surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail

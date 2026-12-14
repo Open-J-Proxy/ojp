@@ -10,14 +10,27 @@ on:
   pull_request:
     paths:
       - '.github/workflows/odbc-release-build.yml'
+      - '.github/workflows/release.yml'
       - 'ojp-client-cpp-odbc/**'
       - 'ojp-grpc-contract/proto/**'
+      - 'scripts/odbc-release-plan.py'
       - 'scripts/package-odbc-release.py'
+      - 'scripts/checksum-odbc-release.py'
+      - 'scripts/test-*-odbc-release*.py'
 
 permissions:
   contents: read
 
 jobs:
+  packaging-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          python3 scripts/test-odbc-release-plan.py
+          python3 scripts/test-package-odbc-release.py
+          python3 scripts/test-checksum-odbc-release.py
+
   build:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}

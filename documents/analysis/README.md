@@ -9,6 +9,11 @@ describes the optimized Slim and extensible Full runtimes, release gates, measur
 
 ## Latest Analysis (December 2026)
 
+### Python Client Distribution
+
+[PYTHON_CLIENT_DISTRIBUTION_ANALYSIS.md](./PYTHON_CLIENT_DISTRIBUTION_ANALYSIS.md)
+covers how to build, check, and publish the Python DB-API client on PyPI.
+
 ### Multinode XA Limitations
 
 **Question:** How can OJP handle `isSameRM` for XA sessions on different servers, and finish prepared branches after the owning server is lost?

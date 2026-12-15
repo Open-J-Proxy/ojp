@@ -137,7 +137,8 @@ void execute_direct(SQLHSTMT statement, const std::string& sql) {
 }
 
 SQLHDBC open_connection(SQLHENV environment, const DatabaseConfig& config,
-                        const std::string& endpoints, bool load_aware = false) {
+                        const std::string& endpoints, bool load_aware = false,
+                        int retry_attempts = 3) {
     SQLHDBC connection = SQL_NULL_HDBC;
     require_success(SQLAllocHandle(SQL_HANDLE_DBC, environment,
                                    reinterpret_cast<SQLHANDLE*>(&connection)),
@@ -148,7 +149,8 @@ SQLHDBC open_connection(SQLHENV environment, const DatabaseConfig& config,
         ";UID=" + brace_value(config.user) +
         ";PWD=" + brace_value(config.password) +
         ";OJP.LOADAWARE.SELECTION.ENABLED=" + std::string(load_aware ? "true" : "false") +
-        ";OJP.MULTINODE.RETRY.ATTEMPTS=3;OJP.MULTINODE.RETRY.DELAY=25;";
+        ";OJP.MULTINODE.RETRY.ATTEMPTS=" + std::to_string(retry_attempts) +
+        ";OJP.MULTINODE.RETRY.DELAY=25;";
     require_success(SQLDriverConnect(connection, nullptr, sql_text(connection_string), SQL_NTS,
                                      nullptr, 0, nullptr, SQL_DRIVER_NOPROMPT),
                     "SQLDriverConnect", SQL_HANDLE_DBC, connection);
@@ -179,9 +181,10 @@ void verify_label(SQLHSTMT statement, const std::string& table, int id,
            "PostgreSQL L8 lookup returned an unexpected value");
 }
 
-std::string blocking_aggregate_query(const std::string& database) {
+std::string blocking_query(const std::string& database,
+                           const std::string& oracle_sleep_function) {
     if (database == "Oracle") {
-        return "SELECT SUM(LEVEL) FROM DUAL CONNECT BY LEVEL <= 1000000";
+        return "SELECT " + oracle_sleep_function + "(2) FROM DUAL";
     }
     if (database == "DB2") {
         return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
@@ -204,6 +207,9 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
     std::vector<SQLHDBC> alternate_connections;
     SQLHSTMT busy_statement = SQL_NULL_HSTMT;
     SQLHSTMT overloaded_statement = SQL_NULL_HSTMT;
+    const std::string oracle_sleep_function = database == "Oracle"
+        ? "OJP_CPP_L8_SLEEP_" + random_suffix() : std::string{};
+    bool oracle_sleep_function_created = false;
     std::atomic<bool> query_started{false};
     SQLRETURN long_query_result = SQL_ERROR;
     std::chrono::milliseconds long_query_duration{0};
@@ -216,7 +222,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
         }
         busy_connection = open_connection(environment, config, endpoint);
         overloaded_connection = open_connection(
-            environment, config, endpoint + "," + alternate_endpoint, true);
+            environment, config, endpoint + "," + alternate_endpoint, true, 0);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, busy_connection,
                                        reinterpret_cast<SQLHANDLE*>(&busy_statement)),
                         "SQLAllocHandle(busy statement)", SQL_HANDLE_DBC, busy_connection);
@@ -225,7 +231,19 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
                         "SQLAllocHandle(overloaded statement)", SQL_HANDLE_DBC,
                         overloaded_connection);
 
-        const std::string long_query = blocking_aggregate_query(database);
+        if (database == "Oracle") {
+            execute_direct(
+                busy_statement,
+                "CREATE FUNCTION " + oracle_sleep_function +
+                    "(seconds IN NUMBER) RETURN NUMBER IS "
+                    "BEGIN DBMS_LOCK.SLEEP(seconds); RETURN 42; END;");
+            oracle_sleep_function_created = true;
+            require_success(SQLFreeStmt(busy_statement, SQL_CLOSE),
+                            "SQLFreeStmt(close Oracle function creation)",
+                            SQL_HANDLE_STMT, busy_statement);
+        }
+
+        const std::string long_query = blocking_query(database, oracle_sleep_function);
         long_query_thread = std::thread([&] {
             const auto start = std::chrono::steady_clock::now();
             query_started.store(true);
@@ -252,6 +270,13 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
             error_detail = reinterpret_cast<const char*>(detail);
         }
         long_query_thread.join();
+        if (oracle_sleep_function_created) {
+            require_success(SQLFreeStmt(busy_statement, SQL_CLOSE),
+                            "SQLFreeStmt(close Oracle sleep query)",
+                            SQL_HANDLE_STMT, busy_statement);
+            execute_direct(busy_statement, "DROP FUNCTION " + oracle_sleep_function);
+            oracle_sleep_function_created = false;
+        }
         if (SQL_SUCCEEDED(overloaded_result) ||
             error_detail.find("Server overloaded") == std::string::npos ||
             !SQL_SUCCEEDED(long_query_result)) {
@@ -294,6 +319,11 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
     } catch (...) {
         if (long_query_thread.joinable()) {
             long_query_thread.join();
+        }
+        if (oracle_sleep_function_created && busy_statement != SQL_NULL_HSTMT) {
+            SQLFreeStmt(busy_statement, SQL_CLOSE);
+            const std::string drop_function = "DROP FUNCTION " + oracle_sleep_function;
+            SQLExecDirect(busy_statement, sql_text(drop_function), SQL_NTS);
         }
         if (busy_statement != SQL_NULL_HSTMT) {
             SQLFreeHandle(SQL_HANDLE_STMT, busy_statement);

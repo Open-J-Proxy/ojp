@@ -33,9 +33,18 @@ archives without publishing. For example:
 gh workflow run release-odbc.yml -f version=2.0.0 -f dry_run=true
 ```
 
-Only `rrobetti` can start the workflow, and the `release` environment may
-require approval before publishing. A failed platform build, missing archive
+Only `rrobetti` can start the workflow. A standalone non-dry run requires
+approval through the `release` environment before the ODBC build starts.
+For a combined release, the main workflow's approval also authorizes ODBC
+publication; there is no second approval after the archives are built.
+Dry runs do not require ODBC approval. A failed platform build, missing archive
 or mismatched version prevents publication.
+
+The combined-release exception trusts the main release workflow to complete
+its protected `release` job before calling ODBC. Protect changes to that
+workflow and its release branches: changing its job dependencies could bypass
+that approval. Approval happens before the archives are built, so reviewers
+cannot inspect those archives before authorizing publication.
 
 ## Publishing access setup
 

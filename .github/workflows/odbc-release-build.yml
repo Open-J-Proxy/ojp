@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/odbc-release-build.yml'
+      - '.github/workflows/release-odbc.yml'
       - '.github/workflows/release.yml'
       - 'ojp-client-cpp-odbc/**'
       - 'ojp-grpc-contract/proto/**'
@@ -30,6 +31,7 @@ jobs:
           persist-credentials: false
       - run: |
           python3 scripts/test-odbc-release-plan.py
+          python3 scripts/test-odbc-release-approval.py
           python3 scripts/test-package-odbc-release.py
           python3 scripts/test-checksum-odbc-release.py
 

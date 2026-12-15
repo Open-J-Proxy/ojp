@@ -31,16 +31,36 @@ jobs:
   authorize:
     name: Authorize ODBC release
     runs-on: ubuntu-latest
+    outputs:
+      trusted_caller: ${{ steps.caller.outputs.trusted_caller }}
     steps:
       - name: Require authorized release user
         if: ${{ github.actor != 'rrobetti' }}
         run: |
           echo "::error::Only rrobetti is authorized to run ODBC releases."
           exit 1
+      - name: Identify main release workflow
+        id: caller
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "Open-J-Proxy/ojp/.github/workflows/release.yml@"* ]]; then
+            echo "trusted_caller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted_caller=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  approval:
+    name: Approve standalone ODBC release
+    needs: authorize
+    if: ${{ inputs.dry_run == false && needs.authorize.outputs.trusted_caller != 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "ODBC release approved."
 
   plan:
     name: Validate ODBC release version
-    needs: authorize
+    needs: [authorize, approval]
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -107,7 +127,6 @@ jobs:
     needs: [plan, verify]
     if: ${{ inputs.dry_run == false }}
     runs-on: ubuntu-latest
-    environment: release
     steps:
       - uses: actions/download-artifact@v4
         with:

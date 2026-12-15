@@ -52,7 +52,7 @@ jobs:
     env:
       OJP_RELEASE_VERSION: ${{ inputs.version || '1.2.0-PR1' }}
       TRIPLET: ${{ matrix.triplet }}
-      PLATFORM: ${{ matrix.platform }}
+      OJP_RELEASE_PLATFORM: ${{ matrix.platform }}
       HOST_TRIPLET: ${{ startsWith(matrix.platform, 'windows-') && 'x64-windows-static' || matrix.triplet }}
     steps:
       - uses: actions/checkout@v5
@@ -169,14 +169,14 @@ jobs:
         shell: pwsh
         run: |
           python scripts/package-odbc-release.py --version "$env:OJP_RELEASE_VERSION" `
-            --platform "$env:PLATFORM" --build odbc-release-build `
+            --platform "$env:OJP_RELEASE_PLATFORM" --build odbc-release-build `
             --vcpkg-installed ".release-deps/vcpkg/installed/$env:TRIPLET" `
             --googleapis .release-deps/googleapis --output dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test packaged driver
         shell: pwsh
         run: |
-          $name = "ojp-odbc-$env:OJP_RELEASE_VERSION-$env:PLATFORM"
+          $name = "ojp-odbc-$env:OJP_RELEASE_VERSION-$env:OJP_RELEASE_PLATFORM"
           if ($env:RUNNER_OS -eq 'Windows') {
             Expand-Archive "dist/$name.zip" -DestinationPath extracted
             Copy-Item odbc-release-build/ojp_odbc_release_smoke.exe "extracted/$name/"

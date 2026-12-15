@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
+import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 import zipfile
 from pathlib import Path
@@ -46,6 +50,48 @@ class PackageTest(unittest.TestCase):
                              "vcpkg-dependencies.txt", "licenses/grpc/copyright",
                              "licenses/grpc/vcpkg.spdx.json", "licenses/googleapis/LICENSE"):
                     self.assertIn(f"{name}/{file}", names)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
+    def test_windows_workflow_ignores_msvc_platform(self):
+        workflow = (SCRIPT.parent.parent / ".github/workflows/odbc-release-build.yml").read_text()
+        self.assertIn("OJP_RELEASE_PLATFORM: ${{ matrix.platform }}", workflow)
+        package = re.search(
+            r"(?m)^      - name: Package\n        shell: pwsh\n        run: \|\n"
+            r"((?:          .*\n)+)", workflow)
+        smoke = re.search(
+            r"(?m)^      - name: Test packaged driver\n        shell: pwsh\n        run: \|\n"
+            r"(          \$name = .*\n)", workflow)
+        self.assertIsNotNone(package)
+        self.assertIsNotNone(smoke)
+        script = textwrap.dedent(package.group(1)).replace(
+            "scripts/package-odbc-release.py", f'"{SCRIPT}"')
+        script += textwrap.dedent(smoke.group(1)) + 'Write-Output $name\n'
+
+        for arch in ("x64", "x86"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                build = root / "odbc-release-build"
+                share = root / ".release-deps/vcpkg/installed" / f"{arch}-windows-static/share/grpc"
+                googleapis = root / ".release-deps/googleapis"
+                build.mkdir()
+                share.mkdir(parents=True)
+                googleapis.mkdir(parents=True)
+                for file in ("ojp_odbc.dll", "ojp_odbc_setup.dll", "vcpkg-dependencies.txt"):
+                    (build / file).write_text("test")
+                for file in ("copyright", "vcpkg.spdx.json"):
+                    (share / file).write_text("test")
+                (googleapis / "LICENSE").write_text("test")
+                env = os.environ | {
+                    "OJP_RELEASE_VERSION": "1.2.0-RC1",
+                    "OJP_RELEASE_PLATFORM": f"windows-{arch}",
+                    "PLATFORM": arch,
+                    "TRIPLET": f"{arch}-windows-static",
+                }
+                result = subprocess.run(["pwsh", "-NoProfile", "-Command", script],
+                                        cwd=root, env=env, check=True, capture_output=True, text=True)
+                name = f"ojp-odbc-1.2.0-RC1-windows-{arch}"
+                self.assertEqual(result.stdout.strip().splitlines()[-1], name)
+                self.assertTrue((root / "dist" / f"{name}.zip").is_file())
 
 
 if __name__ == "__main__":

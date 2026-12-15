@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(ojp_client_cpp_odbc VERSION 0.1.0 LANGUAGES CXX)
 
 set(OJP_ODBC_RELEASE_VERSION "${PROJECT_VERSION}" CACHE STRING "OJP release version")
+option(OJP_ODBC_RESTRICT_EXPORTS "Restrict exported symbols to the public ODBC API" OFF)
 if(NOT OJP_ODBC_RELEASE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[A-Za-z][A-Za-z0-9]*)?$")
     message(FATAL_ERROR "Invalid OJP_ODBC_RELEASE_VERSION: ${OJP_ODBC_RELEASE_VERSION}")
 endif()
@@ -127,14 +128,16 @@ set_target_properties(ojp_odbc PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN YES)
 
-if(APPLE)
-    target_link_options(ojp_odbc PRIVATE
-        "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
-    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(ojp_odbc PRIVATE
-        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
-    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+if(OJP_ODBC_RESTRICT_EXPORTS)
+    if(APPLE)
+        target_link_options(ojp_odbc PRIVATE
+            "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+        set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(ojp_odbc PRIVATE
+            "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+        set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+    endif()
 endif()
 
 option(OJP_ODBC_RELEASE_SMOKE_TEST "Build the release archive smoke test" OFF)

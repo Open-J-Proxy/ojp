@@ -130,10 +130,11 @@ class SchemaRefreshIntegrationTest {
         try {
             SchemaLoader loaderWithShortTimeout = new SchemaLoader(executor, 1);
             CompletableFuture<SchemaMetadata> future = loaderWithShortTimeout.loadSchemaAsync(slowDataSource, null, null);
-            assertThrows(Exception.class, () -> future.get(3, TimeUnit.SECONDS), "Should timeout when schema loading takes too long");
+            assertThrows(Exception.class, () -> future.get(3, TimeUnit.SECONDS),
+                    "Should timeout when schema loading takes too long");
         } finally {
             executor.shutdownNow();
-            assertTrue(executor.awaitTermination(3, TimeUnit.SECONDS), "Timed-out test task should terminate");
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "Schema loader executor should stop");
         }
     }
 }

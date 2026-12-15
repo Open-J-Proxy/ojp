@@ -46,8 +46,8 @@ jobs:
         run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
       - name: Download PostgreSQL JDBC driver
         run: |
-          mkdir -p ojp-libs
-          curl -fsSL https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar -o ojp-libs/postgresql.jar
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=cockroachdb -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
       - name: Start CockroachDB
         run: |
           prefix="ojp-node-cockroach-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

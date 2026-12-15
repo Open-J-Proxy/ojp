@@ -48,6 +48,7 @@
 #include <vector>
 
 #include <grpcpp/grpcpp.h>
+#include <absl/strings/charconv.h>
 
 namespace {
 
@@ -1893,7 +1894,7 @@ bool cell_as_double(const Cell& cell, double* output) {
         *output = *value ? 1.0 : 0.0;
     } else if (const auto* value = std::get_if<std::string>(&cell)) {
         const std::string text = trim_copy(*value);
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), *output);
+        const auto result = absl::from_chars(text.data(), text.data() + text.size(), *output);
         return result.ec == std::errc{} && result.ptr == text.data() + text.size() && !text.empty();
     } else {
         return false;
@@ -2919,7 +2920,7 @@ bool coerce_parameter_value(ParameterValue* value, ParameterTypeProto type,
             case ParameterValue::kDoubleValue: *number = value->double_value(); return true;
             case ParameterValue::kStringValue: {
                 const std::string text = trim_copy(value->string_value());
-                const auto result = std::from_chars(text.data(), text.data() + text.size(), *number);
+                const auto result = absl::from_chars(text.data(), text.data() + text.size(), *number);
                 return !text.empty() && result.ec == std::errc{} && result.ptr == text.data() + text.size();
             }
             default: return false;
@@ -5577,7 +5578,7 @@ SQLRETURN get_sql_info_text(ConnectionHandle* connection, HandleBase* handle,
             *text = current_catalog_from_url(connection->url);
             return SQL_SUCCESS;
         case SQL_DRIVER_NAME: *text = "libojp_odbc"; return SQL_SUCCESS;
-        case SQL_DRIVER_VER: *text = "00.01.0000"; return SQL_SUCCESS;
+        case SQL_DRIVER_VER: *text = OJP_ODBC_DRIVER_VERSION; return SQL_SUCCESS;
         case SQL_DRIVER_ODBC_VER:
         case SQL_ODBC_VER: *text = "03.80"; return SQL_SUCCESS;
         case SQL_DBMS_NAME:

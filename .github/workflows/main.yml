@@ -245,26 +245,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ojp-server/ojp-libs
-          key: jdbc-drivers-image-${{ hashFiles('ojp-server/download-drivers.sh') }}-jcc-11.5.9.0-ojdbc11-23.8.0.25.04-mssql-12.8.2.jre11
+          key: jdbc-drivers-image-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
 
       - name: Download JDBC drivers for all Java integration suites
         run: |
           bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
           VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-plugin-sql-enhancer)
           cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-${VERSION}.jar" ojp-server/ojp-libs/ojp-plugin-sql-enhancer.jar
-          for artifact in \
-            com.ibm.db2:jcc:11.5.9.0 \
-            com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
-            com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11; do
-            IFS=: read -r _ artifact_id version <<< "$artifact"
-            if [ -f "ojp-server/ojp-libs/${artifact_id}-${version}.jar" ]; then
-              echo "Using cached ${artifact_id}-${version}.jar"
-              continue
-            fi
-            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
-              -Dartifact="$artifact" \
-              -DoutputDirectory=ojp-server/ojp-libs \
-              -Dmdep.stripVersion=false
+          for database in db2 oracle sqlserver; do
+            bash scripts/mvn-with-rate-limit-retry.sh -f scripts/odbc-jdbc-drivers/pom.xml \
+              "-Dodbc.database=$database" -Dodbc.drivers.directory="$PWD/ojp-server/ojp-libs" process-resources
           done
 
       - name: Log in to GHCR
@@ -556,7 +546,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -646,7 +636,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
 
       - name: Download open source JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -748,7 +738,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
+          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
 
       - name: Download JDBC drivers
         run: bash ojp-server/download-drivers.sh ./ojp-libs
@@ -1356,15 +1346,9 @@ jobs:
         run: |
           bash ojp-server/download-drivers.sh ./ojp-libs
           case "$DATABASE" in
-            oracle)
-              mvn -q dependency:copy -Dartifact=com.oracle.database.jdbc:ojdbc11:23.8.0.25.04 \
-                -DoutputDirectory=ojp-libs -Dmdep.stripVersion=false
-              ;;
-            sqlserver)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.8.2.jre11/mssql-jdbc-12.8.2.jre11.jar -o ojp-libs/mssql-jdbc.jar
-              ;;
-            db2)
-              curl -fsSL https://repo.maven.apache.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar -o ojp-libs/db2-jcc.jar
+            oracle|sqlserver|db2)
+              ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+                "-Dodbc.database=$DATABASE" -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
               ;;
           esac
 
@@ -3776,192 +3760,35 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
       - *setup-maven-mirror-trusted
       - *setup-maven-mirror-direct
-
-      - name: Build and Install (ojp-grpc-commons)
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
-
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
-        with:
-          path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
-
-      - name: Download open source JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
-
-      - name: Build (ojp-server)
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
-
-      - name: Install C++ gRPC and ODBC build dependencies
+      - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            golang-github-gogo-googleapis-dev \
-            libgrpc++-dev \
-            libprotobuf-dev \
-            protobuf-compiler \
-            protobuf-compiler-grpc \
-            unixodbc-dev
-
-      - name: Start OJP server (background)
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-            -jar "$jar" > /tmp/ojp-server.log 2>&1 &
-          echo "OJP server PID=$!"
-
-      - name: Wait for OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server.log 2>/dev/null; then
-              echo "OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for OJP server. Log:"; cat /tmp/ojp-server.log
-          exit 1
-
-      - name: Start second OJP server for H2 multinode tests
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          echo 0 > /tmp/ojp-server-2-concurrency
-          nohup bash -c '
-            while true; do
-              java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-                -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
-                -Dojp.server.maxConcurrentRequests="$(cat /tmp/ojp-server-2-concurrency)" \
-                -jar "$1" >> /tmp/ojp-server-2.log 2>&1 &
-              server_pid=$!
-              echo "$server_pid" > /tmp/ojp-server-2.pid
-              wait "$server_pid" || true
-              sleep 1
-            done
-          ' _ "$jar" > /tmp/ojp-server-2-watchdog.log 2>&1 < /dev/null &
-          echo "Second OJP server watchdog PID=$!"
-
-      - name: Wait for second OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server-2.log 2>/dev/null; then
-              echo "Second OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for second OJP server. Log:"; cat /tmp/ojp-server-2.log
-          exit 1
-
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
       - name: Set up Python for pyodbc
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
       - name: Install pyodbc
         run: python -m pip install pyodbc
-
-      - name: Configure C++ ODBC client
+      - name: Run ODBC integration tests
         run: |
-          cmake -S ojp-client-cpp-odbc -B ojp-client-cpp-odbc/build \
-            -DGOOGLEAPIS_PROTO_DIR=/usr/share/gocode/src/github.com/gogo/googleapis \
-            -DCMAKE_BUILD_TYPE=Release -DOJP_ODBC_TEST_PYODBC=ON
-
-      - name: Build C++ ODBC client and tests
-        run: cmake --build ojp-client-cpp-odbc/build --parallel 2
-
-      - name: Run C++ ODBC unit and H2 L1-L7 tests
-        env:
-          OJP_TEST_H2: 'true'
-          OJP_TEST_H2_ADDR: 'localhost:1059'
-          OJP_TEST_H2_L7: 'true'
-          OJP_TEST_H2_L7_ADDRS: 'localhost:1059,localhost:1060'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbc(Parameters|Tls|Cancel|Batch|SqlRouting|ProcedureMetadata|TablesMetadata|DriverApi|Autocommit|H2L[1-7]Integration|H2(Pyodbc)?Autocommit(Single|Multinode)Integration)$' 20 /tmp/odbc-h2-l1-l7.xml \
-            2>&1 | tee /tmp/cpp-odbc-h2-l1-l9-test.log
-
-      - name: Apply H2 L8 concurrency limit
-        run: |
-          echo 1 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the throttled H2 server"
-          exit 1
-
-      - name: Run C++ ODBC H2 L8 tests
-        env:
-          OJP_TEST_H2_L8: 'true'
-          OJP_TEST_H2_L8_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_H2_L8_FIRST_SERVER_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcH2L8Integration$' 1 /tmp/odbc-h2-l8.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-h2-l1-l9-test.log
-
-      - name: Remove H2 L8 concurrency limit
-        run: |
-          echo 0 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the unlimited-concurrency H2 server"
-          exit 1
-
-      - name: Run C++ ODBC H2 L9 tests
-        env:
-          OJP_TEST_H2_L9: 'true'
-          OJP_TEST_H2_L9_ADDRS: 'localhost:1059,localhost:1060'
-          OJP_TEST_H2_L9_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcH2L9Integration$' 1 /tmp/odbc-h2-l9.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-h2-l1-l9-test.log
-
-      - name: Show ojp-server.log
-        if: always()
-        run: |
-          cat /tmp/ojp-server.log
-          cat /tmp/ojp-server-2.log
-
-      - name: Save C++ ODBC H2 L1-L9 test report and server logs
+          ./mvnw --batch-mode -Podbc-integration-tests -Dodbc.database=h2 \
+            -pl ojp-odbc-integration -am -DskipTests -Dgpg.skip=true verify
+      - name: Save ODBC test reports and server logs
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
           name: cpp-odbc-h2-l1-l9-test-results
-          path: |
-            /tmp/cpp-odbc-h2-l1-l9-test.log
-            /tmp/ojp-server.log
-            /tmp/ojp-server-2.log
+          path: ojp-odbc-integration/target/odbc-results/
           retention-days: 7
 
   # ===========================================================================
@@ -4028,248 +3855,35 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
       - *setup-maven-mirror-trusted
       - *setup-maven-mirror-direct
-
-      - name: Configure required mTLS for OJP servers and C++ ODBC tests
-        run: |
-          cert_dir="$RUNNER_TEMP/ojp-odbc-mtls-certs"
-          bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
-          keystore_password_property=ojp.server.tls.keystore.pass""word
-          truststore_password_property=ojp.server.tls.truststore.pass""word
-          test_store_password=ojp-test-only
-          {
-            echo "OJP_TEST_SERVER_TLS_OPTIONS=-Duser.timezone=UTC -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=$cert_dir/server-keystore.p12 -D${keystore_password_property}=${test_store_password} -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=$cert_dir/server-truststore.p12 -D${truststore_password_property}=${test_store_password} -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true"
-            echo "OJP_CLIENT_TLS_ENABLED=true"
-            echo "OJP_CLIENT_TLS_ROOTCERT=$cert_dir/server-cert.pem"
-            echo "OJP_CLIENT_TLS_CERT=$cert_dir/client-cert.pem"
-            echo "OJP_CLIENT_TLS_KEY=$cert_dir/client-key.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_CERT=$cert_dir/untrusted-client-cert.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_KEY=$cert_dir/untrusted-client-key.pem"
-          } >> "$GITHUB_ENV"
-
-      - name: Build and Install (ojp-grpc-commons)
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
-
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
-        with:
-          path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
-
-      - name: Download open source JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
-
-      - name: Build (ojp-server)
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
-
-      - name: Install C++ gRPC and ODBC build dependencies
+      - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            golang-github-gogo-googleapis-dev \
-            libgrpc++-dev \
-            libprotobuf-dev \
-            protobuf-compiler \
-            protobuf-compiler-grpc \
-            unixodbc-dev
-
-      - name: Start OJP server (background)
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-            -jar "$jar" > /tmp/ojp-server.log 2>&1 &
-          echo "OJP server PID=$!"
-
-      - name: Wait for OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server.log 2>/dev/null; then
-              echo "OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for OJP server. Log:"; cat /tmp/ojp-server.log
-          exit 1
-
-      - name: Start second OJP server (background)
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          echo 0 > /tmp/ojp-server-2-concurrency
-          nohup bash -c '
-            while true; do
-              java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-                -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
-                -Dojp.server.maxConcurrentRequests="$(cat /tmp/ojp-server-2-concurrency)" \
-                -jar "$1" >> /tmp/ojp-server-2.log 2>&1 &
-              server_pid=$!
-              echo "$server_pid" > /tmp/ojp-server-2.pid
-              wait "$server_pid" || true
-              sleep 1
-            done
-          ' _ "$jar" > /tmp/ojp-server-2-watchdog.log 2>&1 < /dev/null &
-          echo "Second OJP server watchdog PID=$!"
-
-      - name: Wait for second OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server-2.log 2>/dev/null; then
-              echo "Second OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for second OJP server. Log:"; cat /tmp/ojp-server-2.log
-          exit 1
-
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
       - name: Set up Python for pyodbc
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
       - name: Install pyodbc
         run: python -m pip install pyodbc
-
-      - name: Configure C++ ODBC client
+      - name: Run ODBC integration tests
         run: |
-          cmake -S ojp-client-cpp-odbc -B ojp-client-cpp-odbc/build \
-            -DGOOGLEAPIS_PROTO_DIR=/usr/share/gocode/src/github.com/gogo/googleapis \
-            -DCMAKE_BUILD_TYPE=Release -DOJP_ODBC_TEST_PYODBC=ON
-
-      - name: Build C++ ODBC client and tests
-        run: cmake --build ojp-client-cpp-odbc/build --parallel 2
-
-      - name: Run C++ ODBC PostgreSQL L1-L7 and autocommit tests
-        env:
-          OJP_TEST_POSTGRESQL: 'true'
-          OJP_TEST_POSTGRESQL_ADDR: 'localhost:1059'
-          OJP_TEST_POSTGRESQL_L7: 'true'
-          OJP_TEST_POSTGRESQL_L7_ADDRS: 'localhost:1059,localhost:1060'
-          OJP_TEST_POSTGRESQL_L8: 'true'
-          OJP_TEST_POSTGRESQL_L8_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE: '/tmp/ojp-server-2.pid'
-          OJP_TEST_POSTGRESQL_L9: 'true'
-          OJP_TEST_POSTGRESQL_L9_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L9_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-          OJP_TEST_POSTGRESQL_L10: 'true'
-          OJP_TEST_POSTGRESQL_L10_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L10_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          docker run --detach --rm --name ojp-odbc-postgres \
-            --publish 5432:5432 \
-            --env POSTGRES_USER=testuser \
-            --env POSTGRES_PASSWORD=testpassword \
-            --env POSTGRES_DB=defaultdb \
-            postgres:17 \
-            -c max_prepared_transactions=100
-          for i in $(seq 1 30); do
-            if docker exec ojp-odbc-postgres pg_isready -U testuser -d defaultdb; then
-              break
-            fi
-            if [ "$i" -eq 30 ]; then
-              docker logs ojp-odbc-postgres
-              exit 1
-            fi
-            sleep 2
-          done
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcPostgreSql(L[1-7]|(Pyodbc)?Autocommit(Single|Multinode))Integration$' 11 /tmp/odbc-postgresql-l1-l7.xml \
-            2>&1 | tee ojp-client-cpp-odbc/build/cpp-odbc-postgresql-l1-l10-test.log
-
-      - name: Apply L8-only concurrency limit
-        run: |
-          echo 1 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the PostgreSQL L8 OJP server"
-          exit 1
-
-      - name: Run C++ ODBC PostgreSQL L8 test
-        env:
-          OJP_TEST_POSTGRESQL_L8: 'true'
-          OJP_TEST_POSTGRESQL_L8_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcPostgreSqlL8Integration$' 1 /tmp/odbc-postgresql-l8.xml \
-            2>&1 | tee -a ojp-client-cpp-odbc/build/cpp-odbc-postgresql-l1-l10-test.log
-
-      - name: Remove L8-only concurrency limit
-        run: |
-          echo 0 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the unlimited-concurrency PostgreSQL server"
-          exit 1
-
-      - name: Run C++ ODBC PostgreSQL L9-L10 tests
-        env:
-          OJP_TEST_POSTGRESQL_L9: 'true'
-          OJP_TEST_POSTGRESQL_L9_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L9_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-          OJP_TEST_POSTGRESQL_L10: 'true'
-          OJP_TEST_POSTGRESQL_L10_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_POSTGRESQL_L10_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcPostgreSqlL(9|10)Integration$' 2 /tmp/odbc-postgresql-l9-l10.xml \
-            2>&1 | tee -a ojp-client-cpp-odbc/build/cpp-odbc-postgresql-l1-l10-test.log
-
-      - name: Show OJP server log
-        if: always()
-        run: |
-          cat /tmp/ojp-server.log
-          cat /tmp/ojp-server-2.log
-
-      - name: Show PostgreSQL logs
-        if: always()
-        run: |
-          docker logs ojp-odbc-postgres 2>&1 || true
-          docker stop ojp-odbc-postgres || true
-
-      - name: Save C++ ODBC PostgreSQL test report and server log
+          ./mvnw --batch-mode -Podbc-integration-tests -Dodbc.database=postgresql \
+            -pl ojp-odbc-integration -am -DskipTests -Dgpg.skip=true verify
+      - name: Save ODBC test reports and server logs
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
           name: cpp-odbc-postgresql-l1-l10-test-results
-          path: |
-            ojp-client-cpp-odbc/build/cpp-odbc-postgresql-l1-l10-test.log
-            /tmp/ojp-server.log
-            /tmp/ojp-server-2.log
+          path: ojp-odbc-integration/target/odbc-results/
           retention-days: 7
 
   # ===========================================================================
@@ -4286,266 +3900,40 @@ jobs:
     if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.cpp == 'true' && needs.h2-integration-gate.result == 'success' }}
     permissions:
       contents: read
-    services:
-      mariadb:
-        image: mariadb:10.11
-        env:
-          MYSQL_DATABASE: defaultdb
-          MYSQL_USER: testuser
-          MYSQL_PASSWORD: testpassword
-          MYSQL_ROOT_PASSWORD: rootpassword
-        options: >-
-          --health-cmd "mysqladmin ping -h localhost -u root -prootpassword"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-        ports:
-          - 3307:3306
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_DATABASE: defaultdb
-          MYSQL_USER: testuser
-          MYSQL_PASSWORD: testpassword
-          MYSQL_ROOT_PASSWORD: rootpassword
-        options: >-
-          --health-cmd "mysqladmin ping -h localhost -u root -prootpassword"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-        ports:
-          - 3306:3306
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
       - *setup-maven-mirror-trusted
       - *setup-maven-mirror-direct
-
-      - name: Configure required mTLS for OJP servers and C++ ODBC tests
-        run: |
-          cert_dir="$RUNNER_TEMP/ojp-odbc-mtls-certs"
-          bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
-          keystore_password_property=ojp.server.tls.keystore.pass""word
-          truststore_password_property=ojp.server.tls.truststore.pass""word
-          test_store_password=ojp-test-only
-          {
-            echo "OJP_TEST_SERVER_TLS_OPTIONS=-Duser.timezone=UTC -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=$cert_dir/server-keystore.p12 -D${keystore_password_property}=${test_store_password} -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=$cert_dir/server-truststore.p12 -D${truststore_password_property}=${test_store_password} -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true"
-            echo "OJP_CLIENT_TLS_ENABLED=true"
-            echo "OJP_CLIENT_TLS_ROOTCERT=$cert_dir/server-cert.pem"
-            echo "OJP_CLIENT_TLS_CERT=$cert_dir/client-cert.pem"
-            echo "OJP_CLIENT_TLS_KEY=$cert_dir/client-key.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_CERT=$cert_dir/untrusted-client-cert.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_KEY=$cert_dir/untrusted-client-key.pem"
-          } >> "$GITHUB_ENV"
-
-      - name: Build and Install (ojp-grpc-commons)
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
-
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
-        with:
-          path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}
-
-      - name: Download open source JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
-
-      - name: Build (ojp-server)
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
-
-      - name: Install C++ gRPC and ODBC build dependencies
+      - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            golang-github-gogo-googleapis-dev \
-            libgrpc++-dev \
-            libprotobuf-dev \
-            protobuf-compiler \
-            protobuf-compiler-grpc \
-            unixodbc-dev
-
-      - name: Start OJP server
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-            -Dojp.server.logLevel=DEBUG \
-            -jar "$jar" > /tmp/ojp-server.log 2>&1 &
-          echo "OJP server PID=$!"
-
-      - name: Wait for OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server.log 2>/dev/null; then
-              echo "OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for OJP server. Log:"
-          cat /tmp/ojp-server.log
-          exit 1
-
-      - name: Grant MySQL XA recovery permission
-        run: |
-          for attempt in $(seq 1 60); do
-            user_count=$(docker exec ${{ job.services.mysql.id }} mysql -Nuroot -prootpassword \
-              -e "SELECT COUNT(*) FROM mysql.user WHERE user='testuser' AND host='%';" 2>/dev/null || true)
-            if [ "$user_count" = "1" ]; then
-              break
-            fi
-            sleep 1
-          done
-          if [ "$user_count" != "1" ]; then
-            echo "Timed out waiting for the MySQL testuser account to be initialized"
-            exit 1
-          fi
-          docker exec ${{ job.services.mysql.id }} \
-            mysql -uroot -prootpassword \
-            -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
-
-      - name: Start restartable second OJP server for L8-L10
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          echo 0 > /tmp/ojp-server-2-concurrency
-          nohup bash -c '
-            while true; do
-              java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-                -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
-                -Dojp.server.maxConcurrentRequests="$(cat /tmp/ojp-server-2-concurrency)" \
-                -jar "$1" >> /tmp/ojp-server-2.log 2>&1 &
-              server_pid=$!
-              echo "$server_pid" > /tmp/ojp-server-2.pid
-              wait "$server_pid" || true
-              sleep 1
-            done
-          ' _ "$jar" > /tmp/ojp-server-2-watchdog.log 2>&1 < /dev/null &
-          echo "Second OJP server watchdog PID=$!"
-
-      - name: Wait for second OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server-2.log 2>/dev/null; then
-              echo "Second OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for second OJP server. Log:"
-          cat /tmp/ojp-server-2.log
-          exit 1
-
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
       - name: Set up Python for pyodbc
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
       - name: Install pyodbc
         run: python -m pip install pyodbc
-
-      - name: Configure and build C++ ODBC client
+      - name: Run ODBC integration tests
         run: |
-          cmake -S ojp-client-cpp-odbc -B ojp-client-cpp-odbc/build \
-            -DGOOGLEAPIS_PROTO_DIR=/usr/share/gocode/src/github.com/gogo/googleapis \
-            -DCMAKE_BUILD_TYPE=Release -DOJP_ODBC_TEST_PYODBC=ON
-          cmake --build ojp-client-cpp-odbc/build --parallel 2
-
-      - name: Run shared C++ ODBC L1-L7 and autocommit tests
-        run: |
-          set -o pipefail
-          export OJP_TEST_MARIADB=true
-          export OJP_TEST_MARIADB_ADDR=localhost:1059
-          export OJP_TEST_MARIADB_L7=true
-          export OJP_TEST_MARIADB_L7_ADDRS=localhost:1059,localhost:1060
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcMariaDB(L[1-7]|(Pyodbc)?Autocommit(Single|Multinode))Integration$' 11 /tmp/odbc-mariadb-l1-l7.xml \
-            2>&1 | tee /tmp/cpp-odbc-mariadb-mysql-l1-l10-test.log
-
-      - name: Apply L8-only concurrency limit
-        run: |
-          echo 1 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the MariaDB L8 OJP server"
-          exit 1
-
-      - name: Run shared C++ ODBC L8 test
-        env:
-          OJP_TEST_MARIADB_L8: 'true'
-          OJP_TEST_MARIADB_L8_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_MARIADB_L8_FIRST_SERVER_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcMariaDBL8Integration$' 1 /tmp/odbc-mariadb-l8.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-mariadb-mysql-l1-l10-test.log
-
-      - name: Remove L8-only concurrency limit for XA suites
-        run: |
-          echo 0 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          for i in $(seq 1 30); do
-            new_pid=$(cat /tmp/ojp-server-2.pid)
-            if [ "$new_pid" != "$old_pid" ] && kill -0 "$new_pid" 2>/dev/null \
-              && (echo > /dev/tcp/localhost/1060) 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for the unlimited-concurrency OJP server"
-          exit 1
-
-      - name: Run shared C++ ODBC L9-L10 tests
-        run: |
-          set -o pipefail
-          for level in 9 10; do
-            export "OJP_TEST_MARIADB_L${level}=true"
-            export "OJP_TEST_MARIADB_L${level}_ADDRS=localhost:1060,localhost:1059"
-            export "OJP_TEST_MARIADB_L${level}_TARGET_PID_FILE=/tmp/ojp-server-2.pid"
-          done
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcMariaDBL(9|10)Integration$' 2 /tmp/odbc-mariadb-l9-l10.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-mariadb-mysql-l1-l10-test.log
-
-      - name: Show OJP server log
-        if: always()
-        run: |
-          cat /tmp/ojp-server.log
-          cat /tmp/ojp-server-2.log
-
-      - name: Save shared C++ ODBC test report and server log
+          ./mvnw --batch-mode -Podbc-integration-tests -Dodbc.database=mariadb \
+            -pl ojp-odbc-integration -am -DskipTests -Dgpg.skip=true verify
+      - name: Save ODBC test reports and server logs
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
           name: cpp-odbc-mariadb-mysql-l1-l10-test-results
-          path: |
-            /tmp/cpp-odbc-mariadb-mysql-l1-l10-test.log
-            /tmp/ojp-server.log
-            /tmp/ojp-server-2.log
+          path: ojp-odbc-integration/target/odbc-results/
           retention-days: 7
 
   # ===========================================================================
@@ -4567,260 +3955,35 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           java-version: 25
           distribution: 'temurin'
           cache: maven
-
       - *setup-maven-mirror-trusted
       - *setup-maven-mirror-direct
-
-      - name: Configure required mTLS for OJP servers and C++ ODBC tests
-        run: |
-          cert_dir="$RUNNER_TEMP/ojp-odbc-mtls-certs"
-          bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
-          keystore_password_property=ojp.server.tls.keystore.pass""word
-          truststore_password_property=ojp.server.tls.truststore.pass""word
-          test_store_password=ojp-test-only
-          {
-            echo "OJP_TEST_SERVER_TLS_OPTIONS=-Duser.timezone=UTC -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=$cert_dir/server-keystore.p12 -D${keystore_password_property}=${test_store_password} -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=$cert_dir/server-truststore.p12 -D${truststore_password_property}=${test_store_password} -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true"
-            echo "OJP_CLIENT_TLS_ENABLED=true"
-            echo "OJP_CLIENT_TLS_ROOTCERT=$cert_dir/server-cert.pem"
-            echo "OJP_CLIENT_TLS_CERT=$cert_dir/client-cert.pem"
-            echo "OJP_CLIENT_TLS_KEY=$cert_dir/client-key.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_CERT=$cert_dir/untrusted-client-cert.pem"
-            echo "OJP_TEST_TLS_UNTRUSTED_KEY=$cert_dir/untrusted-client-key.pem"
-          } >> "$GITHUB_ENV"
-
-      - name: Build and Install (ojp-grpc-commons)
-        run: mvn clean install -pl ojp-grpc-commons -am -DskipTests -Dgpg.skip=true
-
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
-        with:
-          path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh') }}-mssql-12.8.2.jre11
-
-      - name: Download SQL Server JDBC driver
-        run: |
-          mkdir -p ojp-libs
-          if [ -f ojp-libs/mssql-jdbc-12.8.2.jre11.jar ]; then
-            echo "Using cached mssql-jdbc-12.8.2.jre11.jar"
-          else
-            bash scripts/mvn-with-rate-limit-retry.sh dependency:copy \
-              -Dartifact=com.microsoft.sqlserver:mssql-jdbc:12.8.2.jre11 \
-              -DoutputDirectory=ojp-libs \
-              -Dmdep.stripVersion=false
-          fi
-
-      - name: Download open source JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
-
-      - name: Build (ojp-server)
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
-
-      - name: Install C++ gRPC and ODBC build dependencies
+      - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            golang-github-gogo-googleapis-dev \
-            libgrpc++-dev \
-            libprotobuf-dev \
-            protobuf-compiler \
-            protobuf-compiler-grpc \
-            unixodbc-dev
-
-      - name: Start SQL Server database
-        run: |
-          docker run --detach --rm --name ojp-odbc-sqlserver \
-            --publish 1433:1433 \
-            --env ACCEPT_EULA=Y \
-            --env MSSQL_SA_PASSWORD='TestPassword123!' \
-            mcr.microsoft.com/mssql/server:2022-latest
-          for i in $(seq 1 60); do
-            if docker exec ojp-odbc-sqlserver \
-              /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-              -P 'TestPassword123!' -C -b -Q 'SELECT 1' >/dev/null 2>&1; then
-              break
-            fi
-            if [ "$i" -eq 60 ]; then
-              docker logs ojp-odbc-sqlserver
-              exit 1
-            fi
-            sleep 2
-          done
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -Q \
-            "IF DB_ID('defaultdb') IS NULL CREATE DATABASE defaultdb;"
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -Q \
-            "ALTER DATABASE defaultdb SET READ_COMMITTED_SNAPSHOT ON;"
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -Q \
-            "IF NOT EXISTS (SELECT * FROM sys.sql_logins WHERE name = 'testuser') CREATE LOGIN testuser WITH PASSWORD = 'TestPassword123!';"
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -d defaultdb -Q \
-            "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') BEGIN CREATE USER testuser FOR LOGIN testuser; ALTER ROLE db_owner ADD MEMBER testuser; END"
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -d master -Q \
-            "EXEC sp_sqljdbc_xa_install;"
-          docker exec ojp-odbc-sqlserver \
-            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
-            -P 'TestPassword123!' -C -b -d master -Q \
-            "IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'testuser') CREATE USER testuser FOR LOGIN testuser; GRANT EXECUTE ON xp_sqljdbc_xa_init TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_start TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_end TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_prepare TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_commit TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_rollback TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_recover TO testuser; GRANT EXECUTE ON xp_sqljdbc_xa_forget TO testuser; IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'SqlJDBCXAUser' AND type = 'R') CREATE ROLE [SqlJDBCXAUser]; ALTER ROLE [SqlJDBCXAUser] ADD MEMBER testuser;"
-
-      - name: Start OJP server (background)
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-            -jar "$jar" > /tmp/ojp-server.log 2>&1 &
-          echo "OJP server PID=$!"
-
-      - name: Wait for OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server.log 2>/dev/null; then
-              echo "OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for OJP server. Log:"; cat /tmp/ojp-server.log
-          exit 1
-
-      - name: Start second OJP server for SQL Server multinode tests
-        env:
-          JAVA_TOOL_OPTIONS: ${{ env.OJP_TEST_SERVER_TLS_OPTIONS }}
-        run: |
-          jar=$(find ojp-server/target -maxdepth 1 -name 'ojp-server-*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
-          echo 0 > /tmp/ojp-server-2-concurrency
-          nohup bash -c '
-            while true; do
-              java -Duser.timezone=UTC -Dojp.libs.path=./ojp-libs \
-                -Dojp.server.port=1060 -Dojp.prometheus.port=9160 \
-                -Dojp.server.maxConcurrentRequests="$(cat /tmp/ojp-server-2-concurrency)" \
-                -jar "$1" >> /tmp/ojp-server-2.log 2>&1 &
-              server_pid=$!
-              echo "$server_pid" > /tmp/ojp-server-2.pid
-              wait "$server_pid" || true
-              sleep 1
-            done
-          ' _ "$jar" > /tmp/ojp-server-2-watchdog.log 2>&1 < /dev/null &
-          echo "Second OJP server watchdog PID=$!"
-
-      - name: Wait for second OJP server to start
-        run: |
-          for i in $(seq 1 30); do
-            if grep -q "OJP gRPC Server started" /tmp/ojp-server-2.log 2>/dev/null; then
-              echo "Second OJP server ready after ${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Timed out waiting for second OJP server. Log:"; cat /tmp/ojp-server-2.log
-          exit 1
-
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
       - name: Set up Python for pyodbc
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
       - name: Install pyodbc
         run: python -m pip install pyodbc
-
-      - name: Configure C++ ODBC client
+      - name: Run ODBC integration tests
         run: |
-          cmake -S ojp-client-cpp-odbc -B ojp-client-cpp-odbc/build \
-            -DGOOGLEAPIS_PROTO_DIR=/usr/share/gocode/src/github.com/gogo/googleapis \
-            -DCMAKE_BUILD_TYPE=Release -DOJP_ODBC_TEST_PYODBC=ON
-
-      - name: Build C++ ODBC client and tests
-        run: cmake --build ojp-client-cpp-odbc/build --parallel 2
-
-      - name: Run C++ ODBC SQL Server L1 through L7 and data type tests
-        env:
-          OJP_TEST_SQLSERVER: 'true'
-          OJP_TEST_SQLSERVER_ADDR: 'localhost:1059'
-          OJP_TEST_SQLSERVER_L7: 'true'
-          OJP_TEST_SQLSERVER_L7_ADDRS: 'localhost:1059,localhost:1060'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcSqlServer(L[1-7]|DataTypes|(Pyodbc)?Autocommit(Single|Multinode))Integration$' 12 /tmp/odbc-sqlserver-l1-l7.xml \
-            2>&1 | tee /tmp/cpp-odbc-sqlserver-l1-l10-test.log
-
-      - name: Apply SQL Server L8 concurrency limit
-        run: |
-          echo 1 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          timeout 60 bash -c 'until [ "$(cat "$1")" != "$2" ] && (echo > /dev/tcp/localhost/1060) 2>/dev/null; do sleep 1; done' _ /tmp/ojp-server-2.pid "$old_pid"
-
-      - name: Run C++ ODBC SQL Server L8 tests
-        env:
-          OJP_TEST_SQLSERVER_L8: 'true'
-          OJP_TEST_SQLSERVER_L8_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_SQLSERVER_L8_FIRST_SERVER_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcSqlServerL8Integration$' 1 /tmp/odbc-sqlserver-l8.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-sqlserver-l1-l10-test.log
-
-      - name: Remove SQL Server L8 concurrency limit
-        run: |
-          echo 0 > /tmp/ojp-server-2-concurrency
-          old_pid=$(cat /tmp/ojp-server-2.pid)
-          kill "$old_pid"
-          timeout 60 bash -c 'until [ "$(cat "$1")" != "$2" ] && (echo > /dev/tcp/localhost/1060) 2>/dev/null; do sleep 1; done' _ /tmp/ojp-server-2.pid "$old_pid"
-
-      - name: Run C++ ODBC SQL Server L9 and L10 tests
-        env:
-          OJP_TEST_SQLSERVER_L9: 'true'
-          OJP_TEST_SQLSERVER_L9_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_SQLSERVER_L9_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-          OJP_TEST_SQLSERVER_L10: 'true'
-          OJP_TEST_SQLSERVER_L10_ADDRS: 'localhost:1060,localhost:1059'
-          OJP_TEST_SQLSERVER_L10_TARGET_PID_FILE: '/tmp/ojp-server-2.pid'
-        run: |
-          set -o pipefail
-          bash scripts/run-odbc-ci-tests.sh \
-            '^OjpOdbcSqlServerL(9|10)Integration$' 2 /tmp/odbc-sqlserver-l9-l10.xml \
-            2>&1 | tee -a /tmp/cpp-odbc-sqlserver-l1-l10-test.log
-
-      - name: Show OJP server log
-        if: always()
-        run: |
-          cat /tmp/ojp-server.log
-          cat /tmp/ojp-server-2.log
-
-      - name: Show SQL Server logs
-        if: always()
-        run: |
-          docker logs ojp-odbc-sqlserver 2>&1 || true
-          docker stop ojp-odbc-sqlserver || true
-
-      - name: Save C++ ODBC SQL Server test report and server logs
+          ./mvnw --batch-mode -Podbc-integration-tests -Dodbc.database=sqlserver \
+            -pl ojp-odbc-integration -am -DskipTests -Dgpg.skip=true verify
+      - name: Save ODBC test reports and server logs
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
           name: cpp-odbc-sqlserver-l1-l10-test-results
-          path: |
-            /tmp/cpp-odbc-sqlserver-l1-l10-test.log
-            /tmp/ojp-server.log
-            /tmp/ojp-server-2.log
+          path: ojp-odbc-integration/target/odbc-results/
           retention-days: 7
 
   # C++ ODBC Oracle, DB2 and CockroachDB suites.

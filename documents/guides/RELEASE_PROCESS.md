@@ -56,6 +56,16 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
+ODBC releases use the same version as the server and JDBC driver and are
+published to the separate
+[ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).
+Under the [versioning policy](../VERSIONING.md), major and feature releases
+have a zero patch number (for example `2.0.0` and `1.2.0`); patch releases such
+as `1.2.1` are bug-fix releases and are not eligible. Select **Include ODBC
+release** to call the separate ODBC workflow with the Java release version. See
+[Releasing ODBC](../../ojp-client-cpp-odbc/RELEASING.md) for authorization,
+credential setup, platforms, verification and installation details.
+
 The workflow builds Slim and Full from the same server artifact and validates
 both before publishing to Docker Hub. The unsuffixed version and `-slim` tags
 refer to Slim; `-full` refers to Full. Only non-LTS GA releases move `latest`,
@@ -155,6 +165,7 @@ and add the following **Repository secrets**:
 | `DOCKERHUB_USER` | Docker Hub username (`rrobetti`) |
 | `DOCKERHUB_TOKEN` | Docker Hub access token |
 | `RELEASE_TOKEN` | (Recommended) A Personal Access Token (PAT) with `repo` and `workflow` scopes, used to push commits (including workflow updates) and tags. Its owner must be allowed by branch and tag rulesets. If omitted, `GITHUB_TOKEN` is used, which cannot push workflow changes and may be blocked by protection rules. |
+| `ODBC_RELEASES_TOKEN` | Required only when publishing ODBC: fine-grained PAT restricted to `Open-J-Proxy/ojp-odbc-releases`, with **Contents: Read and write** permission. See [ODBC release access setup](../../ojp-client-cpp-odbc/RELEASING.md#publishing-access-setup). |
 
 ### Optional Maven Central cache
 

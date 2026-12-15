@@ -26,6 +26,9 @@ ojp-server/target/empty-libs/
 # macOS hidden files
 **/.DS_Store
 
+# Python bytecode
+__pycache__/
+
 # .NET build artifacts
 **/bin/
 **/obj/

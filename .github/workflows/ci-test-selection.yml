@@ -113,6 +113,9 @@ jobs:
               - 'ojp-client-cpp-odbc/**'
               - '.github/workflows/cpp-odbc-database-integration.yml'
               - 'scripts/run-odbc-ci-tests.sh'
+              - 'scripts/run-odbc-maven-tests.sh'
+              - 'scripts/odbc-jdbc-drivers/**'
+              - 'ojp-odbc-integration/**'
               - '!**/*.md'
             dart:
               - 'ojp-client-dart-drift/**'
@@ -125,19 +128,22 @@ jobs:
               - '!**/*.md'
             node:
               - '{ojp-node-driver/**,.github/workflows/node-client-integration.yml,.github/workflows/node-oracle-integration.yml,.github/workflows/node-db2-integration.yml,.github/workflows/node-cockroachdb-integration.yml}'
+              - 'scripts/odbc-jdbc-drivers/**'
               - '!**/*.md'
             node_typeorm:
               - 'ojp-node-typeorm-adapter/**'
               - '!**/*.md'
             unknown:
               - '**'
-              - '!{documents,ojp-grpc-contract,ojp-grpc-commons,ojp-server,ojp-extension-api,ojp-plugin-example,ojp-plugin-sql-enhancer,ojp-datasource-api,ojp-datasource-hikari,ojp-datasource-dbcp,ojp-xa-pool-commons,ojp-jdbc-driver,ojp-testcontainers,spring-boot-starter-ojp,ojp-node-driver,ojp-node-typeorm-adapter,ojp-client-dotnet-ado-net,ojp-client-ruby-dbi,ojp-client-python-dbapi,ojp-client-cpp-odbc,ojp-client-dart-drift,ojp-client-go-database-sql,ojp-client-php-pdo}/**'
+              - '!{documents,ojp-grpc-contract,ojp-grpc-commons,ojp-server,ojp-extension-api,ojp-plugin-example,ojp-plugin-sql-enhancer,ojp-datasource-api,ojp-datasource-hikari,ojp-datasource-dbcp,ojp-xa-pool-commons,ojp-jdbc-driver,ojp-testcontainers,spring-boot-starter-ojp,ojp-node-driver,ojp-node-typeorm-adapter,ojp-client-dotnet-ado-net,ojp-client-ruby-dbi,ojp-client-python-dbapi,ojp-client-cpp-odbc,ojp-odbc-integration,ojp-client-dart-drift,ojp-client-go-database-sql,ojp-client-php-pdo}/**'
               - '!.github/workflows/node-client-integration.yml'
               - '!.github/workflows/node-oracle-integration.yml'
               - '!.github/workflows/node-db2-integration.yml'
               - '!.github/workflows/node-cockroachdb-integration.yml'
               - '!.github/workflows/cpp-odbc-database-integration.yml'
               - '!scripts/run-odbc-ci-tests.sh'
+              - '!scripts/run-odbc-maven-tests.sh'
+              - '!scripts/odbc-jdbc-drivers/**'
               - '!.github/workflows/ci-test-selection.yml'
               - '!**/*.md'
               - '!{LICENSE,LICENSE.*,NOTICE,NOTICE.*}'

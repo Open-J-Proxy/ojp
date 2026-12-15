@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -38,6 +39,7 @@ class HydratedLobValidationTest {
 
     void setUp(String driverClass, String url, String user, String pwd) throws SQLException {
         Assumptions.assumeTrue(isH2TestEnabled, "Skipping H2 tests - not enabled");
+        LobReleaseServer.assumeServerEnabled(url);
         this.tableName = "hydrated_lob_test";
         conn = DriverManager.getConnection(url, user, pwd);
 
@@ -56,7 +58,7 @@ class HydratedLobValidationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_connection.csv")
+    @CsvFileSource(resources = "/h2_lob_connections.csv")
     void testHydratedLobBehavior(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -134,7 +136,7 @@ class HydratedLobValidationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_connection.csv")
+    @CsvFileSource(resources = "/h2_lob_connections.csv")
     void testHydratedBinaryStreamBehavior(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
         setUp(driverClass, url, user, pwd);
 

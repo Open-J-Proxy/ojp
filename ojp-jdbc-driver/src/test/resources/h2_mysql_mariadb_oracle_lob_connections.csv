@@ -1,0 +1,8 @@
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_h2:~/test,sa,
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_h2:~/test_lob_release,sa,
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_mysql://localhost:3306/defaultdb,testuser,testpassword
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_mysql://localhost:3306/defaultdb,testuser,testpassword
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_mariadb://localhost:3307/defaultdb,testuser,testpassword
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_mariadb://localhost:3307/defaultdb,testuser,testpassword
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_oracle:thin:@localhost:1521/XEPDB1,testuser,testpassword
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_oracle:thin:@localhost:1521/XEPDB1,testuser,testpassword

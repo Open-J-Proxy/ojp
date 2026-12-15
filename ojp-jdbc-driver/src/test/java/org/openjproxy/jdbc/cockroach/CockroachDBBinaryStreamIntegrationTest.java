@@ -3,6 +3,7 @@ package org.openjproxy.jdbc.cockroach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,8 +37,9 @@ class CockroachDBBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void createAndReadingBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         assumeFalse(!isTestEnabled, "Skipping CockroachDB tests");
 
@@ -98,8 +100,9 @@ class CockroachDBBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void createAndReadingLargeBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         assumeFalse(!isTestEnabled, "Skipping CockroachDB tests");
 
@@ -152,8 +155,9 @@ class CockroachDBBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void testBinaryStreamWithNullValues(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         assumeFalse(!isTestEnabled, "Skipping CockroachDB tests");
 

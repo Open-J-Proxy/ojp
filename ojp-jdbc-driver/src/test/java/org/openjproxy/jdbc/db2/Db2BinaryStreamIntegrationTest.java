@@ -3,6 +3,7 @@ package org.openjproxy.jdbc.db2;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -33,8 +34,9 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
+     @CsvFileSource(resources = "/db2_lob_connections.csv")
      void createAndReadingBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+         LobReleaseServer.assumeServerEnabled(url);
         assumeFalse(isTestDisabled, "Skipping DB2 tests");
 
         Connection conn = DriverManager.getConnection(url, user, pwd);
@@ -99,8 +101,9 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
+     @CsvFileSource(resources = "/db2_lob_connections.csv")
      void createAndReadingLargeBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+         LobReleaseServer.assumeServerEnabled(url);
         assumeFalse(isTestDisabled, "Skipping DB2 tests");
 
         Connection conn = DriverManager.getConnection(url, user, pwd);
@@ -150,8 +153,9 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
+     @CsvFileSource(resources = "/db2_lob_connections.csv")
      void testDb2SpecificBinaryHandling(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
+         LobReleaseServer.assumeServerEnabled(url);
         assumeFalse(isTestDisabled, "Skipping DB2 tests");
 
         Connection conn = DriverManager.getConnection(url, user, pwd);

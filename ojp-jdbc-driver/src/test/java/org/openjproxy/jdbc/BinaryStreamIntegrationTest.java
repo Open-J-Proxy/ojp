@@ -1,5 +1,6 @@
 package org.openjproxy.jdbc;
 
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 import org.openjproxy.jdbc.testutil.TestDBUtils;
 import org.openjproxy.jdbc.testutil.TestDBUtils.ConnectionResult;
 import org.junit.jupiter.api.BeforeAll;
@@ -33,8 +34,9 @@ class BinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_postgres_connections.csv")
+    @CsvFileSource(resources = "/h2_postgres_lob_connections.csv")
     void createAndReadingBinaryStreamSuccessful(String driverClass, String url, String user, String pwd, boolean isXA) throws SQLException, IOException {
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         if (!isH2TestEnabled && url.toLowerCase().contains("_h2:")) {
             return;
@@ -107,8 +109,9 @@ class BinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_postgres_connections.csv")
+    @CsvFileSource(resources = "/h2_postgres_lob_connections.csv")
     void createAndReadingLargeBinaryStreamSuccessful(String driverClass, String url, String user, String pwd, boolean isXA) throws SQLException, IOException {
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         if (!isH2TestEnabled && url.toLowerCase().contains("_h2:")) {
             return;

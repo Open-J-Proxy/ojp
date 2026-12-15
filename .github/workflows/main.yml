@@ -467,11 +467,19 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # This is the key test step - only H2 tests are enabled
       # All other database tests are disabled by default
       - name: Test (ojp-jdbc-driver) with H2 only
         run: >-
-          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableH2Tests=true -DenableLobReleaseServer=true
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
       - name: Verify JDBC H2 L9 XA coverage
@@ -1678,9 +1686,17 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run PostgreSQL-specific tests with -DenablePostgresTests flag
       - name: Test (ojp-jdbc-driver) with PostgreSQL enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenablePostgresTests=true -DenableLobReleaseServer=true
 
       - name: Verify multinode budget with three healthy servers
         if: matrix.java-version == 25
@@ -1849,9 +1865,17 @@ jobs:
           docker exec ${{ job.services.mysql.id }} mysql -uroot -prootpassword \
             -e "GRANT XA_RECOVER_ADMIN ON *.* TO 'testuser'@'%';"
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run MySQL-specific tests with -DenableMySQLTests flag
       - name: Test (ojp-jdbc-driver) with MySQL enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMySQLTests=true -DenableLobReleaseServer=true
 
       - name: Show ojp-server.log
         if: always()
@@ -1951,9 +1975,17 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run MariaDB-specific tests with -DenableMariaDBTests flag
       - name: Test (ojp-jdbc-driver) with MariaDB enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableMariaDBTests=true -DenableLobReleaseServer=true
 
       - name: Show ojp-server.log
         if: always()
@@ -2044,9 +2076,17 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run CockroachDB-specific tests with -DenableCockroachDBTests flag
       - name: Test (ojp-jdbc-driver) with CockroachDB enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableCockroachDBTests=true -DenableLobReleaseServer=true
 
       - name: Show ojp-server.log
         if: always()
@@ -2203,10 +2243,18 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run DB2-specific tests with -DenableDb2Tests flag
       - name: Test (ojp-jdbc-driver) with DB2 enabled
         run: |
-          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true &
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableDb2Tests=true -DenableLobReleaseServer=true &
           test_pid=$!
           elapsed=0
 
@@ -3566,9 +3614,17 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run Oracle-specific tests with -DenableOracleTests flag
       - name: Test (ojp-jdbc-driver) with Oracle enabled
-        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true
+        run: mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true -DenableOracleTests=true -DenableLobReleaseServer=true
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -3656,6 +3712,14 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
 
+      - name: Start OJP Server container (LOB release on port 10598)
+        run: |
+          docker run -d --name ojp-server-lob-release \
+            --network host \
+            -e JAVA_TOOL_OPTIONS="-Dojp.server.port=10598 -Dojp.prometheus.port=9168 -Dojp.server.lob.keepUntilSessionEnd=false" \
+            ${{ env.OJP_IMAGE }}
+          sleep 10
+
       # Run SQL Server-specific tests
       # Uses -DenableSqlServerTests=true flag and filters to SQLServer* test classes
       # TestContainers will automatically start a SQL Server container for these tests
@@ -3663,6 +3727,7 @@ jobs:
         run: |
           mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
             -DenableSqlServerTests=true \
+            -DenableLobReleaseServer=true \
             -Dtest="SQLServer*"
 
       - name: Show ojp-server.log

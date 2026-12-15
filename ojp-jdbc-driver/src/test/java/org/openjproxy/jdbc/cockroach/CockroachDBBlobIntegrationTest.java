@@ -3,6 +3,7 @@ package org.openjproxy.jdbc.cockroach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +41,7 @@ class CockroachDBBlobIntegrationTest {
 
     void setUp(String driverClass, String url, String user, String pwd) throws SQLException {
         assumeFalse(!isTestEnabled, "CockroachDB tests are not enabled");
+        LobReleaseServer.assumeServerEnabled(url);
         logger.info("Testing temporay table with Driver: {}", driverClass);
         this.tableName = "cockroachdb_blob_test";
         conn = DriverManager.getConnection(url, user, pwd);
@@ -57,7 +59,7 @@ class CockroachDBBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void testCockroachDBBlobCreationAndRetrieval(String driverClass, String url, String user, String pwd) throws SQLException {
         setUp(driverClass, url, user, pwd);
 
@@ -99,7 +101,7 @@ class CockroachDBBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void testCockroachDBLargeBlobHandling(String driverClass, String url, String user, String pwd) throws SQLException {
         setUp(driverClass, url, user, pwd);
 
@@ -142,7 +144,7 @@ class CockroachDBBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void testCockroachDBBlobUpdate(String driverClass, String url, String user, String pwd) throws SQLException {
         setUp(driverClass, url, user, pwd);
 
@@ -195,7 +197,7 @@ class CockroachDBBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    @CsvFileSource(resources = "/cockroachdb_lob_connections.csv")
     void testCockroachDBBlobWithNullValue(String driverClass, String url, String user, String pwd) throws SQLException {
         setUp(driverClass, url, user, pwd);
 

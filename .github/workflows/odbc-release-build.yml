@@ -146,6 +146,9 @@ jobs:
             "-DVCPKG_HOST_TRIPLET=$env:HOST_TRIPLET",
             "-DVCPKG_OVERLAY_TRIPLETS=$env:VCPKG_OVERLAY_TRIPLETS"
           )
+          if ($env:RUNNER_OS -eq 'Windows') {
+            $args += '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded'
+          }
           if ($env:RUNNER_OS -eq 'macOS') {
             $odbc = brew --prefix unixodbc
             $args += "-DODBC_INCLUDE_DIR=$odbc/include", "-DODBC_LIBRARY=$odbc/lib/libodbc.dylib",

@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 project(ojp_client_cpp_odbc VERSION 0.1.0 LANGUAGES CXX)
 
 set(OJP_ODBC_RELEASE_VERSION "${PROJECT_VERSION}" CACHE STRING "OJP release version")
-option(OJP_ODBC_RESTRICT_EXPORTS "Restrict exported symbols to the public ODBC API" OFF)
 if(NOT OJP_ODBC_RELEASE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[A-Za-z][A-Za-z0-9]*)?$")
     message(FATAL_ERROR "Invalid OJP_ODBC_RELEASE_VERSION: ${OJP_ODBC_RELEASE_VERSION}")
 endif()
@@ -128,7 +127,10 @@ set_target_properties(ojp_odbc PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN YES)
 
-if(OJP_ODBC_RESTRICT_EXPORTS)
+include(CTest)
+
+# Test executables link generated gRPC/protobuf symbols from the driver.
+if(NOT BUILD_TESTING)
     if(APPLE)
         target_link_options(ojp_odbc PRIVATE
             "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
@@ -177,7 +179,6 @@ if(WIN32 AND OJP_ODBC_BUILD_SETUP)
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 endif()
 
-include(CTest)
 option(OJP_ODBC_TEST_PYODBC "Run actual-driver pyodbc integration tests" OFF)
 if(BUILD_TESTING)
     if(OJP_ODBC_TEST_PYODBC)

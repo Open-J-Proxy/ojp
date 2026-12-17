@@ -237,7 +237,7 @@ Controls how long LOBs created by clients (`Blob`/`Clob` parameters sent through
 
 | Property                             | Environment Variable                 | Type    | Default | Description                                                                                          | Since          |
 |--------------------------------------|--------------------------------------|---------|---------|------------------------------------------------------------------------------------------------------|----------------|
-| `ojp.server.lob.keepUntilSessionEnd` | `OJP_SERVER_LOB_KEEPUNTILSESSIONEND` | boolean | true    | When `true`, LOBs stay registered in the session until it ends. When `false`, the LOBs bound to a statement are released (`free()`) as soon as that statement has been executed. | 1.1.0-SNAPSHOT |
+| `ojp.server.lob.keepUntilSessionEnd` | `OJP_SERVER_LOB_KEEPUNTILSESSIONEND` | boolean | true    | When `true`, LOBs stay registered in the session until it ends. When `false`, the LOBs bound to a statement are released (`free()`) as soon as that statement has been executed. | 1.2.0 |
 
 **Tuning guidance:**
 - With long-lived sessions (connection pools, desktop applications, ODBC clients) every LOB inserted with the default `true` stays in memory until the connection is closed. Set `false` to release them right after each `executeUpdate`/`executeQuery`.

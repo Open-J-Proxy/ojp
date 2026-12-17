@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.StringReader;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
      void setUp(String driverClass, String url, String user, String password) throws Exception {
+        LobReleaseServer.assumeServerEnabled(url);
         if (url.toLowerCase().contains("mariadb")) {
             assumeFalse(!isMariaDBTestEnabled, "MariaDB tests are not enabled");
         } else {
@@ -150,7 +152,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
     void testBinaryParameterSetters(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 
@@ -179,7 +181,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
     void testTextParameterSetters(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 
@@ -207,7 +209,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
     void shouldPreserveUnicodeAcrossCharacterStreamBoundaries(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
         try (Statement stmt = connection.createStatement()) {

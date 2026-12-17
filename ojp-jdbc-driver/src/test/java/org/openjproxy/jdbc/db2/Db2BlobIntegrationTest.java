@@ -3,6 +3,7 @@ package org.openjproxy.jdbc.db2;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
      void setUp(String driverClass, String url, String user, String pwd) throws SQLException {
         assumeFalse(isTestDisabled, "DB2 tests are disabled");
+        LobReleaseServer.assumeServerEnabled(url);
         
         this.tableName = "DB2INST1.db2_blob_test";
         conn = DriverManager.getConnection(url, user, pwd);
@@ -61,7 +63,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
+    @CsvFileSource(resources = "/db2_lob_connections.csv")
      void testDb2BlobCreationAndRetrieval(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -105,7 +107,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/db2_connection.csv")
+    @CsvFileSource(resources = "/db2_lob_connections.csv")
      void testDb2BlobPerformance(String driverClass, String url, String user, String pwd) throws SQLException, IOException {
         setUp(driverClass, url, user, pwd);
 

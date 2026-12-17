@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.sql.Array;
 import java.sql.Blob;
@@ -51,6 +52,7 @@ public class H2ConnectionExtensiveTests {
     @SneakyThrows
     public void setUp(String driverClass, String url, String user, String password) throws SQLException {
         Assumptions.assumeTrue(isH2TestEnabled, "Skipping H2 tests - not enabled");
+        LobReleaseServer.assumeServerEnabled(url);
         connection = DriverManager.getConnection(url, user, password);
     }
 
@@ -160,7 +162,7 @@ public class H2ConnectionExtensiveTests {
     // ---------- Additional tests for every Connection interface method ----------
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_connection.csv")
+    @CsvFileSource(resources = "/h2_lob_connections.csv")
     void testAllConnectionMethods(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 

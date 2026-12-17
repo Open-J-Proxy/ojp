@@ -1,6 +1,6 @@
 package org.openjproxy.jdbc.sqlServer;
 
-import org.openjproxy.jdbc.testutil.SQLServerConnectionProvider;
+import org.openjproxy.jdbc.testutil.SQLServerLobConnectionProvider;
 import org.junit.Assert;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -57,7 +57,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerBlobCreationAndRetrieval(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -99,7 +99,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerLargeBlobHandling(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -147,7 +147,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerBlobBinaryStream(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -195,7 +195,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerBlobUpdate(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         setUp(driverClass, url, user, pwd);
 
@@ -246,7 +246,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerBlobNullHandling(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException {
         setUp(driverClass, url, user, pwd);
 
@@ -282,7 +282,7 @@ public class SQLServerBlobIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerEmptyBlob(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         setUp(driverClass, url, user, pwd);
 

@@ -1,0 +1,2 @@
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_h2:~/test,sa,
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_h2:~/test_lob_release,sa,

@@ -2,6 +2,7 @@
   "reflection": [
     {"type": "org.openjproxy.grpc.client.StatementServiceGrpcClient", "fields": [{"name": "statemetServiceBlockingStub"}, {"name": "statemetServiceStub"}]},
     {"type": "org.openjproxy.jdbc.Driver"},
+    {"type": "org.postgresql.util.PGobject", "methods": [{"name": "getType", "parameterTypes": []}, {"name": "getValue", "parameterTypes": []}]},
     {"type": "org.openjproxy.shaded.com.google.common.util.concurrent.AbstractFutureState", "fields": [{"name": "listenersField"}, {"name": "valueField"}, {"name": "waitersField"}]},
     {"type": "org.openjproxy.shaded.com.google.common.util.concurrent.AbstractFutureState$Waiter", "fields": [{"name": "next"}, {"name": "thread"}]},
     {"type": "org.openjproxy.shaded.com.google.protobuf.ExtensionRegistry", "methods": [{"name": "getEmptyRegistry", "parameterTypes": []}]},

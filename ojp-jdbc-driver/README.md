@@ -64,3 +64,16 @@ Run the missing-certificate test with the same URL, database credentials, and cl
 ## DB2 L10 multinode and mTLS integration tests
 
 The `db2-test` Main CI job runs the DB2 JDBC suites across the Java matrix. On JDK 25 it additionally starts two OJP servers that require client certificates and connect to the same DB2 instance. `Db2BasicCrudIntegrationTest`, `Db2TransactionCommitRollbackIntegrationTest`, `Db2MultinodeIntegrationTest`, `Db2SessionAffinityIntegrationTest`, `Db2XAIntegrationTest`, and `Db2MtlsIntegrationTest` verify CRUD and connection lifecycle, transaction semantics, endpoint operations, DB2 temporary-table session affinity, explicit sticky-session failure rather than rerouting on node loss, stateless operations through node outages and recovery, XA commit/rollback/recovery, trusted client-certificate operations, and rejection of missing or untrusted certificates.
+
+## GraalVM native-image support
+
+The shaded driver jar ships reachability metadata in `META-INF/native-image/org.openjproxy/ojp-jdbc-driver/`
+(`reachability-metadata.json` and `native-image.properties`), so `native-image` picks it up automatically.
+Only the driver is supported as native; `ojp-server` keeps running on the JVM.
+
+- The client application only needs the OJP driver (plus `slf4j-api` and a binding). The database JDBC drivers stay on the server.
+- Netty classes are initialized at run time (`--initialize-at-run-time=org.openjproxy.shaded.io.netty`).
+- TLS and mTLS use the same `ojp.client.tls.*` properties; pass them with `-D` at run time.
+- Validated as a native binary against H2, PostgreSQL, MySQL, MariaDB, CockroachDB, Oracle, DB2 and SQL Server
+  (DDL, typed parameters, batch, 1 MB BLOB, savepoints, errors, XA commit/rollback), and with mTLS on a multinode URL.
+- If a new reflection or resource error shows up, regenerate the metadata with the `native-image-agent` and merge it into the JSON.

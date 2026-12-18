@@ -76,4 +76,5 @@ Only the driver is supported as native; `ojp-server` keeps running on the JVM.
 - TLS and mTLS use the same `ojp.client.tls.*` properties; pass them with `-D` at run time.
 - Validated as a native binary against H2, PostgreSQL, MySQL, MariaDB, CockroachDB, Oracle, DB2 and SQL Server
   (DDL, typed parameters, batch, 1 MB BLOB, savepoints, errors, XA commit/rollback), and with mTLS on a multinode URL.
+- For SQL Server, compile the client application with `-H:+AddAllCharsets` to avoid `Codepage Cp1252 is not supported`.
 - If a new reflection or resource error shows up, regenerate the metadata with the `native-image-agent` and merge it into the JSON.

@@ -1,0 +1,186 @@
+name: Release ODBC
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: OJP release version (for example 1.2.0 or 1.2.0-RC1)
+        required: true
+        type: string
+      dry_run:
+        description: Build and verify archives without publishing
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      version:
+        description: OJP release version
+        required: true
+        type: string
+      dry_run:
+        description: Build and verify archives without publishing
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    name: Authorize ODBC release
+    runs-on: ubuntu-latest
+    outputs:
+      trusted_caller: ${{ steps.caller.outputs.trusted_caller }}
+    steps:
+      - name: Require authorized release user
+        if: ${{ github.actor != 'rrobetti' }}
+        run: |
+          echo "::error::Only rrobetti is authorized to run ODBC releases."
+          exit 1
+      - name: Identify main release workflow
+        id: caller
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "Open-J-Proxy/ojp/.github/workflows/release.yml@"* ]]; then
+            echo "trusted_caller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted_caller=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  approval:
+    name: Approve standalone ODBC release
+    needs: authorize
+    if: ${{ inputs.dry_run == false && needs.authorize.outputs.trusted_caller != 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "ODBC release approved."
+
+  plan:
+    name: Validate ODBC release version
+    needs: [authorize, approval]
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check release version eligibility
+        id: plan
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ODBC_RELEASES_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/odbc-release-plan.py --version "$RELEASE_VERSION" > "$RUNNER_TEMP/odbc-plan.json"
+          python3 -c '
+          import json, os, sys
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "odbc-plan.json"), encoding="utf-8") as plan_file:
+              plan = json.load(plan_file)
+          if not plan["enabled"]:
+              sys.exit("ODBC archives are only available for major and feature releases (X.Y.0)")
+          if os.environ["DRY_RUN"] != "true" and not os.environ["ODBC_RELEASES_TOKEN"]:
+              sys.exit("Set ODBC_RELEASES_TOKEN before publishing ODBC archives")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
+              output_file.write("version=" + plan["version"] + "\n")
+          '
+
+  build:
+    name: Build ODBC archives
+    needs: plan
+    uses: ./.github/workflows/odbc-release-build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    permissions:
+      contents: read
+
+  verify:
+    name: Verify ODBC archives
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: odbc-*
+          path: ${{ runner.temp }}/odbc-release
+          merge-multiple: true
+      - name: Verify archives and generate checksums
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 scripts/checksum-odbc-release.py --version "$RELEASE_VERSION" --directory "$RUNNER_TEMP/odbc-release"
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: odbc-release-verified
+          path: ${{ runner.temp }}/odbc-release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish ODBC release
+    needs: [plan, verify]
+    if: ${{ inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: odbc-release-verified
+          path: ${{ runner.temp }}/odbc-release
+      - name: Verify checksums artifact
+        run: test -s "$RUNNER_TEMP/odbc-release/SHA256SUMS"
+      - name: Require destination repository token
+        env:
+          ODBC_RELEASES_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
+        run: |
+          if [[ -z "$ODBC_RELEASES_TOKEN" ]]; then
+            echo "::error::Set the ODBC_RELEASES_TOKEN repository secret before publishing."
+            exit 1
+          fi
+      - name: Publish archives to OJP ODBC Releases
+        env:
+          GH_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          repository="Open-J-Proxy/ojp-odbc-releases"
+          tag="v${RELEASE_VERSION}"
+          archives=("$RUNNER_TEMP"/odbc-release/*)
+          if gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
+            gh release upload "$tag" "${archives[@]}" --repo "$repository" --clobber
+          else
+            args=(release create "$tag" "${archives[@]}" --repo "$repository"
+              --title "OJP ODBC ${RELEASE_VERSION}"
+              --notes "ODBC driver binaries for OJP ${RELEASE_VERSION}. Built from https://github.com/Open-J-Proxy/ojp/tree/v${RELEASE_VERSION}.")
+            if [[ "$RELEASE_VERSION" == *-* ]]; then args+=(--prerelease); fi
+            gh "${args[@]}"
+          fi
+
+  summary:
+    name: ODBC release summary
+    needs: [plan, build, verify, publish]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summarize run
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          {
+            echo "### ODBC Release Summary"
+            echo ""
+            echo "| Version | \`${RELEASE_VERSION}\` |"
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "| Mode | Dry run; archives built and verified, not published |"
+            else
+              echo "| Published to | [ojp-odbc-releases](https://github.com/Open-J-Proxy/ojp-odbc-releases/releases/tag/v${RELEASE_VERSION}) |"
+              echo "| Publish job | \`${PUBLISH_RESULT}\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

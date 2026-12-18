@@ -83,13 +83,13 @@ the following to your `pom.xml`:
 <dependency>
     <groupId>org.slf4j</groupId>
     <artifactId>slf4j-api</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 <!-- Choose an SLF4J implementation — Logback is the most common choice -->
 <dependency>
     <groupId>ch.qos.logback</groupId>
     <artifactId>logback-classic</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 
 <!-- Required at runtime only when using OJP XA connections (OjpXADataSource) -->
@@ -97,7 +97,7 @@ the following to your `pom.xml`:
 <dependency>
     <groupId>jakarta.transaction</groupId>
     <artifactId>jakarta.transaction-api</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 
@@ -133,7 +133,7 @@ The `spring-boot-starter-ojp` artifact provides zero-configuration Spring Boot i
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>spring-boot-starter-ojp</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 
@@ -253,7 +253,7 @@ If you cannot use the starter (for example, in Java 11 projects where the starte
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 
 <!-- Spring JDBC Starter WITHOUT HikariCP -->
@@ -346,7 +346,7 @@ Start with the Maven dependency for OJP's JDBC driver:
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 
@@ -439,7 +439,7 @@ The first step remains familiar—add the OJP JDBC driver dependency:
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 
@@ -551,7 +551,7 @@ Jakarta EE applications typically run inside an **application server** (such as 
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 
@@ -768,7 +768,7 @@ An ODBC bridge is a **different route**: an existing language wrapper loads the 
 
 The driver currently exports ANSI functions only, not `SQLDriverConnectW`, `SQLPrepareW`, or other `W` entry points. It lacks `SQLGetStmtAttr`, `SQLMoreResults`, `SQLColAttribute`, `SQLTables`, and `SQLColumns`; `SQLGetInfo` supports only a subset of capability requests. Even `SQLSetStmtAttr` accepts only a single-row fetch array, not general statement options. Many wrappers call these functions during connection initialization or fetch setup, so **successful C++ tests do not guarantee any wrapper below works**.
 
-Use the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements), register `OJP`, and match application/driver/Driver Manager bitness. No prebuilt OJP ODBC binaries are currently published. Prefer DSN-less `SQLDriverConnect`; the driver's `SQLConnect` implementation rejects DSN-only use.
+Build using the [C++ build requirements](../../ojp-client-cpp-odbc/README.md#build-requirements), or use an ODBC archive if available in the matching [release](../../ojp-client-cpp-odbc/RELEASING.md). Register `OJP` and match application/driver/Driver Manager bitness.
 
 The C++ README documents the portable CMake/Ninja `release` preset, optional installation to a user-chosen prefix, per-OS registration, and the [ODBC compatibility table](../../ojp-client-cpp-odbc/README.md#using-other-languages-through-odbc). The preset disables integration tests; building the shared library is not an integration-test result.
 

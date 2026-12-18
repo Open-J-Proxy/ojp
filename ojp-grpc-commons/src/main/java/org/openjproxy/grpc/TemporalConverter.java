@@ -22,16 +22,16 @@ import java.util.TimeZone;
 /**
  * Utility class for converting between Java temporal types and Protocol Buffer messages.
  * Handles conversions for:
- * - java.sql.Timestamp + ZoneId <-> TimestampWithZone (google.protobuf.Timestamp + timezone string)
- * - java.util.Calendar <-> TimestampWithZone (with original type tracking)
- * - java.time.OffsetDateTime <-> TimestampWithZone (with original type tracking)
- * - java.time.LocalDateTime <-> TimestampWithZone (with original type tracking)
- * - java.time.Instant <-> TimestampWithZone (with original type tracking)
- * - java.time.OffsetTime <-> TimestampWithZone (with original type tracking)
- * - java.sql.Date <-> google.type.Date
- * - java.time.LocalDate <-> google.type.Date
- * - java.sql.Time <-> google.type.TimeOfDay
- * - java.time.LocalTime <-> google.type.TimeOfDay
+ * - java.sql.Timestamp + ZoneId &lt;-&gt; TimestampWithZone (google.protobuf.Timestamp + timezone string)
+ * - java.util.Calendar &lt;-&gt; TimestampWithZone (with original type tracking)
+ * - java.time.OffsetDateTime &lt;-&gt; TimestampWithZone (with original type tracking)
+ * - java.time.LocalDateTime &lt;-&gt; TimestampWithZone (with original type tracking)
+ * - java.time.Instant &lt;-&gt; TimestampWithZone (with original type tracking)
+ * - java.time.OffsetTime &lt;-&gt; TimestampWithZone (with original type tracking)
+ * - java.sql.Date &lt;-&gt; google.type.Date
+ * - java.time.LocalDate &lt;-&gt; google.type.Date
+ * - java.sql.Time &lt;-&gt; google.type.TimeOfDay
+ * - java.time.LocalTime &lt;-&gt; google.type.TimeOfDay
  */
 @Slf4j
 @UtilityClass

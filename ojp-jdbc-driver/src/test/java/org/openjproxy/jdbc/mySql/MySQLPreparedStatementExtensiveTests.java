@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.StringReader;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
      void setUp(String driverClass, String url, String user, String password) throws Exception {
+        LobReleaseServer.assumeServerEnabled(url);
         if (url.toLowerCase().contains("mariadb")) {
             assumeFalse(!isMariaDBTestEnabled, "MariaDB tests are not enabled");
         } else {
@@ -150,7 +152,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
     void testBinaryParameterSetters(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 
@@ -179,7 +181,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
     void testTextParameterSetters(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 
@@ -204,6 +206,31 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
         assertTrue(rs.next());
         assertEquals(testText, rs.getString("info"));
         rs.close();
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/mysql_mariadb_lob_connections.csv")
+    void shouldPreserveUnicodeAcrossCharacterStreamBoundaries(String driverClass, String url, String user, String password) throws Exception {
+        this.setUp(driverClass, url, user, password);
+        try (Statement stmt = connection.createStatement()) {
+            stmt.execute("ALTER TABLE mysql_prepared_stmt_test MODIFY info LONGTEXT");
+        }
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO mysql_prepared_stmt_test (id, info) VALUES (?, ?)");
+             PreparedStatement select = connection.prepareStatement(
+                     "SELECT info FROM mysql_prepared_stmt_test WHERE id = ?")) {
+            for (int prefix : new int[]{8190, 8191, 8192}) {
+                String value = "a".repeat(prefix) + "🙂" + "λ🙂漢字\n".repeat(10000);
+                insert.setInt(1, prefix);
+                insert.setCharacterStream(2, new StringReader(value));
+                assertEquals(1, insert.executeUpdate());
+                select.setInt(1, prefix);
+                try (ResultSet rs = select.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(value, rs.getString(1));
+                }
+            }
+        }
     }
 
     @ParameterizedTest

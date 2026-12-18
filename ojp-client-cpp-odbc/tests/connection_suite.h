@@ -31,6 +31,37 @@ struct DatabaseConfig {
     std::size_t row;
 };
 
+template <typename OpenConnection>
+SQLHDBC connect_to_endpoint(const std::string& expected, OpenConnection open) {
+    // The driver uses round-robin selection even when load-aware routing is disabled.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SQLHDBC connection = open();
+        SQLCHAR server[1024] = {};
+        const SQLRETURN result = SQLGetInfo(connection, SQL_SERVER_NAME, server,
+                                            sizeof(server), nullptr);
+        if (result == SQL_SUCCESS &&
+            std::string(reinterpret_cast<const char*>(server)) == expected) {
+            return connection;
+        }
+        SQLDisconnect(connection);
+        SQLFreeHandle(SQL_HANDLE_DBC, connection);
+        if (result != SQL_SUCCESS) {
+            throw std::runtime_error("cannot determine selected OJP endpoint");
+        }
+    }
+    throw std::runtime_error("cannot connect to the OJP endpoint selected for failure");
+}
+
+inline const char* scalar_query(const DatabaseConfig& config) {
+    if (config.url.rfind("jdbc:oracle:", 0) == 0) {
+        return "SELECT 1 FROM DUAL";
+    }
+    if (config.url.rfind("jdbc:db2:", 0) == 0) {
+        return "VALUES 1";
+    }
+    return "SELECT 1";
+}
+
 inline const char* backend_label(const std::string& url) {
     const std::pair<const char*, const char*> backends[] = {
         {"jdbc:h2:", "H2"},
@@ -138,7 +169,8 @@ inline std::vector<DatabaseConfig> read_connections(const std::string& path) {
 }
 
 inline void wait_for_restart(const std::string& pid_file, long stopped_pid,
-                             const std::string& connection_string) {
+                             const std::string& connection_string,
+                             const char* scalar_sql = "SELECT 1") {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (std::chrono::steady_clock::now() < deadline) {
         std::ifstream input(pid_file);
@@ -159,10 +191,11 @@ inline void wait_for_restart(const std::string& pid_file, long stopped_pid,
                     SQL_NTS, nullptr, 0, nullptr, SQL_DRIVER_NOPROMPT));
                 if (connected &&
                     SQL_SUCCEEDED(SQLAllocHandle(SQL_HANDLE_STMT, connection, &statement))) {
-                    SQLCHAR query[] = "SELECT 1";
                     SQLINTEGER value = 0;
                     SQLLEN length = 0;
-                    ready = SQL_SUCCEEDED(SQLExecDirect(statement, query, SQL_NTS)) &&
+                    ready = SQL_SUCCEEDED(SQLExecDirect(statement,
+                                reinterpret_cast<SQLCHAR*>(const_cast<char*>(scalar_sql)),
+                                SQL_NTS)) &&
                             SQL_SUCCEEDED(SQLFetch(statement)) &&
                             SQL_SUCCEEDED(SQLGetData(statement, 1, SQL_C_SLONG, &value,
                                                      sizeof(value), &length)) &&

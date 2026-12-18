@@ -10,6 +10,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -111,7 +113,7 @@ class SchemaRefreshIntegrationTest {
     }
     
     @Test
-    void testSchemaLoaderTimeout() {
+    void testSchemaLoaderTimeout() throws InterruptedException {
         // Create a slow mock that never completes
         DataSource slowDataSource = mock(DataSource.class);
         try {
@@ -124,13 +126,15 @@ class SchemaRefreshIntegrationTest {
             fail("Mock setup failed");
         }
         
-        // Create loader with very short timeout
-        SchemaLoader loaderWithShortTimeout = new SchemaLoader(java.util.concurrent.ForkJoinPool.commonPool(), 1);
-        
-        // Attempt to load schema - should time out
-        CompletableFuture<SchemaMetadata> future = loaderWithShortTimeout.loadSchemaAsync(slowDataSource, null, null);
-        
-        // Verify it times out
-        assertThrows(Exception.class, () -> future.get(3, TimeUnit.SECONDS), "Should timeout when schema loading takes too long");
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            SchemaLoader loaderWithShortTimeout = new SchemaLoader(executor, 1);
+            CompletableFuture<SchemaMetadata> future = loaderWithShortTimeout.loadSchemaAsync(slowDataSource, null, null);
+            assertThrows(Exception.class, () -> future.get(3, TimeUnit.SECONDS),
+                    "Should timeout when schema loading takes too long");
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "Schema loader executor should stop");
+        }
     }
 }

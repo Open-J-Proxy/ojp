@@ -174,7 +174,15 @@ Operational requirement: run OJP Server with JVM timezone set to UTC (`-Duser.ti
 Practical examples:
 
 - Direct JVM start: `java -Duser.timezone=UTC -jar ojp-server.jar`
-- Containers/Kubernetes: set JVM args in the container command or `JAVA_TOOL_OPTIONS=-Duser.timezone=UTC`
+- Containers/Kubernetes: the OJP image sets G1 GC and UTC through `JDK_JAVA_OPTIONS` by default. To change the collector, set this environment variable on the container, for example `-XX:+UseSerialGC -Duser.timezone=UTC`.
+
+Setting `JDK_JAVA_OPTIONS` replaces all of the image defaults, so include UTC
+and any other defaults you want to retain. Use `JAVA_TOOL_OPTIONS` for
+additional, non-conflicting settings such as `-Xmx4g`. It cannot override the
+image's UTC default, and selecting a different collector there while G1 is
+enabled causes the JVM to fail to start. Container arguments after the image
+name are application arguments, not JVM options. For Docker and Compose
+examples, see the [Docker Deployment Guide](../configuration/DOCKER_DEPLOYMENT.md).
 
 Never commit passwords or private keys to source control.
 

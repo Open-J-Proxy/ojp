@@ -19,10 +19,9 @@ import static org.openjproxy.grpc.server.GrpcExceptionHandler.sendSQLExceptionMe
  * {@code javax.transaction.xa.XAResource#isSameRM}.
  *
  * <p>
- * This action resolves both sessions via {@link SessionManager}, validates they
- * are XA-enabled
- * and have an XA resource available, then returns the boolean result to the
- * caller.
+ * The action validates the first local XA session and delegates to its backend
+ * when the second session is also local and valid. A missing second session
+ * produces {@code false}.
  * </p>
  *
  * <p>
@@ -55,10 +54,9 @@ public class XaIsSameRMAction implements Action<XaIsSameRMRequest, XaIsSameRMRes
      * Executes the {@code xaIsSameRM} operation for two sessions.
      *
      * <p>
-     * The request must contain two valid session identifiers referencing XA
-     * sessions. If either
-     * session is missing, not XA-enabled, or does not expose an XA resource, an
-     * error is returned.
+     * The first session must be a local XA session. A second session not found
+     * locally is treated as a different resource; locally found sessions must
+     * be XA-enabled and expose an XA resource.
      * </p>
      *
      * @param context          the action context containing the session manager
@@ -82,11 +80,14 @@ public class XaIsSameRMAction implements Action<XaIsSameRMRequest, XaIsSameRMRes
             if (session1 == null || !session1.isXA() || session1.getXaResource() == null) {
                 throw new SQLException("Session1 is not an XA session");
             }
-            if (session2 == null || !session2.isXA() || session2.getXaResource() == null) {
+            if (request.getSession2().getSessionUUID().isEmpty()) {
+                throw new SQLException("Session2 is not an XA session");
+            }
+            if (session2 != null && (!session2.isXA() || session2.getXaResource() == null)) {
                 throw new SQLException("Session2 is not an XA session");
             }
 
-            boolean isSame = session1.getXaResource().isSameRM(session2.getXaResource());
+            boolean isSame = session2 != null && session1.getXaResource().isSameRM(session2.getXaResource());
 
             XaIsSameRMResponse response = XaIsSameRMResponse.newBuilder()
                     .setIsSame(isSame)

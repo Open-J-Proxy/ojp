@@ -380,9 +380,12 @@ int run_connection(const DatabaseConfig& config,
                         "SQLSetEnvAttr", SQL_HANDLE_ENV, environment);
 
         wait_for_endpoint(endpoints.front());
-        failover_connection = open_connection(environment, config,
-                                               endpoints[0] + "," + endpoints[1]);
-        xa_connection = open_connection(environment, config, endpoints[0], true);
+        failover_connection = ojp::test::connect_to_endpoint(endpoints[0], [&] {
+            return open_connection(environment, config, endpoints[0] + "," + endpoints[1]);
+        });
+        xa_connection = ojp::test::connect_to_endpoint(endpoints[0], [&] {
+            return open_connection(environment, config, endpoints[0] + "," + endpoints[1], true);
+        });
         surviving_connection = open_connection(environment, config, endpoints[1]);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, failover_connection,
                                        reinterpret_cast<SQLHANDLE*>(&failover_statement)),

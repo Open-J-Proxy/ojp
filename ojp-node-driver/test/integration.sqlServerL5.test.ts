@@ -27,6 +27,14 @@ describeIfEnabled.each(connections)('OjpClient - SQL Server L5: %s', (jdbcUrl, u
     })()).rejects.toThrow(/not supported/i);
   };
 
+  const readLobContents = async (reference: Parameters<OjpClient['readLobStream']>[0]): Promise<Buffer> => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of client.readLobStream(reference)) {
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  };
+
   beforeAll(async () => {
     client = await newClient();
     await client.executeUpdate(
@@ -124,11 +132,11 @@ describeIfEnabled.each(connections)('OjpClient - SQL Server L5: %s', (jdbcUrl, u
     expect(result.rows).toEqual([{ payload: null, body: null }]);
   }, 30_000);
 
-  it('stores an empty BLOB and reports unsupported reads for empty BLOB and CLOB values', async () => {
+  it('reads and stores empty BLOB and CLOB values separately from SQL NULL', async () => {
     const blob = await client.createLob(Buffer.alloc(0), 'BLOB');
     const clob = await client.createLob('', 'CLOB');
-    await expectUnsupportedLobRead(blob);
-    await expectUnsupportedLobRead(clob);
+    expect(await readLobContents(blob)).toEqual(Buffer.alloc(0));
+    expect(await readLobContents(clob)).toEqual(Buffer.alloc(0));
     await client.executeUpdate(
       `INSERT INTO ${table} (id, payload, body) VALUES (?, ?, ?)`,
       [6, blob, clob],

@@ -78,7 +78,9 @@ void bind_lob_parameter(SQLHSTMT statement, SQLUSMALLINT index, SQLSMALLINT c_ty
 void send_parameter(SQLHSTMT statement, SQLPOINTER expected_token, const std::string& data,
                     std::size_t chunk_size) {
     SQLPOINTER token = nullptr;
-    require_success(SQLParamData(statement, &token), "SQLParamData", SQL_HANDLE_STMT, statement);
+    if (SQLParamData(statement, &token) != SQL_NEED_DATA) {
+        throw std::runtime_error("SQLParamData did not request LOB data");
+    }
     if (token != expected_token) {
         throw std::runtime_error("SQLParamData returned the wrong LOB parameter token");
     }
@@ -107,6 +109,8 @@ int run_connection(const DatabaseConfig& config,
     SQLHDBC connection = SQL_NULL_HDBC;
     SQLHSTMT statement = SQL_NULL_HSTMT;
     const std::string table = "ojp_cpp_l5_" + random_suffix();
+    const bool supports_drop_if_exists =
+        config.url.rfind("jdbc:oracle:", 0) != 0 && config.url.rfind("jdbc:db2:", 0) != 0;
     bool table_created = false;
     try {
         require_success(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE,
@@ -134,7 +138,7 @@ int run_connection(const DatabaseConfig& config,
 
         execute_direct(statement,
                        "CREATE TABLE " + table +
-                           " (id INT PRIMARY KEY, binary_payload BLOB, text_payload CLOB)");
+                           " (id INT NOT NULL PRIMARY KEY, binary_payload BLOB, text_payload CLOB)");
         table_created = true;
         require_success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(create table)",
                         SQL_HANDLE_STMT, statement);
@@ -284,7 +288,8 @@ int run_connection(const DatabaseConfig& config,
         environment = SQL_NULL_HENV;
     } catch (...) {
         if (table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(const_cast<char*>(drop.c_str())),
                           SQL_NTS);
         }

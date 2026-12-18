@@ -138,6 +138,11 @@ void execute_direct(SQLHSTMT statement, const std::string& sql) {
                     "SQLExecDirect", SQL_HANDLE_STMT, statement);
 }
 
+void drop_table(SQLHSTMT statement, const std::string& table, bool supports_if_exists) {
+    execute_direct(statement, "DROP TABLE " +
+                                  std::string(supports_if_exists ? "IF EXISTS " : "") + table);
+}
+
 void assert_affected_rows(SQLHSTMT statement, SQLLEN expected) {
     SQLLEN actual = -1;
     require_success(SQLRowCount(statement, &actual), "SQLRowCount", SQL_HANDLE_STMT, statement);
@@ -189,7 +194,10 @@ int run_connection(const DatabaseConfig& config,
     const std::string child_table = table + "_child";
     std::string metadata_table = table;
     std::string metadata_child_table = child_table;
-    if (config.url.rfind("jdbc:h2:", 0) == 0) {
+    const bool oracle = config.url.rfind("jdbc:oracle:", 0) == 0;
+    const bool db2 = config.url.rfind("jdbc:db2:", 0) == 0;
+    const bool supports_drop_if_exists = !oracle && !db2;
+    if (config.url.rfind("jdbc:h2:", 0) == 0 || oracle || db2) {
         const auto uppercase = [](unsigned char character) {
             return static_cast<char>(std::toupper(character));
         };
@@ -247,7 +255,7 @@ int run_connection(const DatabaseConfig& config,
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, connection);
 
         test_stage = "readiness query";
-        execute_direct(statement, "SELECT 1");
+        execute_direct(statement, ojp::test::scalar_query(config));
         require_success(SQLFetch(statement), "SQLFetch(readiness)", SQL_HANDLE_STMT, statement);
         SQLINTEGER readiness = 0;
         SQLLEN readiness_length = 0;
@@ -265,7 +273,10 @@ int run_connection(const DatabaseConfig& config,
         const auto unicode_parameter = to_sql_wide(unicode_text);
         SQLLEN unicode_length = static_cast<SQLLEN>(
             (unicode_parameter.size() - 1) * sizeof(SQLWCHAR));
-        const std::u16string unicode_query = u"SELECT ? /* Unicode SQL: 東京 */";
+        const std::u16string unicode_query = db2
+            ? u"SELECT CAST(? AS VARCHAR(100)) FROM SYSIBM.SYSDUMMY1 /* Unicode SQL: 東京 */"
+            : oracle ? u"SELECT ? FROM DUAL /* Unicode SQL: 東京 */"
+                     : u"SELECT ? /* Unicode SQL: 東京 */";
         const auto wide_query = to_sql_wide(unicode_query);
         require_success(SQLPrepareW(wide_statement,
                                     const_cast<SQLWCHAR*>(wide_query.data()), SQL_NTS),
@@ -320,7 +331,10 @@ int run_connection(const DatabaseConfig& config,
                         SQL_HANDLE_STMT, wide_statement);
 
         test_stage = "wide direct SQL execution";
-        const auto direct_wide_query = to_sql_wide(u"SELECT 2 /* Unicode direct */");
+        const auto direct_wide_query = to_sql_wide(db2
+            ? u"SELECT 2 FROM SYSIBM.SYSDUMMY1 /* Unicode direct */"
+            : oracle ? u"SELECT 2 FROM DUAL /* Unicode direct */"
+                     : u"SELECT 2 /* Unicode direct */");
         require_success(SQLExecDirectW(wide_statement,
                                        const_cast<SQLWCHAR*>(direct_wide_query.data()), SQL_NTS),
                         "SQLExecDirectW", SQL_HANDLE_STMT, wide_statement);
@@ -370,10 +384,10 @@ int run_connection(const DatabaseConfig& config,
 
         test_stage = "create metadata test tables";
         execute_direct(statement, "CREATE TABLE " + table +
-                                  " (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL)");
+                                  " (id INT NOT NULL PRIMARY KEY, name VARCHAR(100) NOT NULL)");
         table_created = true;
         execute_direct(statement, "CREATE TABLE " + child_table +
-                                  " (id INT PRIMARY KEY, parent_id INT, "
+                                  " (id INT NOT NULL PRIMARY KEY, parent_id INT, "
                                   "CONSTRAINT ojp_l1_fk FOREIGN KEY (parent_id) REFERENCES " +
                                   table + "(id))");
         child_table_created = true;
@@ -587,7 +601,8 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLColAttribute(statement, 2, SQL_DESC_TYPE, nullptr, 0, nullptr,
                                         &described_type),
                         "SQLColAttribute(type)", SQL_HANDLE_STMT, statement);
-        if (std::string(reinterpret_cast<const char*>(described_name)) != "name" ||
+        if (!equal_ascii_case_insensitive(
+                reinterpret_cast<const char*>(described_name), "name") ||
             described_type != SQL_VARCHAR) {
             throw std::runtime_error("SQLColAttribute returned unexpected result metadata");
         }
@@ -599,7 +614,7 @@ int run_connection(const DatabaseConfig& config,
                                          &wide_described_name_length, nullptr),
                         "SQLColAttributeW", SQL_HANDLE_STMT, statement);
         if (wide_described_name_length != static_cast<SQLSMALLINT>(4 * sizeof(SQLWCHAR)) ||
-            wide_described_name[0] != static_cast<SQLWCHAR>('n')) {
+            wide_described_name[0] != static_cast<SQLWCHAR>(described_name[0])) {
             throw std::runtime_error("SQLColAttributeW returned unexpected column metadata");
         }
         SQLWCHAR wide_described_column[32] = {};
@@ -633,7 +648,10 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLFreeStmt(statement, SQL_UNBIND), "SQLFreeStmt(unbind)",
                         SQL_HANDLE_STMT, statement);
 
-        execute_direct(statement, "SELECT CAST(NULL AS VARCHAR(10))");
+        execute_direct(statement, db2
+            ? "SELECT CAST(NULL AS VARCHAR(10)) FROM SYSIBM.SYSDUMMY1"
+            : oracle ? "SELECT CAST(NULL AS VARCHAR(10)) FROM DUAL"
+                     : "SELECT CAST(NULL AS VARCHAR(10))");
         require_success(SQLFetch(statement), "SQLFetch(NULL)", SQL_HANDLE_STMT, statement);
         SQLCHAR null_value[16] = {};
         SQLLEN null_indicator = 0;
@@ -682,9 +700,9 @@ int run_connection(const DatabaseConfig& config,
         require_success(SQLFreeStmt(statement, SQL_CLOSE), "SQLFreeStmt(invalid SQL)",
                         SQL_HANDLE_STMT, statement);
 
-        execute_direct(statement, "DROP TABLE IF EXISTS " + child_table);
+        drop_table(statement, child_table, supports_drop_if_exists);
         child_table_created = false;
-        execute_direct(statement, "DROP TABLE IF EXISTS " + table);
+        drop_table(statement, table, supports_drop_if_exists);
         table_created = false;
         require_success(SQLFreeHandle(SQL_HANDLE_STMT, wide_statement),
                         "SQLFreeHandle(wide statement)", SQL_HANDLE_DBC, wide_connection);
@@ -709,12 +727,14 @@ int run_connection(const DatabaseConfig& config,
         std::cerr << database << " L1 failed during stage: " << test_stage << '\n'
                   << std::flush;
         if (child_table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + child_table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + child_table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }
         if (table_created && statement != SQL_NULL_HSTMT) {
-            const std::string drop = "DROP TABLE IF EXISTS " + table;
+            const std::string drop = "DROP TABLE " +
+                std::string(supports_drop_if_exists ? "IF EXISTS " : "") + table;
             SQLExecDirect(statement, reinterpret_cast<SQLCHAR*>(
                 const_cast<char*>(drop.c_str())), SQL_NTS);
         }

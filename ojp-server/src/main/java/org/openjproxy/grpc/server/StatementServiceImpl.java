@@ -18,6 +18,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import org.openjproxy.datasource.DependencyDiagnostics;
 import org.openjproxy.grpc.server.action.resource.CallResourceAction;
 import org.openjproxy.grpc.server.action.session.TerminateSessionAction;
 import org.openjproxy.grpc.server.action.transaction.CommitTransactionAction;
@@ -37,6 +38,7 @@ import javax.sql.XADataSource;
 import java.io.InputStream;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -163,8 +165,11 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
             } else {
                 log.warn("No available XA Pool Provider found via ServiceLoader, XA pooling will be unavailable");
             }
+        } catch (ServiceConfigurationError | LinkageError e) {
+            log.error("Failed to load XA Pool Provider. {}", DependencyDiagnostics.describe(e), e);
+            throw e;
         } catch (Exception e) {
-            log.error("Failed to load XA Pool Provider: {}", e.getMessage(), e);
+            log.error("Failed to load XA Pool Provider. {}", DependencyDiagnostics.describe(e), e);
         }
     }
 

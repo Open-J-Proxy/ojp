@@ -470,7 +470,7 @@ public class MyIntegrationTest {
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-testcontainers</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
     <scope>test</scope>
 </dependency>
 ```

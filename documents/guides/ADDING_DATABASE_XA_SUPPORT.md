@@ -4,14 +4,9 @@ This guide explains how to add XA (distributed transaction) support for addition
 
 ## Current Status
 
-**XA Support Implemented:**
-- ✅ PostgreSQL - Full XA support with test coverage
-
-**Infrastructure Ready (Driver Detection Only):**
-- Oracle, SQL Server, DB2, CockroachDB - XADataSource factory methods exist but XA testing is disabled
-
-**Not Supported:**
-- H2, MySQL, MariaDB - Limited XA support in these databases
+**XA Integration Coverage:**
+- PostgreSQL, H2, MySQL, MariaDB, Oracle, SQL Server, and DB2 have JDBC XA lifecycle tests.
+- CockroachDB does not support XA transactions; its PostgreSQL-compatible XADataSource cannot provide L9 coverage.
 
 ## Prerequisites
 

@@ -1,0 +1,1 @@
+jdbc:h2:mem:python_multinode;DB_CLOSE_DELAY=-1,sa,

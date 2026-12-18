@@ -90,7 +90,9 @@ java -Duser.timezone=UTC -Dojp.drivers.path=/opt/ojp/external-libs -jar ojp-serv
 
 ### Using with Docker
 
-> **🚨 Important for Version 0.4.0-beta and Later:** JDBC drivers are **NO LONGER included** in the OJP Server Docker image. You must download drivers and mount them into the `ojp-libs` directory.
+> JDBC drivers are external to the server JAR. Release image builds download
+> open-source drivers into `ojp-libs`. A mount replaces that directory's
+> contents; provide all required drivers and proprietary JARs in the mount.
 
 **Download and Mount Drivers**:
 ```bash
@@ -148,6 +150,10 @@ java -Duser.timezone=UTC -jar ojp-server-with-dependencies.jar
 ### Deploying Custom SPI Implementations
 
 You can deploy custom connection pool providers without rebuilding OJP:
+Use the **Full extensible image** for arbitrary external providers: the Slim
+optimized runtime only contains modules detected from OJP itself. Full still
+requires the provider and all of its third-party JARs and native dependencies.
+See [image variants and missing-module troubleshooting](configuration/DOCKER_DEPLOYMENT.md#image-variants).
 
 **1. Create your custom provider JAR** with the SPI registration file:
 ```

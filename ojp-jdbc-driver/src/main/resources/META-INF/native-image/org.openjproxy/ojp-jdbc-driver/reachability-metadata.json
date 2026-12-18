@@ -62,6 +62,7 @@
     {"glob": "META-INF/services/org.openjproxy.shaded.io.grpc.ManagedChannelProvider"},
     {"glob": "META-INF/services/org.openjproxy.shaded.io.grpc.NameResolverProvider"},
     {"glob": "org/openjproxy/jdbc/driver-version.properties"},
-    {"glob": "ojp.properties"}
+    {"glob": "ojp.properties"},
+    {"glob": "ojp-*.properties"}
   ]
 }

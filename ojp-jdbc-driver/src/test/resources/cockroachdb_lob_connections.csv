@@ -1,0 +1,2 @@
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:1059]_postgresql://localhost:26257/defaultdb?sslmode=disable,root,
+org.openjproxy.jdbc.Driver,jdbc:ojp[localhost:10598]_postgresql://localhost:26257/defaultdb?sslmode=disable,root,

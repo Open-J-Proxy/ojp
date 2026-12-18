@@ -4,31 +4,31 @@
 
 | Assessment | Value |
 |---|---|
-| Assessment mode | **Test-proven by database** |
-| Summary | Levels are claimed only where supporting integration tests exist. There is no single level claim for all databases in this module. |
+| Assessment mode | **Integration coverage targets by database** |
+| Summary | Targets reflect the integration suites and CI gates for each database. Certification requires passing all scenarios in the [level criteria](../documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md#6-certification-test-requirements-by-level). |
 
-### Current Test-Proven Coverage by Database (Java Reference)
+### JDBC Coverage Targets by Database
 
-This table describes what is currently demonstrated by tests in `ojp-jdbc-driver/src/test/java`.
+The mTLS suites cover JDBC and XA operations against two servers; failure and recovery behavior is also covered by separate multinode tests. These suites do not by themselves establish that all combined L10 failure scenarios run over mTLS.
 
-| Database | Highest achieved level (current tests) | Evidence highlights |
+| Database | Target level | Evidence highlights |
 |---|---:|---|
-| **H2** | **L8** | CRUD, type coverage, transaction/savepoint, session affinity, and non-XA operational behavior (`H2*` integration suites + multinode client tests). |
+| **H2** | **L9** | CRUD, type coverage, transaction/savepoint, session affinity, and XA lifecycle/recovery (`H2XAIntegrationTest` and multinode client tests). |
 | **PostgreSQL** | **L10** | Full non-XA + XA, session-affinity, operational, and multinode coverage, plus `MtlsIntegrationTest` for trusted, missing, and untrusted client certificates against two OJP servers. |
-| **MySQL** | **L8** | CRUD/types/session-affinity and operational multinode behavior are covered; no dedicated MySQL XA suite. |
-| **MariaDB** | **L6** | Covered mainly through shared MySQL/MariaDB suites and generic CRUD paths; dedicated MariaDB operational/XA depth is limited. |
-| **Oracle** | **L9** | Strong CRUD/types/LOB/transaction coverage plus Oracle XA (`OracleXAIntegrationTest`); full multinode-XA conformance not database-dedicated. |
-| **SQL Server** | **L9** | Broad SQL Server suites including metadata/result-set/LOB/session-affinity and XA (`SQLServerXAIntegrationTest`). |
-| **DB2** | **L8** | Strong CRUD/types/LOB/transaction/session-affinity coverage; no dedicated DB2 XA integration suite. |
-| **CockroachDB** | **L8** | CRUD/types/LOB/transaction and large result-set coverage; no dedicated XA coverage. |
+| **MySQL** | **L10** | CRUD/types and session-affinity suites, shared `MySQLMariaDBXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
+| **MariaDB** | **L10** | Shared MySQL/MariaDB CRUD and XA suites, multinode tests, and `MtlsIntegrationTest`. |
+| **Oracle** | **L10** | CRUD/types/LOB/transaction suites, `OracleXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
+| **SQL Server** | **L10** | Metadata/result-set/LOB/session-affinity suites, `SQLServerXAIntegrationTest`, multinode tests, and `MtlsIntegrationTest`. |
+| **DB2** | **L10** | DB2 CRUD/types/metadata/LOB/transaction/session affinity and XA suites, plus database-specific multinode failover/recovery and mTLS acceptance/rejection against two OJP servers. |
+| **CockroachDB** | **L8** | CRUD/types/LOB/transaction and large result-set coverage; CockroachDB does not support XA. |
 
 Level definitions: [`../documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md)
 
-## PostgreSQL L10 mTLS integration test
+## L10 mTLS integration tests
 
-The `jdbc-mtls-test` job in Main CI generates temporary certificates, starts two OJP servers that require client certificates, and runs `MtlsIntegrationTest` through the public JDBC API. It checks that both servers accept a trusted client, JDBC session/transaction operations and XA commit/rollback/recovery work, and servers reject connections with no client certificate or an untrusted one. PostgreSQL is configured with prepared transactions for XA.
+The `jdbc-mtls-test` and `jdbc-mtls-multidb-test` jobs in Main CI run `MtlsIntegrationTest` for PostgreSQL, MySQL, MariaDB, Oracle, and SQL Server. They generate temporary certificates and start two OJP servers that require client certificates. The test checks that both servers accept a trusted client, JDBC session/transaction operations and XA commit/rollback/recovery work, and connections without a client certificate or with an untrusted one are rejected. The XA data source uses the same OJP multinode JDBC URL, and the test fails if that URL contains fewer than two distinct OJP endpoints. PostgreSQL is configured with prepared transactions for XA; the multidatabase job configures XA for each backend.
 
-To run it locally, start PostgreSQL with `max_prepared_transactions` enabled, then generate the test-only keystores and truststores:
+For example, to run the PostgreSQL case locally, start PostgreSQL with `max_prepared_transactions` enabled, then generate the test-only keystores and truststores:
 
 ```bash
 bash scripts/generate-jdbc-mtls-test-certificates.sh /tmp/ojp-mtls-certs
@@ -60,3 +60,7 @@ mvn test -pl ojp-jdbc-driver -Dtest=MtlsIntegrationTest#shouldRunJdbcAndXaOperat
 ```
 
 Run the missing-certificate test with the same URL, database credentials, and client truststore, but omit all client keystore settings and select `MtlsIntegrationTest#shouldRejectConnectionWithoutClientCertificate`. Run the untrusted-certificate case with the same settings, replace the client keystore path with `/tmp/ojp-mtls-certs/untrusted-client-keystore.p12`, and select `MtlsIntegrationTest#shouldRejectConnectionWithUntrustedClientCertificate`. Keep these generated certificates and test-only passwords out of production.
+
+## DB2 L10 multinode and mTLS integration tests
+
+The `db2-test` Main CI job runs the DB2 JDBC suites across the Java matrix. On JDK 25 it additionally starts two OJP servers that require client certificates and connect to the same DB2 instance. `Db2BasicCrudIntegrationTest`, `Db2TransactionCommitRollbackIntegrationTest`, `Db2MultinodeIntegrationTest`, `Db2SessionAffinityIntegrationTest`, `Db2XAIntegrationTest`, and `Db2MtlsIntegrationTest` verify CRUD and connection lifecycle, transaction semantics, endpoint operations, DB2 temporary-table session affinity, explicit sticky-session failure rather than rerouting on node loss, stateless operations through node outages and recovery, XA commit/rollback/recovery, trusted client-certificate operations, and rejection of missing or untrusted certificates.

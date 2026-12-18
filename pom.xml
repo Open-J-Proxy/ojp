@@ -40,6 +40,15 @@
         <plexus-utils.version>4.1.0</plexus-utils.version>
         <log4j.version>2.25.5</log4j.version>
         <guava.version>33.7.2-jre</guava.version>
+        <!-- Nested Javadoc invocations must inherit explicit Maven settings. -->
+        <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
+        <odbc.h2.version>2.3.232</odbc.h2.version>
+        <odbc.postgresql.version>42.7.8</odbc.postgresql.version>
+        <odbc.mysql.version>9.5.0</odbc.mysql.version>
+        <odbc.mariadb.version>3.5.2</odbc.mariadb.version>
+        <odbc.sqlserver.version>12.8.2.jre11</odbc.sqlserver.version>
+        <odbc.oracle.version>23.8.0.25.04</odbc.oracle.version>
+        <odbc.db2.version>11.5.9.0</odbc.db2.version>
     </properties>
 
     <dependencyManagement>
@@ -136,6 +145,18 @@
     </dependencies>
     <profiles>
         <profile>
+            <id>odbc-integration-tests</id>
+            <modules>
+                <module>ojp-odbc-integration</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>odbc-driver-versioning</id>
+            <modules>
+                <module>scripts/odbc-jdbc-drivers</module>
+            </modules>
+        </profile>
+        <profile>
             <id>run-ojp-server</id>
             <build>
                 <plugins>
@@ -186,7 +207,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-javadoc-plugin</artifactId>
-                        <version>3.6.3</version>
+                        <version>${maven-javadoc-plugin.version}</version>
                         <configuration>
                             <failOnWarnings>false</failOnWarnings>
                             <doclint>none</doclint>

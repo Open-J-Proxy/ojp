@@ -1,8 +1,9 @@
+# Setting up and testing OJP
 
 ### Prerequisites
 - **For OJP JDBC Driver**: Java 11 or higher
 - **For OJP Server**: Java 25 or higher
-- **For Development/Testing**: Java 25 or higher (recommended)
+- **For Development/Testing**: Java 25
 - Maven 3.9+
 - Docker (for running databases and OJP server)
 
@@ -48,7 +49,7 @@
 
 4. **Start OJP server** (required for running tests)
    ```bash
-   mvn verify -pl ojp-server -Prun-ojp-server
+   mvn verify -pl ojp-server -Prun-ojp-server -Duser.timezone=UTC
    ```
 
 5. **Run integration tests**
@@ -116,7 +117,7 @@ The free and open source databases (H2, Postgres, MySQL, MariaDB and CockroachDB
 
 > **📌 Version 0.4.0-beta and Later:** Starting from v0.4.0-beta, JDBC drivers are not included in either the runnable JAR or Docker images.
 
-All database tests are disabled by default and must be explicitly enabled using their respective flags (e.g., `-DenableH2Tests=true`). In CI pipelines, only H2 tests run in the Main CI workflow as a fast fail-fast mechanism. For proprietary databases like Oracle and SQL Server, see specific sections below.
+Database integration tests are disabled by default and must be explicitly enabled using their respective flags (e.g., `-DenableH2Tests=true`). Main CI runs selected H2 tests first, then selected database-specific tests. For proprietary databases like Oracle and SQL Server, see specific sections below.
 
 ### Oracle Database Setup (Optional)
 Oracle integration tests require the Oracle JDBC driver and due to licensing restrictions we do not pack it with OJP.
@@ -135,11 +136,15 @@ CockroachDB integration tests use the PostgreSQL JDBC driver. Starting from vers
 For detailed CockroachDB setup instructions, see [CockroachDB Testing Guide](../../documents/environment-setup/cockroachdb-testing-guide.md).
 
 
-### Testing Configuration
-- Test connection configurations are stored in CSV files under `test/resources`
-- File naming indicates supported databases (e.g., `h2_postgres_connections.csv` supports H2 and PostgreSQL)
-- Integration tests run against each configured connection
-- See [run-local-databases.md](documents/environment-setup/run-local-databases.md) for local database setup
+### How we design tests
+
+Unit tests check individual components, often with mocks or fake servers. Real-server integration tests exercise the public client API through OJP and a database; they cover things like SQL, types, transactions, failover and resource cleanup. Use both: a unit test alone does not prove that a client works with a real server.
+
+For client integration scenarios, use a CSV fixture with one or more connection configurations and run each scenario for every applicable row. This lets the same scenarios check different configurations of one database or multiple databases. For example, [`h2_mysql_mariadb_connections.csv`](../../ojp-jdbc-driver/src/test/resources/h2_mysql_mariadb_connections.csv) contains three JDBC connection rows; JUnit tests commonly use `@ParameterizedTest` and `@CsvFileSource`. Other clients keep fixtures in their own test directories and may configure the OJP endpoint separately. Database flags and test assumptions decide which rows run. Unit tests and some specialized integration tests do not use CSV.
+
+When adding a client test, follow the [client specification](../multi-language-client-spec/CLIENT_SPEC.md) and its [machine-oriented contract](../multi-language-client-spec/CLIENT_SPEC_AI.md). The [implementation levels](../multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) describe cumulative L1–L10 coverage: L1 starts with connectivity and CRUD; later levels add types, cursors, transactions, LOBs, routing, multinode recovery, XA and finally combined operations with mTLS. Test the requirements for the intended level against a real server and each claimed database; a target is not a claim that the tests have passed. See the levels document for the detailed checklist and current coverage.
+
+For database setup, see [run-local-databases.md](../environment-setup/run-local-databases.md). Start a fresh virtual connection for each independent unit of work and close it promptly; do not add client-side connection pooling.
 
 ### Test Options
 - `-DenableH2Tests` - Enable H2 integration tests (disabled by default)
@@ -149,38 +154,46 @@ For detailed CockroachDB setup instructions, see [CockroachDB Testing Guide](../
 - `-DenableCockroachDBTests` - Enable CockroachDB integration tests (disabled by default)
 - `-DenableOracleTests` - Enable Oracle integration tests (disabled by default, requires manual Oracle JDBC driver setup)
 - `-DenableSqlServerTests` - Enable SQL Server integration tests (disabled by default)
+- `-DenableDb2Tests` - Enable DB2 integration tests (disabled by default)
 
-### Workflow Ordering and Fail-Fast Strategy
-The CI workflows are organized in a hierarchical order to save CI cycles:
+### Main CI: builds, tests and dependencies
 
-1. **Main CI** - Runs first and only executes H2 database tests
-   - H2 is an embedded database that requires no external services
-   - Runs the fastest and serves as a fail-fast mechanism
-   - If basic functionality is broken, this workflow fails immediately without running expensive database setups
-   - Only enables H2 tests with `-DenableH2Tests=true`
+This diagram summarizes the major dependencies in [Main CI](../../.github/workflows/main.yml). Arrows show dependencies or artifact flow; grouped boxes represent several jobs, not one job.
 
-2. **Specialized Test Jobs** - Run only after Main CI succeeds (using `needs: [build-test]`)
-   - PostgreSQL Integration Tests (JDK 11, 17, 21, 25)
-     - **Note**: All PostgreSQL integration tests run twice per matrix configuration:
-       1. Against a standard OJP server without SQL enhancer
-       2. Against an OJP server with SQL enhancer enabled (`-Dojp.sql.enhancer.enabled=true`)
-     - This ensures compatibility and correctness with both configurations
-   - MySQL Integration Tests (JDK 11, 17, 21, 25)
-   - MariaDB Integration Tests (JDK 11, 17, 21, 25)
-   - CockroachDB Integration Tests (JDK 11, 17, 21, 25)
-   - DB2 Integration Tests (JDK 11, 17, 21, 25)
-   - Multinode Integration Tests (PostgreSQL-based failover testing)
-   - Oracle Database Testing (JDK 11, 17, 21, 25)
-   - SQL Server Integration Tests (JDK 11, 17, 21, 25)
+```mermaid
+flowchart TD
+    S["detect-changes: select suites"] --> V["java-verify: JDK 25<br/>verify selected modules"]
+    S --> R["resolve-version"]
+    S --> J["build-jdbc: JDK 11, 17, 21, 25<br/>compile driver and tests"]
+    V -->|server JAR| I["build-ojp-image<br/>slim and full images"]
+    R --> I
+    I -->|matching image| H["build-test: JDBC H2<br/>4 JDKs × 2 images"]
+    J -->|matching JDBC build| H
+    S --> O[".NET, Ruby, Python and C++<br/>H2 jobs in parallel"]
+    H --> G["h2-integration-gate"]
+    O --> G
+    G --> D["JDBC database, multinode,<br/>XA and mTLS jobs"]
+    I -->|server image| D
+    J -->|matching JDBC build| D
+    G --> C["Python database jobs and<br/>C++ PostgreSQL / MariaDB jobs"]
+    G --> Q["C++ SQL Server job"]
+    G --> N["framework integration notification<br/>(when applicable)"]
+    V --> F["main-ci-result"]
+    J --> F
+    G --> F
+    D --> F
+    C --> F
+    N --> F
+```
 
-**Implementation**: All jobs are consolidated into a single workflow file (`.github/workflows/main.yml`) with job dependencies using the `needs` keyword. This ensures sequential execution works on **all branches** (PRs, main, feature branches) without relying on GitHub Actions `workflow_run` triggers.
-   
-This approach ensures that:
-- Quick feedback on broken code (H2 tests run in seconds)
-- Resource efficiency (expensive database setups only run if basic tests pass)
-- Reduced CI costs and execution time
-- Early detection of major issues before running full test suite
-- Sequential execution works consistently on all branches including PRs
+- On pull requests, [suite selection](../../.github/workflows/ci-test-selection.yml) uses changed paths. Pushes, manual runs, shared changes and uncertain detection select the full suite. Unselected H2 jobs may be skipped; every selected H2 job must pass the gate before downstream database jobs start.
+- `java-verify` builds selected modules on Java 25 and uploads the server JAR when Java integration tests are selected. `build-ojp-image` uses it to produce reusable slim and full Docker image artifacts. Java integration jobs load these images rather than rebuilding them.
+- `build-jdbc` installs reactor dependencies on Java 25, runs the shared gRPC commons tests in the Java 25 matrix entry, then builds the JDBC driver and test classes for each of Java 11, 17, 21 and 25. Maven build commands retry HTTP 429 download failures. Each version's artifact contains `ojp-jdbc-driver/target` and locally built `org/openjproxy` Maven artifacts.
+- JDBC H2 and downstream JDBC jobs restore the matching artifact and run the compiled tests with `mvn surefire:test`, without recompiling. They still set up their own servers and databases. PostgreSQL also runs a dedicated SQL enhancer test; the enhancer remains experimental and disabled by default.
+- The database jobs cover PostgreSQL, MySQL, MariaDB, CockroachDB, DB2, Oracle and SQL Server, as well as multinode, XA and mTLS scenarios. Python and C++ jobs build their own servers rather than restoring the shared Java image or JDBC build.
+- `main-ci-result` checks the listed selected jobs, including the shared JDBC build. The C++ SQL Server job also follows the H2 gate but is not in that result job's dependency list.
+
+Other clients, including Node, Go, Dart and PHP, have [separate workflows](../../.github/workflows/) with their own build and test setup; the diagram does not imply they wait for Main CI or reuse its artifacts.
 
 ### Contributing code
 1. Fork the repository

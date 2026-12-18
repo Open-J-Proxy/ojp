@@ -137,7 +137,8 @@ void execute_direct(SQLHSTMT statement, const std::string& sql) {
 }
 
 SQLHDBC open_connection(SQLHENV environment, const DatabaseConfig& config,
-                        const std::string& endpoints, bool load_aware = false) {
+                        const std::string& endpoints, bool load_aware = false,
+                        int retry_attempts = 3) {
     SQLHDBC connection = SQL_NULL_HDBC;
     require_success(SQLAllocHandle(SQL_HANDLE_DBC, environment,
                                    reinterpret_cast<SQLHANDLE*>(&connection)),
@@ -148,7 +149,8 @@ SQLHDBC open_connection(SQLHENV environment, const DatabaseConfig& config,
         ";UID=" + brace_value(config.user) +
         ";PWD=" + brace_value(config.password) +
         ";OJP.LOADAWARE.SELECTION.ENABLED=" + std::string(load_aware ? "true" : "false") +
-        ";OJP.MULTINODE.RETRY.ATTEMPTS=3;OJP.MULTINODE.RETRY.DELAY=25;";
+        ";OJP.MULTINODE.RETRY.ATTEMPTS=" + std::to_string(retry_attempts) +
+        ";OJP.MULTINODE.RETRY.DELAY=25;";
     require_success(SQLDriverConnect(connection, nullptr, sql_text(connection_string), SQL_NTS,
                                      nullptr, 0, nullptr, SQL_DRIVER_NOPROMPT),
                     "SQLDriverConnect", SQL_HANDLE_DBC, connection);
@@ -179,16 +181,38 @@ void verify_label(SQLHSTMT statement, const std::string& table, int id,
            "PostgreSQL L8 lookup returned an unexpected value");
 }
 
+std::string blocking_query(const std::string& database,
+                           const std::string& oracle_sleep_function) {
+    if (database == "Oracle") {
+        return "SELECT " + oracle_sleep_function + "(2) FROM DUAL";
+    }
+    if (database == "DB2") {
+        return "WITH digits(n) AS (VALUES 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 9) "
+            "SELECT SUM(d1.n) FROM digits d1 CROSS JOIN digits d2 "
+            "CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5 "
+            "CROSS JOIN digits d6 CROSS JOIN digits d7";
+    }
+    if (database == "PostgreSQL") {
+        return "SELECT 1 FROM pg_sleep(5)";
+    }
+    return "SELECT SUM(value) FROM generate_series(1, 10000000) AS series(value)";
+}
+
 void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConfig& config,
                                          const std::string& endpoint,
-                                         const std::string& alternate_endpoint) {
+                                         const std::string& alternate_endpoint,
+                                         const std::string& database) {
     SQLHDBC busy_connection = SQL_NULL_HDBC;
     SQLHDBC overloaded_connection = SQL_NULL_HDBC;
     std::vector<SQLHDBC> alternate_connections;
     SQLHSTMT busy_statement = SQL_NULL_HSTMT;
     SQLHSTMT overloaded_statement = SQL_NULL_HSTMT;
+    const std::string oracle_sleep_function = database == "Oracle"
+        ? "OJP_CPP_L8_SLEEP_" + random_suffix() : std::string{};
+    bool oracle_sleep_function_created = false;
     std::atomic<bool> query_started{false};
     SQLRETURN long_query_result = SQL_ERROR;
+    std::chrono::milliseconds long_query_duration{0};
     std::thread long_query_thread;
     try {
         // Make load-aware routing prefer the busy endpoint, not a round-robin
@@ -198,7 +222,7 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
         }
         busy_connection = open_connection(environment, config, endpoint);
         overloaded_connection = open_connection(
-            environment, config, endpoint + "," + alternate_endpoint, true);
+            environment, config, endpoint + "," + alternate_endpoint, true, 0);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, busy_connection,
                                        reinterpret_cast<SQLHANDLE*>(&busy_statement)),
                         "SQLAllocHandle(busy statement)", SQL_HANDLE_DBC, busy_connection);
@@ -207,17 +231,32 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
                         "SQLAllocHandle(overloaded statement)", SQL_HANDLE_DBC,
                         overloaded_connection);
 
-        const std::string long_query = "SELECT 1 FROM pg_sleep(5)";
+        if (database == "Oracle") {
+            execute_direct(
+                busy_statement,
+                "CREATE FUNCTION " + oracle_sleep_function +
+                    "(seconds IN NUMBER) RETURN NUMBER IS "
+                    "BEGIN DBMS_LOCK.SLEEP(seconds); RETURN 42; END;");
+            oracle_sleep_function_created = true;
+            require_success(SQLFreeStmt(busy_statement, SQL_CLOSE),
+                            "SQLFreeStmt(close Oracle function creation)",
+                            SQL_HANDLE_STMT, busy_statement);
+        }
+
+        const std::string long_query = blocking_query(database, oracle_sleep_function);
         long_query_thread = std::thread([&] {
+            const auto start = std::chrono::steady_clock::now();
             query_started.store(true);
             long_query_result = SQLExecDirect(busy_statement, sql_text(long_query), SQL_NTS);
+            long_query_duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start);
         });
         while (!query_started.load()) {
             std::this_thread::yield();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
-        const std::string short_query = "SELECT 1";
+        const std::string short_query = ojp::test::scalar_query(config);
         const SQLRETURN overloaded_result =
             SQLExecDirect(overloaded_statement, sql_text(short_query), SQL_NTS);
         SQLCHAR sql_state[6] = {};
@@ -231,6 +270,23 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
             error_detail = reinterpret_cast<const char*>(detail);
         }
         long_query_thread.join();
+        if (oracle_sleep_function_created) {
+            require_success(SQLFreeStmt(busy_statement, SQL_CLOSE),
+                            "SQLFreeStmt(close Oracle sleep query)",
+                            SQL_HANDLE_STMT, busy_statement);
+            execute_direct(busy_statement, "DROP FUNCTION " + oracle_sleep_function);
+            oracle_sleep_function_created = false;
+        }
+        if (SQL_SUCCEEDED(overloaded_result) ||
+            error_detail.find("Server overloaded") == std::string::npos ||
+            !SQL_SUCCEEDED(long_query_result)) {
+            std::cerr << database << " L8 overload check: short query succeeded="
+                      << SQL_SUCCEEDED(overloaded_result)
+                      << ", expected overload reported="
+                      << (error_detail.find("Server overloaded") != std::string::npos)
+                      << ", long query succeeded=" << SQL_SUCCEEDED(long_query_result)
+                      << ", long query duration=" << long_query_duration.count() << "ms\n";
+        }
         expect(!SQL_SUCCEEDED(overloaded_result) &&
                    error_detail.find("Server overloaded") != std::string::npos &&
                    SQL_SUCCEEDED(long_query_result),
@@ -263,6 +319,11 @@ void require_pool_exhaustion_not_retried(SQLHENV environment, const DatabaseConf
     } catch (...) {
         if (long_query_thread.joinable()) {
             long_query_thread.join();
+        }
+        if (oracle_sleep_function_created && busy_statement != SQL_NULL_HSTMT) {
+            SQLFreeStmt(busy_statement, SQL_CLOSE);
+            const std::string drop_function = "DROP FUNCTION " + oracle_sleep_function;
+            SQLExecDirect(busy_statement, sql_text(drop_function), SQL_NTS);
         }
         if (busy_statement != SQL_NULL_HSTMT) {
             SQLFreeHandle(SQL_HANDLE_STMT, busy_statement);
@@ -309,7 +370,7 @@ long stop_server(const std::string& pid_file, const std::string& endpoint) {
 
 int run_connection(const DatabaseConfig& config,
                    const std::vector<std::string>& endpoints,
-                   const std::string& pid_file) {
+                   const std::string& pid_file, const std::string& database) {
     const std::string table = "ojp_cpp_pg_l8_" + random_suffix();
     SQLHENV environment = SQL_NULL_HENV;
     SQLHDBC first_connection = SQL_NULL_HDBC;
@@ -338,13 +399,14 @@ int run_connection(const DatabaseConfig& config,
                         "SQLAllocHandle(statement)", SQL_HANDLE_DBC, first_connection);
         stage = "create failover table";
         execute_direct(first_statement, "CREATE TABLE " + table +
-                                       " (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL)");
+                                       " (id INT NOT NULL PRIMARY KEY, label VARCHAR(100) NOT NULL)");
         table_created = true;
         stage = "insert initial failover row";
         execute_direct(first_statement, "INSERT INTO " + table +
                                        " VALUES (1, 'before-failover')");
         stage = "verify pool exhaustion is not retried";
-        require_pool_exhaustion_not_retried(environment, config, endpoints[0], endpoints[1]);
+        require_pool_exhaustion_not_retried(environment, config, endpoints[0], endpoints[1],
+                                            database);
 
         stage = "stop first OJP server";
         const long stopped_process_id = stop_server(pid_file, endpoints[0]);
@@ -373,7 +435,7 @@ int run_connection(const DatabaseConfig& config,
         ojp::test::wait_for_restart(pid_file, stopped_process_id,
             "DRIVER={OJP};SERVER=" + brace_value(endpoints[0]) +
             ";DATABASE=" + brace_value(config.url) + ";UID=" + brace_value(config.user) +
-            ";PWD=" + brace_value(config.password) + ";");
+            ";PWD=" + brace_value(config.password) + ";", ojp::test::scalar_query(config));
         stage = "open connection to recovered OJP server";
         recovered_connection = open_connection(environment, config, endpoints[0]);
         require_success(SQLAllocHandle(SQL_HANDLE_STMT, recovered_connection,
@@ -470,9 +532,9 @@ int run_connection(const DatabaseConfig& config,
 }
 
 int run_integration_test(int argc, char** argv) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5 && argc != 6) {
         throw std::runtime_error(
-            "expected PostgreSQL L8 CSV path, enable variable, and endpoint variable");
+            "expected L8 CSV path, enable variable, endpoint variable, and optional PID-file variable");
     }
     const std::string enable_variable = argv[2];
     if (!enabled(environment_value(enable_variable.c_str()))) {
@@ -481,14 +543,16 @@ int run_integration_test(int argc, char** argv) {
         return 77;
     }
     const std::vector<std::string> endpoints = split_endpoints(environment_value(argv[3]));
-    const std::string pid_file =
-        environment_value("OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE");
+    const std::string pid_file_variable = argc >= 5
+        ? argv[4] : "OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE";
+    const std::string pid_file = environment_value(pid_file_variable.c_str());
     if (pid_file.empty()) {
         throw std::runtime_error(
-            "OJP_TEST_POSTGRESQL_L8_FIRST_SERVER_PID_FILE is required when PostgreSQL L8 is enabled");
+            pid_file_variable + " is required when L8 is enabled");
     }
+    const std::string database = argc == 6 ? argv[5] : "PostgreSQL";
     return ojp::test::run_connections(argv[1], [&](const DatabaseConfig& config) {
-        return run_connection(config, endpoints, pid_file);
+        return run_connection(config, endpoints, pid_file, database);
     });
 }
 

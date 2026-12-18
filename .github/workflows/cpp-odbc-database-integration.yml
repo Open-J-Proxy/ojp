@@ -1,0 +1,59 @@
+name: C++ ODBC database integration
+
+on:
+  workflow_call:
+    secrets:
+      MAVEN_CACHE_USER:
+        required: false
+      MAVEN_CACHE_TOKEN:
+        required: false
+    inputs:
+      database:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: ${{ inputs.database }} L1 and above
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATABASE: ${{ inputs.database }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+      - name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+      - name: Install C++ dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y golang-github-gogo-googleapis-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc unixodbc-dev
+      - name: Run ODBC integration tests
+        run: |
+          ./mvnw --batch-mode -Podbc-integration-tests -Dodbc.database="$DATABASE" \
+            -pl ojp-odbc-integration -am -DskipTests -Dgpg.skip=true verify
+      - name: Save ODBC test reports and server logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cpp-odbc-${{ inputs.database }}-test-results
+          path: ojp-odbc-integration/target/odbc-results/
+          retention-days: 7

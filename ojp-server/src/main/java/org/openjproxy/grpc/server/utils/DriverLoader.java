@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server.utils;
 
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.openjproxy.datasource.DependencyDiagnostics;
 
 import java.io.File;
 import java.net.URL;
@@ -13,6 +14,7 @@ import java.sql.Driver;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 
 /**
@@ -99,8 +101,13 @@ public class DriverLoader {
                      jarFiles.size(), registeredCount, driverDir.toAbsolutePath());
             return true;
 
+        } catch (ServiceConfigurationError | LinkageError e) {
+            log.error("Failed to discover JDBC driver in {}. {}", driverDir.toAbsolutePath(),
+                    DependencyDiagnostics.describe(e), e);
+            throw e;
         } catch (Exception e) {
-            log.error("Failed to load external library JARs from: {}", driverDir.toAbsolutePath(), e);
+            log.error("Failed to load external library JARs from: {}. {}", driverDir.toAbsolutePath(),
+                    DependencyDiagnostics.describe(e), e);
             return false;
         }
     }

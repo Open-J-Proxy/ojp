@@ -18,6 +18,7 @@ the manual steps still required when the automated workflow cannot be used.
    - [GPG Signing Key](#2-gpg-signing-key)
    - [Docker Hub Access Token](#3-docker-hub-access-token)
    - [GitHub Secrets](#4-github-secrets)
+   - [Optional Maven Central cache](#optional-maven-central-cache)
    - [Branch Protection](#5-branch-protection)
 3. [Automated Release (GitHub Workflow)](#automated-release-github-workflow)
    - [How to Trigger](#how-to-trigger)
@@ -54,6 +55,28 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 | `ojp-server` | Maven Central + Docker Hub | Executable JAR to Maven Central, Docker image to Docker Hub |
 
 The release workflow lives at `.github/workflows/release.yml`.
+
+ODBC releases use the same version as the server and JDBC driver and are
+published to the separate
+[ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).
+Under the [versioning policy](../VERSIONING.md), major and feature releases
+have a zero patch number (for example `2.0.0` and `1.2.0`); patch releases such
+as `1.2.1` are bug-fix releases and are not eligible. Select **Include ODBC
+release** to call the separate ODBC workflow with the Java release version. See
+[Releasing ODBC](../../ojp-client-cpp-odbc/RELEASING.md) for authorization,
+credential setup, platforms, verification and installation details.
+
+The workflow builds Slim and Full from the same server artifact and validates
+both before publishing to Docker Hub. The unsuffixed version and `-slim` tags
+refer to Slim; `-full` refers to Full. Only non-LTS GA releases move `latest`,
+`slim`, and `full`; pre-releases never move them. Image validation reports
+module inventories, runtime and image sizes, startup and external SPI
+compatibility. A failed variant blocks publication. See
+[image variants](../configuration/DOCKER_DEPLOYMENT.md#image-variants).
+The separately dispatched Docker build reserves `slim` and `full`; its
+`latest` input is allowed only for a stable POM version on `main` and updates
+all three stable aliases. Use a versioned tag for snapshot or pre-release
+builds.
 
 The main `ojp-server-<version>.jar` is an executable JAR with its runtime
 dependencies and merged service-provider registrations. JDBC drivers remain
@@ -142,6 +165,31 @@ and add the following **Repository secrets**:
 | `DOCKERHUB_USER` | Docker Hub username (`rrobetti`) |
 | `DOCKERHUB_TOKEN` | Docker Hub access token |
 | `RELEASE_TOKEN` | (Recommended) A Personal Access Token (PAT) with `repo` and `workflow` scopes, used to push commits (including workflow updates) and tags. Its owner must be allowed by branch and tag rulesets. If omitted, `GITHUB_TOKEN` is used, which cannot push workflow changes and may be blocked by protection rules. |
+| `ODBC_RELEASES_TOKEN` | Required only when publishing ODBC: fine-grained PAT restricted to `Open-J-Proxy/ojp-odbc-releases`, with **Contents: Read and write** permission. See [ODBC release access setup](../../ojp-client-cpp-odbc/RELEASING.md#publishing-access-setup). |
+
+### Optional Maven Central cache
+
+CI jobs can use the private Maven Central mirror at
+`https://maven-cache.openjproxy.org/central`. Configure the repository Actions
+secrets `MAVEN_CACHE_USER` and `MAVEN_CACHE_TOKEN` for HTTP Basic authentication.
+The mirror only replaces Maven repository `central`; other repositories and
+existing Maven dependency caches are unchanged. The release workflow does not
+use the mirror: dependency resolution and publishing use Maven Central as before.
+
+Only push or manually dispatched runs on `main` or an `lts/*` branch use the
+mirror. Pull requests, including fork pull requests, use Maven Central directly
+without credentials.
+Set the repository Actions variable `MAVEN_CACHE_DISABLED` to `true` to disable
+the mirror globally; missing credentials also select direct Central access.
+
+Before Maven runs, the workflow checks the mirror using the configured
+credentials. An unavailable mirror or failed authentication selects Central for
+that job. The log identifies the mode as **Private Maven Central mirror**,
+**Direct Maven Central**, or **Fallback to Maven Central**. Maven builds and
+tests are not retried as part of this fallback. If the mirror fails after the
+check, the build fails normally; fix the mirror or disable it and rerun the job.
+If fallback is unexpected, check mirror availability, authentication and both
+secret values without printing them.
 
 ### 5. Branch Protection
 

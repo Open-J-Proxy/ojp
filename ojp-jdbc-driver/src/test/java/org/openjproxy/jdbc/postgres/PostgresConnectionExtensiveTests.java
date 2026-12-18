@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.sql.Array;
 import java.sql.Blob;
@@ -51,6 +52,7 @@ public class PostgresConnectionExtensiveTests {
     @SneakyThrows
     public void setUp(String driverClass, String url, String user, String password) throws SQLException {
         assumeFalse(!isTestEnabled, "Postgres tests are disabled");
+        LobReleaseServer.assumeServerEnabled(url);
         connection = DriverManager.getConnection(url, user, password);
     }
 
@@ -171,7 +173,7 @@ public class PostgresConnectionExtensiveTests {
     // ---------- Additional tests for every Connection interface method ----------
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/postgres_connection.csv")
+    @CsvFileSource(resources = "/postgres_lob_connections.csv")
     void testAllConnectionMethods(String driverClass, String url, String user, String password) throws Exception {
         this.setUp(driverClass, url, user, password);
 

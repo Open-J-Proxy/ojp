@@ -283,7 +283,7 @@ int run_connection(const DatabaseConfig& config,
                         "SQLSetEnvAttr", SQL_HANDLE_ENV, environment);
 
         stage = "open XA connection";
-        xa_connection = open_connection(environment, config, environment_value(argv[3]), true);
+        xa_connection = open_connection(environment, config, endpoints.front(), true);
         stage = "open same-resource-manager connection";
         same_rm_connection = open_connection(environment, config, endpoints.front(), true);
         stage = "open regular connection";

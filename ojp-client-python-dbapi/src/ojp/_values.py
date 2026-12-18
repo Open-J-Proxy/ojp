@@ -1,7 +1,10 @@
 """Scalar values for reflective JDBC setters and result getters."""
 
+import base64
+import binascii
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+import re
 import struct
 
 from ._proto import StatementService_pb2 as pb
@@ -21,6 +24,20 @@ def parameter(value):
         return ("Int" if field == "int_value" else "Long"), [pb.ParameterValue(**{field: value})]
     if isinstance(value, float):
         return "Double", [pb.ParameterValue(double_value=value)]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise DataError("decimal parameters must be finite")
+        parts = value.as_tuple()
+        digits = "".join(str(digit) for digit in parts.digits)
+        unscaled = ("-" if parts.sign and digits.strip("0") else "") + digits
+        scale = -parts.exponent
+        if len(unscaled) > 10_000_000 or not -(2**31) <= scale < 2**31:
+            raise DataError("decimal parameter exceeds supported wire limits")
+        encoded = (
+            b"\x01" + struct.pack(">i", len(unscaled)) + unscaled.encode("ascii")
+            + struct.pack(">i", scale)
+        )
+        return "BigDecimal", [pb.ParameterValue(bytes_value=encoded)]
     if isinstance(value, str):
         return "String", [pb.ParameterValue(string_value=value)]
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -62,6 +79,19 @@ def decode(value):
         if item.original_type in (pb.TEMPORAL_TYPE_TIMESTAMP, pb.TEMPORAL_TYPE_LOCAL_DATE_TIME):
             return instant.replace(tzinfo=None)
         return instant
+    if field == "biginteger_value":
+        digits = value.biginteger_value.value
+        if re.fullmatch(r"-?[0-9]+", digits):
+            try:
+                return int(digits)
+            except ValueError as error:
+                raise OperationalError("BigInteger result exceeds Python's integer digit limit") from error
+        raise OperationalError("invalid BigInteger wire value")
+    if field == "rowid_value":
+        try:
+            return base64.b64decode(value.rowid_value.value, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise OperationalError("invalid ROWID wire value") from error
     if field in ("bool_value", "int_value", "long_value", "float_value", "double_value", "string_value", "bytes_value"):
         return getattr(value, field)
     raise NotSupportedError(f"unsupported result wire type: {field}")

@@ -1,6 +1,6 @@
 package org.openjproxy.jdbc.sqlServer;
 
-import org.openjproxy.jdbc.testutil.SQLServerConnectionProvider;
+import org.openjproxy.jdbc.testutil.SQLServerLobConnectionProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,7 +35,7 @@ public class SQLServerBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void createAndReadingBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         assumeFalse(isTestDisabled, "Skipping SQL Server tests");
 
@@ -96,7 +96,7 @@ public class SQLServerBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void createAndReadingLargeBinaryStreamSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         assumeFalse(isTestDisabled, "Skipping SQL Server tests");
 
@@ -146,7 +146,7 @@ public class SQLServerBinaryStreamIntegrationTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(SQLServerConnectionProvider.class)
+    @ArgumentsSource(SQLServerLobConnectionProvider.class)
     void testSqlServerSpecificBinaryHandling(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         assumeFalse(isTestDisabled, "Skipping SQL Server tests");
 

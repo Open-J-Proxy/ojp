@@ -25,19 +25,20 @@ Learn how Open J Proxy works, how to deploy it, and how to use it in production.
 
 ---
 
-**An open-source, intelligent database proxy and connectivity control plane that centralizes connection management, optimizes database resource utilization, and provides workload isolation, intelligent routing, and high availability** — delivered as a Type 3 JDBC driver, early language-native clients, and a Layer 7 proxy server. OJP sits between your applications and your relational databases and provides backpressure, rich observability, client-side reactive throttling, slow-vs-fast query segregation, and load balancing / failover.
+**An open-source, intelligent database proxy and connectivity control plane that centralizes connection management, optimizes database resource utilization, and provides workload isolation, intelligent routing, and high availability** — delivered through JDBC and other language-native clients, with a Layer 7 proxy server. OJP sits between your applications and your relational databases and provides backpressure, rich observability, client-side reactive throttling, slow-vs-fast query segregation, and load balancing / failover.
 
 <a id="overview"></a>
 ## System picture
 
-This component map shows who communicates with whom, **not the sequence of a query**. The server owns the real database connections; applications use the OJP JDBC driver.
+This component map shows who communicates with whom, **not the sequence of a query**. The server owns the real database connections; the OJP client is part of the application.
 
 ```mermaid
 flowchart LR
-    app["Application"] <-->|"JDBC calls and results"| driver["OJP JDBC driver"]
-    driver <-->|"gRPC requests and responses"| server["OJP server"]
+    app["Application<br/>using OJP client*"] <-->|"gRPC requests and responses"| server["OJP server"]
     server <-->|"Server-managed JDBC connections"| db["Database"]
 ```
+
+\* JDBC is OJP's standard client implementation. Other implementations are available at different support levels: [C++ ODBC](ojp-client-cpp-odbc/README.md), [Dart Drift](ojp-client-dart-drift/README.md), [.NET ADO.NET](ojp-client-dotnet-ado-net/README.md), [Go `database/sql`](ojp-client-go-database-sql/README.md), [Node.js driver](ojp-node-driver/README.md) with its [TypeORM adapter](ojp-node-typeorm-adapter/README.md), [PHP PDO](ojp-client-php-pdo/README.md), [Python DB-API](ojp-client-python-dbapi/README.rst), and [Ruby DBI](ojp-client-ruby-dbi/README.md). See [client implementation levels](documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) for details.
 <a id="value-proposition"></a>
 OJP helps elastic applications avoid connection storms, gives operators visibility into database pressure, and supports load-aware routing and optional slow/fast query segregation. See the [problem and solution](documents/targeted-problem/README.md) for context.
 
@@ -61,8 +62,12 @@ You do not need to understand OJP's implementation to use it. Choose the informa
 
 - **OJP JDBC Driver**: Java 11 or higher
 - **OJP Server**: Java 25 or higher
-- **Tested through JDBC**: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2, and H2.
-- **Early non-Java clients** currently target single-endpoint H2 L1; they are not JDBC-feature-equivalent or production-ready. See [clients and tested coverage](documents/README.md#multi-language-clients).
+- **JDBC databases tested**: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2, and H2.
+- **Other client implementations** have varying capabilities and tested coverage; see [client implementation levels](documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md).
+
+## Test coverage
+
+The repository contains **3,053 declared tests** across the Java, TypeScript, Go, Python, Ruby, Dart, .NET, and C++ suites, including C++ tests registered through CTest; database-backed integration tests exercise real database engines.
 
 ## Quick Start
 
@@ -72,7 +77,7 @@ This Docker example runs from a cloned repository on a Linux host with an existi
 
 ### 1. Start OJP Server (Docker)
 
-> **JDBC drivers are not bundled.** Download and mount them; proprietary drivers require separate installation. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
+> **JDBC drivers are external libraries.** Download and mount them; proprietary drivers require separate installation. A mount replaces the image's `ojp-libs` contents. See [external drivers and libraries](documents/configuration/DRIVERS_AND_LIBS.md).
 
 ```bash
 # Download drivers first
@@ -85,20 +90,25 @@ cd ..
 docker run --rm -d \
   --network host \
   -v $(pwd)/ojp-libs:/opt/ojp/ojp-libs \
-  rrobetti/ojp:1.1.0
+  rrobetti/ojp:1.2.0-M2-M1
 ```
+
+The unsuffixed tag is the **Slim optimized distribution**. Use
+`rrobetti/ojp:1.2.0-M2-full` for the **Full extensible distribution**, recommended
+for third-party providers and plugins. Only the image tag changes; mounts and
+configuration stay the same. See [image variants and tags](documents/configuration/DOCKER_DEPLOYMENT.md#image-variants).
 
 **Alternative: Runnable JAR (No Docker)**
 
 ```bash
 # Download OJP Server JAR from Maven Central
-wget https://repo1.maven.org/maven2/org/openjproxy/ojp-server/1.1.0/ojp-server-1.1.0.jar
-chmod +x ojp-server-1.1.0.jar
+wget https://repo1.maven.org/maven2/org/openjproxy/ojp-server/1.2.0-M1/ojp-server-1.2.0-M2-M1.jar
+chmod +x ojp-server-1.2.0-M2-M1.jar
 
 # Download open source JDBC drivers
 curl -LO https://raw.githubusercontent.com/Open-J-Proxy/ojp/main/ojp-server/download-drivers.sh
 bash download-drivers.sh  # Downloads H2, PostgreSQL, MySQL, MariaDB to ojp-libs/
-java -Duser.timezone=UTC -jar ojp-server-1.1.0.jar
+java -Duser.timezone=UTC -jar ojp-server-1.2.0-M2-M1.jar
 ```
 
 📖 See [Executable JAR Setup Guide](documents/runnable-jar/README.md) for details.
@@ -108,7 +118,7 @@ java -Duser.timezone=UTC -jar ojp-server-1.1.0.jar
 <dependency>
     <groupId>org.openjproxy</groupId>
     <artifactId>ojp-jdbc-driver</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0-M1</version>
 </dependency>
 ```
 

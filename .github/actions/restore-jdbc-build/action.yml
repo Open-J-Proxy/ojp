@@ -1,0 +1,22 @@
+name: Restore shared JDBC build
+description: Restore compiled JDBC test classes and locally built Maven dependencies.
+inputs:
+  java-version:
+    description: Java version used to build the JDBC artifacts
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4.3.0
+      with:
+        name: ojp-jdbc-build-java-${{ inputs.java-version }}
+        path: ${{ runner.temp }}/ojp-jdbc-build
+    - shell: bash
+      run: |
+        tar -xzf "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-build.tar.gz" -C "$RUNNER_TEMP/ojp-jdbc-build"
+        test -d "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target/classes"
+        test -d "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target/test-classes"
+        test -d "$RUNNER_TEMP/ojp-jdbc-build/repository/org/openjproxy"
+        mkdir -p "$HOME/.m2/repository/org"
+        cp -a "$RUNNER_TEMP/ojp-jdbc-build/repository/org/openjproxy" "$HOME/.m2/repository/org/"
+        cp -a "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target" "$GITHUB_WORKSPACE/ojp-jdbc-driver/"

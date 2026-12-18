@@ -1,7 +1,9 @@
 import * as grpc from '@grpc/grpc-js';
 import { createHash, randomUUID } from 'crypto';
 import { PassThrough, Readable } from 'stream';
+import { loadSync, Type } from 'protobufjs';
 import { loadStatementServiceGrpcObject } from '../proto/loader';
+import { decodeSqlErrorResponse, SQL_ERROR_METADATA_KEY } from '../proto/errorCodec';
 import { OjpServerEndpoint, ParsedOjpUrl, parseOjpUrl } from './connectionString';
 import { toOjpError, OjpConnectionError, OjpTransactionError, isConnectionLevelError } from './errors';
 import { fromParameterValue, OjpLobRef, OjpNullParam, toParameterProtos } from './valueMapper';
@@ -19,6 +21,7 @@ import { StatementServiceClient } from './statementServiceClient';
 import { OjpXAResource } from '../xa/OjpXAResource';
 import { looksLikeQuery, returnsRowsFromDml } from './sqlStatementClassifier';
 import { OjpPreparedStatement, OjpStatement } from './statement';
+import { ClientThrottleMode, resetClientThrottlesForTests, throttleFor } from './clientThrottle';
 import {
   CallType,
   CallResourceRequest,
@@ -34,15 +37,14 @@ import {
   SessionInfo,
   SessionTerminationStatus,
   StatementRequest,
-  XaResponse,
 } from '../proto/types';
 
 export { OjpLobRef, OjpTypedParam } from './valueMapper';
 export { OjpNullParam } from './valueMapper';
 
 export interface OjpClientStatementOptions {
-  /** Request generated keys from an update, where the database supports them. */
-  generatedKeys?: boolean;
+  /** Request generated keys, optionally naming columns (for example, Oracle identity columns). */
+  generatedKeys?: boolean | string[];
 }
 
 export interface QueryColumnMetadata {
@@ -83,6 +85,10 @@ export interface OjpClientOptions {
   maxFailoverAttempts?: number;
   /** Delay between stateless operation failover attempts, in milliseconds. Default: 100. */
   failoverRetryDelayMs?: number;
+  /** Shared per-pool admission control. Default: reactive. */
+  clientThrottleMode?: ClientThrottleMode;
+  /** String-valued OJP server connection properties, such as server-side pool settings. */
+  connectionProperties?: Readonly<Record<string, string>>;
   /**
    * Opens this session as an XA (distributed transaction) resource. When `true`,
    * transaction demarcation must go through `createXAResource()` — `startTransaction`/
@@ -192,31 +198,64 @@ interface CachedPool {
 }
 
 const poolCache = new Map<string, CachedPool>();
+let transportContainer: Type | undefined;
+
+function generatedKeyProperties(generatedKeys: boolean | string[] | undefined): PropertyEntry[] {
+  if (!generatedKeys) {
+    return [];
+  }
+  if (generatedKeys === true) {
+    return [{ key: 'STATEMENT_AUTO_GENERATED_KEYS_KEY', intValue: 1 }];
+  }
+  if (!generatedKeys.length || generatedKeys.some((name) => typeof name !== 'string' || !name.trim())) {
+    throw new TypeError('generatedKeys must contain at least one non-empty column name.');
+  }
+  transportContainer ??= loadSync(require.resolve('@ojp/grpc-contract/proto/containers.proto'))
+    .lookupType('ojp.transport.v1.Container');
+  const bytesValue = Buffer.from(transportContainer.encode({
+    array: { values: generatedKeys.map((name) => ({ s: name })) },
+  }).finish());
+  return [{ key: 'STATEMENT_COLUMN_NAMES_KEY', bytesValue }];
+}
 
 function endpointKey(endpoint: OjpServerEndpoint): string {
   return `${endpoint.host}:${endpoint.port}`;
 }
 
-function connectionKey(details: ConnectionDetails): string {
+function connectionKey(details: ConnectionDetails, options: OjpClientOptions): string {
   const identity = JSON.stringify([
     details.url,
     details.user,
     details.password,
     details.properties ?? [],
     details.isXA ?? false,
+    options.tls || options.insecure === false ? 'tls' : 'plaintext',
+    options.tls?.rootCert?.toString('base64') ?? null,
+    options.tls?.certChain?.toString('base64') ?? null,
+    options.tls?.privateKey?.toString('base64') ?? null,
   ]);
   return createHash('sha256').update(identity).digest('hex');
 }
 
 function isPoolNotFound(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null || !('code' in err)
-      || (err as { code?: number }).code !== grpc.status.NOT_FOUND) {
+  if (typeof err !== 'object' || err === null) {
     return false;
   }
-  const message = 'details' in err && typeof err.details === 'string'
-    ? err.details
-    : 'message' in err && typeof err.message === 'string' ? err.message : '';
-  return /no pool found for connection hash/i.test(message);
+  const grpcError = err as {
+    code?: number;
+    details?: string;
+    message?: string;
+    metadata?: { get(key: string): unknown[] };
+  };
+  const rawMessage = `${grpcError.details ?? ''} ${grpcError.message ?? ''}`;
+  if (grpcError.code === grpc.status.NOT_FOUND && /no pool found for connection hash/i.test(rawMessage)) {
+    return true;
+  }
+  const raw = grpcError.metadata?.get(SQL_ERROR_METADATA_KEY)[0];
+  if (!Buffer.isBuffer(raw)) {
+    return false;
+  }
+  return /no pool found for connection hash/i.test(decodeSqlErrorResponse(raw)?.reason ?? '');
 }
 
 type LobInput = Buffer | string | AsyncIterable<Buffer | string>;
@@ -229,9 +268,22 @@ async function* chunkLobInput(input: LobInput, clob: boolean): AsyncGenerator<Bu
   const source: AsyncIterable<Buffer | string> =
     typeof input === 'string' || Buffer.isBuffer(input) ? singleLobChunk(input) : input;
   let pending: Buffer = Buffer.alloc(0);
+  let highSurrogate = '';
 
   for await (const chunk of source) {
-    const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+    let bytes: Buffer;
+    if (typeof chunk === 'string') {
+      let text = highSurrogate + chunk;
+      highSurrogate = '';
+      if (clob && /[\uD800-\uDBFF]$/.test(text)) {
+        highSurrogate = text.slice(-1);
+        text = text.slice(0, -1);
+      }
+      bytes = Buffer.from(text, 'utf8');
+    } else {
+      bytes = highSurrogate ? Buffer.concat([Buffer.from(highSurrogate, 'utf8'), chunk]) : chunk;
+      highSurrogate = '';
+    }
     if (bytes.length === 0) {
       continue;
     }
@@ -242,12 +294,28 @@ async function* chunkLobInput(input: LobInput, clob: boolean): AsyncGenerator<Bu
         while (chunkSize > 0 && (pending[chunkSize] & 0xc0) === 0x80) {
           chunkSize -= 1;
         }
+        if (pending.length === LOB_CHUNK_SIZE) {
+          let start = chunkSize - 1;
+          while (start > 0 && (pending[start] & 0xc0) === 0x80) {
+            start -= 1;
+          }
+          const lead = pending[start];
+          const length = lead >= 0xf0 && lead <= 0xf4 ? 4
+            : lead >= 0xe0 && lead <= 0xef ? 3
+              : lead >= 0xc2 && lead <= 0xdf ? 2 : 1;
+          if (chunkSize - start < length) {
+            chunkSize = start;
+          }
+        }
       }
       yield pending.subarray(0, chunkSize);
       pending = pending.subarray(chunkSize);
     }
   }
 
+  if (highSurrogate) {
+    pending = Buffer.concat([pending, Buffer.from(highSurrogate, 'utf8')]);
+  }
   if (pending.length > 0) {
     yield pending;
   }
@@ -275,10 +343,12 @@ export class OjpClient {
   private readonly parsedUrl: ParsedOjpUrl;
   private readonly clientUUID: string;
   private readonly poolKey: string;
+  private readonly connectionProperties: PropertyEntry[];
   private endpointRegistered = false;
   private healthCheckTimer?: NodeJS.Timeout;
   private connecting = false;
   private closed = false;
+  private affinityError?: OjpConnectionError;
   private autoCommit = true;
   private transactionActive = false;
   private transactionGeneration = 0;
@@ -287,6 +357,14 @@ export class OjpClient {
 
   constructor(ojpUrl: string, private readonly options: OjpClientOptions = {}) {
     this.parsedUrl = parseOjpUrl(ojpUrl);
+    this.connectionProperties = Object.entries(options.connectionProperties ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, value]) => {
+        if (!key.trim() || key === 'ojp.datasource.name' || typeof value !== 'string') {
+          throw new TypeError('Connection properties require non-empty keys and string values; use the URL for the datasource name.');
+        }
+        return { key, stringValue: value };
+      });
     this.callTimeoutMs = options.callTimeoutMs ?? 30_000;
     if (!Number.isSafeInteger(options.maxFailoverAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS)
         || (options.maxFailoverAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS) < 0) {
@@ -295,6 +373,10 @@ export class OjpClient {
     if (!Number.isFinite(options.failoverRetryDelayMs ?? DEFAULT_FAILOVER_RETRY_DELAY_MS)
         || (options.failoverRetryDelayMs ?? DEFAULT_FAILOVER_RETRY_DELAY_MS) < 0) {
       throw new RangeError('failoverRetryDelayMs must be a non-negative number.');
+    }
+    if (options.clientThrottleMode !== undefined
+        && !['off', 'proactive', 'reactive', 'combined'].includes(options.clientThrottleMode)) {
+      throw new TypeError('clientThrottleMode must be off, proactive, reactive, or combined.');
     }
     this.clientUUID = CLIENT_UUID;
     if (!!options.tls?.privateKey !== !!options.tls?.certChain) {
@@ -311,7 +393,7 @@ export class OjpClient {
       )
       : grpc.credentials.createInsecure();
     this.autoCommit = !options.xa;
-    this.poolKey = connectionKey(this.buildConnectionDetails());
+    this.poolKey = connectionKey(this.buildConnectionDetails(), options);
   }
 
   /** The ojp-server endpoint this session is currently bound to (undefined before a successful `connect()`). */
@@ -334,9 +416,12 @@ export class OjpClient {
   }
 
   private buildConnectionDetails(): ConnectionDetails {
-    const properties = this.parsedUrl.dataSourceName
-      ? [{ key: 'ojp.datasource.name', stringValue: this.parsedUrl.dataSourceName }]
-      : [];
+    const properties = [
+      ...(this.parsedUrl.dataSourceName
+        ? [{ key: 'ojp.datasource.name', stringValue: this.parsedUrl.dataSourceName }]
+        : []),
+      ...this.connectionProperties,
+    ];
     return {
       // The ojp-server passes this URL to its JDBC connection pool provider, which
       // requires the "jdbc:" prefix (e.g. jdbc:postgresql://host/db). The OJP connection
@@ -417,6 +502,7 @@ export class OjpClient {
           };
         } else {
           session = await this.rpcConnect(client);
+          markEndpointHealthy(endpoint);
           if (!this.options.xa && session.connHash) {
             const health = clusterHealth(this.parsedUrl.endpoints);
             const pool: CachedPool = {
@@ -434,10 +520,27 @@ export class OjpClient {
           }
         }
         session.clusterHealth = clusterHealth(this.parsedUrl.endpoints);
-        this.grpcClient = client;
-        this.boundServerEndpoint = endpoint;
+        const targetServer = session.targetServer || this.endpointAddress(endpoint);
+        const targetEndpoint = this.endpointForTargetServer(targetServer);
+        if (!targetEndpoint) {
+          throw new OjpConnectionError(
+            `The ojp-server returned targetServer "${targetServer}", which is not a configured endpoint.`,
+          );
+        }
+        session.targetServer = targetServer;
+        const targetClient = endpointKey(targetEndpoint) === endpointKey(endpoint)
+          ? client
+          : this.buildGrpcClient(targetEndpoint);
+        if (targetClient !== client) {
+          client.close();
+        }
+        this.grpcClient = targetClient;
+        this.boundServerEndpoint = targetEndpoint;
         this.session = session;
-        registerEndpointSession(endpoint);
+        if (session.connHash) {
+          throttleFor(session.connHash).update(session);
+        }
+        registerEndpointSession(targetEndpoint);
         this.endpointRegistered = true;
         this.startHealthMonitor();
         return session;
@@ -460,7 +563,7 @@ export class OjpClient {
 
   private async probeEndpointsIfDue(): Promise<void> {
     if (this.parsedUrl.endpoints.length < 2
-        || !shouldProbeEndpoints(this.options.healthCheckIntervalMs ?? 5_000)) {
+        || !shouldProbeEndpoints(this.parsedUrl.endpoints, this.options.healthCheckIntervalMs ?? 5_000)) {
       return;
     }
 
@@ -498,16 +601,14 @@ export class OjpClient {
   }
 
   private async refreshEndpointHealth(): Promise<void> {
-    const before = clusterHealth(this.parsedUrl.endpoints);
     await this.probeEndpointsIfDue();
     const currentHealth = clusterHealth(this.parsedUrl.endpoints);
-    if (before !== currentHealth) {
-      if (this.session) {
-        this.session = { ...this.session, clusterHealth: currentHealth };
-      }
-      for (const pool of poolCache.values()) {
-        await this.ensurePoolOnHealthyEndpoints(pool);
-      }
+    if (this.session) {
+      this.session = { ...this.session, clusterHealth: currentHealth };
+    }
+    const pool = poolCache.get(this.poolKey);
+    if (pool && pool.clusterHealth !== clusterHealth([...pool.endpoints.values()])) {
+      await this.ensurePoolOnHealthyEndpoints(pool);
     }
   }
 
@@ -540,7 +641,7 @@ export class OjpClient {
         });
         pool.initializedEndpoints.add(endpointKey(endpoint));
       } catch (err) {
-        if (isConnectionLevelError(err)) {
+        if (isConnectionLevelError(err instanceof OjpConnectionError ? err.cause : err)) {
           markEndpointUnhealthy(endpoint);
           continue;
         }
@@ -558,14 +659,58 @@ export class OjpClient {
   }
 
   private requireSession(): SessionInfo {
+    if (this.closed) {
+      throw new OjpConnectionError('This client is closed. Create a new client to connect.');
+    }
+    if (this.affinityError) {
+      throw this.affinityError;
+    }
     if (!this.session) {
       throw new OjpConnectionError('Session not started. Call connect() before executing commands.');
+    }
+    if (this.session.sessionUUID && this.boundServerEndpoint && !isEndpointHealthy(this.boundServerEndpoint)) {
+      throw new OjpConnectionError(
+        `The session bound to ${this.endpointAddress(this.boundServerEndpoint)} is no longer usable `
+        + 'while its endpoint is unhealthy; create a new OjpClient/session to retry.',
+      );
     }
     const health = clusterHealth(this.parsedUrl.endpoints);
     if (this.session.clusterHealth !== health) {
       this.session = { ...this.session, clusterHealth: health };
     }
+    if (!this.session.targetServer && this.boundServerEndpoint) {
+      this.session = {
+        ...this.session,
+        targetServer: this.endpointAddress(this.boundServerEndpoint),
+      };
+    }
     return this.session;
+  }
+
+  private endpointAddress(endpoint: OjpServerEndpoint): string {
+    return `${endpoint.host}:${endpoint.port}`;
+  }
+
+  private endpointForTargetServer(targetServer: string): OjpServerEndpoint | undefined {
+    const normalizedTarget = targetServer.toLowerCase();
+    return this.parsedUrl.endpoints.find((endpoint) =>
+      this.endpointAddress(endpoint).toLowerCase() === normalizedTarget);
+  }
+
+  private rebindToEndpoint(endpoint: OjpServerEndpoint): void {
+    const previousEndpoint = this.boundServerEndpoint;
+    if (previousEndpoint && endpointKey(previousEndpoint) === endpointKey(endpoint)) {
+      return;
+    }
+    const previousClient = this.grpcClient;
+    if (this.endpointRegistered && previousEndpoint) {
+      unregisterEndpointSession(previousEndpoint);
+    }
+    this.boundServerEndpoint = endpoint;
+    this.grpcClient = this.buildGrpcClient(endpoint);
+    registerEndpointSession(endpoint);
+    this.endpointRegistered = true;
+    previousClient?.close();
   }
 
   /**
@@ -691,15 +836,32 @@ export class OjpClient {
     statementUUID = '',
     additionalProperties: PropertyEntry[] = [],
   ): Promise<OpResult> {
+    const release = this.acquireThrottle();
+    try {
+      return await this.sendUpdateWithRetry(sql, params, options, statementUUID, additionalProperties);
+    } finally {
+      release();
+    }
+  }
+
+  private async sendUpdateWithRetry(
+    sql: string,
+    params: unknown[],
+    options: OjpClientStatementOptions,
+    statementUUID: string,
+    additionalProperties: PropertyEntry[],
+  ): Promise<OpResult> {
+    const parameters = toParameterProtos(params);
+    const keyProperties = generatedKeyProperties(options.generatedKeys);
     const invoke = (): Promise<OpResult> => {
       const request: StatementRequest = {
         session: this.requireSession(),
         sql,
-        parameters: toParameterProtos(params),
+        parameters,
         statementUUID,
         properties: [
           ...additionalProperties,
-          ...(options.generatedKeys ? [{ key: 'STATEMENT_AUTO_GENERATED_KEYS_KEY', intValue: 1 }] : []),
+          ...keyProperties,
         ],
       };
 
@@ -709,7 +871,11 @@ export class OjpClient {
             reject(err);
             return;
           }
-          this.updateSessionFrom(response);
+          const sessionError = this.updateSessionFrom(response);
+          if (sessionError) {
+            reject(sessionError);
+            return;
+          }
           resolve(response);
         });
       });
@@ -896,7 +1062,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.updateSessionFrom(response);
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve(response);
       });
     });
@@ -960,7 +1130,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.updateSessionFrom(response);
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve(response);
       });
     });
@@ -1045,7 +1219,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.updateSessionFrom(response);
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve(response);
       });
     });
@@ -1064,6 +1242,23 @@ export class OjpClient {
     poolRetryAllowed = true,
     failoverAttemptsRemaining = this.options.maxFailoverAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS,
     attemptedEndpoints = new Set<string>(),
+    alreadyAcquired = false,
+  ): AsyncGenerator<OpResult, void, undefined> {
+    const release = alreadyAcquired ? () => undefined : this.acquireThrottle();
+    try {
+      yield* this.streamOpResultsWithThrottle(
+        request, poolRetryAllowed, failoverAttemptsRemaining, attemptedEndpoints,
+      );
+    } finally {
+      release();
+    }
+  }
+
+  private async *streamOpResultsWithThrottle(
+    request: StatementRequest,
+    poolRetryAllowed: boolean,
+    failoverAttemptsRemaining: number,
+    attemptedEndpoints: Set<string>,
   ): AsyncGenerator<OpResult, void, undefined> {
     const stream = this.requireClient().executeQuery(request);
     // Prevents an error emitted after explicit cancellation (e.g. "Cancelled on
@@ -1079,7 +1274,10 @@ export class OjpClient {
 
       try {
         for await (const opResult of stream as unknown as AsyncIterable<OpResult>) {
-          this.updateSessionFrom(opResult);
+          const sessionError = this.updateSessionFrom(opResult);
+          if (sessionError) {
+            throw sessionError;
+          }
           if (firstBlock) {
             firstBlock = false;
             rowByRowMode = opResult.flag === ROW_BY_ROW_MODE_FLAG;
@@ -1093,7 +1291,10 @@ export class OjpClient {
         if (poolRetryAllowed && firstBlock && !request.statementUUID && !this.session?.sessionUUID
             && !this.transactionActive && !this.options.xa && isPoolNotFound(err)) {
           await this.reconnectAfterPoolNotFound();
-          yield* this.streamOpResults({ ...request, session: this.requireSession() }, false);
+          yield* this.streamOpResults(
+            { ...request, session: this.requireSession() }, false,
+            failoverAttemptsRemaining, attemptedEndpoints, true,
+          );
           return;
         }
         if (firstBlock && failoverAttemptsRemaining > 0
@@ -1105,6 +1306,7 @@ export class OjpClient {
             poolRetryAllowed,
             failoverAttemptsRemaining - 1,
             attemptedEndpoints,
+            true,
           );
           return;
         }
@@ -1227,14 +1429,44 @@ export class OjpClient {
     return this.toQueryResult(columns, rows);
   }
 
-  private updateSessionFrom(response: OpResult | SessionInfo | CallResourceResponse | LobReference | LobDataBlock): void {
+  private updateSessionFrom(
+    response: OpResult | SessionInfo | CallResourceResponse | LobReference | LobDataBlock,
+  ): Error | undefined {
     const session = 'session' in response ? response.session : response;
+    if (this.boundServerEndpoint) {
+      markEndpointHealthy(this.boundServerEndpoint);
+    }
     if (session) {
+      if (session.connHash) {
+        throttleFor(session.connHash).update(session);
+      }
+      const targetServer = session.targetServer || this.session?.targetServer
+        || (this.boundServerEndpoint ? this.endpointAddress(this.boundServerEndpoint) : undefined);
+      if (targetServer) {
+        const endpoint = this.endpointForTargetServer(targetServer);
+        if (!endpoint) {
+          this.affinityError = new OjpConnectionError(
+            `The ojp-server returned targetServer "${targetServer}", which is not a configured endpoint; `
+            + 'refusing to route this session.',
+          );
+          return this.affinityError;
+        }
+        this.rebindToEndpoint(endpoint);
+      }
       this.session = {
         ...session,
+        targetServer,
         clusterHealth: session.clusterHealth ?? this.session?.clusterHealth,
       };
     }
+    return undefined;
+  }
+
+  private acquireThrottle(): () => void {
+    const session = this.requireSession();
+    return session.connHash
+      ? throttleFor(session.connHash).acquire(this.options.clientThrottleMode ?? 'reactive', !this.autoCommit || this.transactionActive)
+      : () => undefined;
   }
 
   /**
@@ -1303,7 +1535,13 @@ export class OjpClient {
 
       call.on('data', (ref: LobReference) => {
         lastRef = ref;
-        this.updateSessionFrom(ref);
+        const sessionError = this.updateSessionFrom(ref);
+        if (sessionError) {
+          settled = true;
+          reject(sessionError);
+          call.destroy(sessionError);
+          return;
+        }
         if (!firstAckReceived) {
           firstAckReceived = true;
           // From here on, use the "stateful" session returned by the server (with
@@ -1359,8 +1597,18 @@ export class OjpClient {
     const output = new PassThrough();
 
     call.on('data', (block: LobDataBlock) => {
-      this.updateSessionFrom(block);
-      if (block.position !== '-1' && block.data?.length && !output.write(block.data)) {
+      const sessionError = this.updateSessionFrom(block);
+      if (sessionError) {
+        output.destroy(sessionError);
+        call.cancel();
+        return;
+      }
+      if (block.position === '-1') {
+        output.destroy(new OjpConnectionError('The server could not find the LOB reference.'));
+        call.cancel();
+        return;
+      }
+      if (block.data?.length && !output.write(block.data)) {
         call.pause();
       }
     });
@@ -1403,10 +1651,17 @@ export class OjpClient {
       let settled = false;
 
       stream.on('data', (block: LobDataBlock) => {
-        this.updateSessionFrom(block);
-        // position === "-1" is the sentinel for "LOB reference not found"
-        // (see ReadLobAction); in that case there is no data to concatenate.
+        const sessionError = this.updateSessionFrom(block);
+        if (sessionError) {
+          settled = true;
+          reject(sessionError);
+          stream.cancel();
+          return;
+        }
         if (block.position === '-1') {
+          settled = true;
+          reject(new OjpConnectionError('The server could not find the LOB reference.'));
+          stream.cancel();
           return;
         }
         if (block.data?.length) {
@@ -1435,17 +1690,35 @@ export class OjpClient {
     if (this.transactionActive) {
       throw new OjpConnectionError('A transaction is already active.');
     }
-    const session = this.requireSession();
-    await new Promise<void>((resolve, reject) => {
-      this.requireClient().startTransaction(session, (err, response) => {
+    const invoke = (): Promise<void> => new Promise((resolve, reject) => {
+      this.requireClient().startTransaction(this.requireSession(), (err, response) => {
         if (err) {
-          reject(this.toClientError(err));
+          reject(err);
           return;
         }
-        this.session = response;
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve();
       });
     });
+
+    try {
+      await invoke();
+    } catch (err) {
+      if (isPoolNotFound(err) && !this.session?.sessionUUID && !this.options.xa) {
+        await this.reconnectAfterPoolNotFound();
+        try {
+          await invoke();
+        } catch (retryError) {
+          throw this.toClientError(retryError);
+        }
+      } else {
+        throw this.toClientError(err);
+      }
+    }
     this.transactionGeneration++;
     this.savepoints.length = 0;
     this.transactionActive = true;
@@ -1483,7 +1756,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.session = response;
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve();
       });
     });
@@ -1520,7 +1797,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.session = response;
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve();
       });
     });
@@ -1640,7 +1921,11 @@ export class OjpClient {
           reject(this.toClientError(err));
           return;
         }
-        this.session = response.session;
+        const sessionError = this.updateSessionFrom(response);
+        if (sessionError) {
+          reject(sessionError);
+          return;
+        }
         resolve();
       });
     });
@@ -1676,61 +1961,13 @@ export class OjpClient {
       getClient: () => this.requireClient(),
       getSession: () => this.requireSession(),
       updateSession: (session) => {
-        this.session = session;
+        const error = this.updateSessionFrom(session);
+        if (error) {
+          throw error;
+        }
       },
-      startWithFailover: (operation) => this.startXaWithFailover(operation),
       mapError: (err) => this.toClientError(err),
     });
-  }
-
-  private async startXaWithFailover(
-    operation: (client: StatementServiceClient, session: SessionInfo) => Promise<XaResponse>,
-  ): Promise<XaResponse> {
-    const excludedEndpoints = new Set<string>();
-    const maxAttempts = this.options.maxFailoverAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS;
-    let attempts = 0;
-
-    while (true) {
-      try {
-        return await operation(this.requireClient(), this.requireSession());
-      } catch (err) {
-        const failedEndpoint = this.boundServerEndpoint;
-        if (!isConnectionLevelError(err) || attempts >= maxAttempts || !failedEndpoint) {
-          throw err;
-        }
-
-        this.toClientError(err);
-        excludedEndpoints.add(endpointKey(failedEndpoint));
-        this.releaseXaSessionAfterTransportFailure();
-        attempts += 1;
-        const delayMs = this.options.failoverRetryDelayMs ?? DEFAULT_FAILOVER_RETRY_DELAY_MS;
-        if (delayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-        }
-        try {
-          await this.connectToAvailableEndpoint(excludedEndpoints);
-        } catch {
-          throw err;
-        }
-      }
-    }
-  }
-
-  private releaseXaSessionAfterTransportFailure(): void {
-    const endpoint = this.boundServerEndpoint;
-    if (this.healthCheckTimer) {
-      clearInterval(this.healthCheckTimer);
-      this.healthCheckTimer = undefined;
-    }
-    if (this.endpointRegistered && endpoint) {
-      unregisterEndpointSession(endpoint);
-      this.endpointRegistered = false;
-    }
-    this.session = undefined;
-    this.boundServerEndpoint = undefined;
-    const client = this.grpcClient;
-    this.grpcClient = undefined;
-    client?.close();
   }
 
   /** Terminates the session on the ojp-server and closes the gRPC channel. Idempotent. */
@@ -1776,6 +2013,7 @@ export class OjpClient {
 /** @internal Test isolation for the process-wide pool identity cache. */
 export function resetPoolCacheForTests(): void {
   poolCache.clear();
+  resetClientThrottlesForTests();
 }
 
 /**

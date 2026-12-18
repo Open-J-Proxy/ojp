@@ -48,6 +48,7 @@
 #include <vector>
 
 #include <grpcpp/grpcpp.h>
+#include <absl/strings/charconv.h>
 
 namespace {
 
@@ -1893,7 +1894,7 @@ bool cell_as_double(const Cell& cell, double* output) {
         *output = *value ? 1.0 : 0.0;
     } else if (const auto* value = std::get_if<std::string>(&cell)) {
         const std::string text = trim_copy(*value);
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), *output);
+        const auto result = absl::from_chars(text.data(), text.data() + text.size(), *output);
         return result.ec == std::errc{} && result.ptr == text.data() + text.size() && !text.empty();
     } else {
         return false;
@@ -2919,7 +2920,7 @@ bool coerce_parameter_value(ParameterValue* value, ParameterTypeProto type,
             case ParameterValue::kDoubleValue: *number = value->double_value(); return true;
             case ParameterValue::kStringValue: {
                 const std::string text = trim_copy(value->string_value());
-                const auto result = std::from_chars(text.data(), text.data() + text.size(), *number);
+                const auto result = absl::from_chars(text.data(), text.data() + text.size(), *number);
                 return !text.empty() && result.ec == std::errc{} && result.ptr == text.data() + text.size();
             }
             default: return false;
@@ -4153,6 +4154,7 @@ SQLRETURN add_request_parameters(StatementHandle* statement, StatementRequest* r
                                  std::size_t marker_count, std::int32_t index_offset) {
     auto* connection = statement->connection;
     const bool postgres = connection->url.find("jdbc:postgresql:") != std::string::npos;
+    const bool oracle = connection->url.rfind("jdbc:oracle:", 0) == 0;
     for (const auto& entry : statement->parameters) {
         if (entry.first > marker_count) {
             continue;
@@ -4184,8 +4186,10 @@ SQLRETURN add_request_parameters(StatementHandle* statement, StatementRequest* r
                 }
                 continue;
             }
+            const bool oracle_clob_stream = oracle &&
+                bound.parameter_type != SQL_LONGVARBINARY;
             if (bound.parameter_type != SQL_LONGVARBINARY &&
-                lob_data.size() <= kInlineTextLobLimit) {
+                lob_data.size() <= kInlineTextLobLimit && !oracle_clob_stream) {
                 // Long text goes inline (setString/setNString). OJP server 1.0.x does not handle
                 // PT_N_CLOB and would call setObject(uuid), storing the LOB UUID instead of the text.
                 parameter->set_type(bound.parameter_type == SQL_WLONGVARCHAR
@@ -4521,7 +4525,13 @@ SQLRETURN execute_statement(StatementHandle* statement) {
         std::string result_set_uuid;
         bool row_by_row = false;
         bool decoded_all = true;
+        SQLRETURN clob_result = SQL_SUCCESS;
+        const bool materialize_clobs_while_open =
+            connection->url.rfind("jdbc:db2:", 0) == 0;
         auto append_result = [&](const OpResult& result) {
+            if (!SQL_SUCCEEDED(clob_result)) {
+                return std::size_t{0};
+            }
             if (result.has_session()) {
                 update_session(connection, result.session(), request_session);
             }
@@ -4546,6 +4556,18 @@ SQLRETURN execute_statement(StatementHandle* statement) {
                     if (!decode_value(column, &cell)) {
                         decoded_all = false;
                     }
+                    const auto* text = std::get_if<std::string>(&cell);
+                    if (materialize_clobs_while_open && text != nullptr &&
+                        text->compare(0, sizeof("OJP_CLOB_PREFIX:") - 1,
+                                      "OJP_CLOB_PREFIX:") == 0) {
+                        Cell materialized;
+                        clob_result = materialize_lob_cell(statement, cell, SQL_C_CHAR,
+                                                           &materialized);
+                        if (!SQL_SUCCEEDED(clob_result)) {
+                            return std::size_t{0};
+                        }
+                        cell = std::move(materialized);
+                    }
                     decoded.push_back(std::move(cell));
                 }
                 statement->rows.push_back(std::move(decoded));
@@ -4563,7 +4585,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
                 append_result(result);
             }
             const auto status = reader->Finish();
-            if (status.ok()) {
+            if (status.ok() || !SQL_SUCCEEDED(clob_result)) {
                 break;
             }
             if (attempt == connection->retry_attempts ||
@@ -4585,7 +4607,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
         }
         // SQL Server and DB2 send one row at a time when the result has binary or LOB
         // columns; the remaining rows must be pulled with fetchNextRows.
-        while (row_by_row && !result_set_uuid.empty()) {
+        while (row_by_row && !result_set_uuid.empty() && SQL_SUCCEEDED(clob_result)) {
             StatementService::Stub* fetch_stub = route_session_rpc(connection);
             com::openjproxy::grpc::ResultSetFetchRequest fetch;
             fetch.mutable_session()->CopyFrom(connection->session);
@@ -4612,6 +4634,9 @@ SQLRETURN execute_statement(StatementHandle* statement) {
             if (!SQL_SUCCEEDED(close_result)) {
                 return close_result;
             }
+        }
+        if (!SQL_SUCCEEDED(clob_result)) {
+            return clob_result;
         }
         if (!decoded_all) {
             return fail(statement, "OJP returned a result type unsupported by the ODBC client", "HY000");
@@ -4732,7 +4757,8 @@ SQLRETURN execute_metadata_statement(StatementHandle* statement, const std::stri
             return fail_grpc(statement, status, context);
         }
         const auto rows_fetched = append_result(fetched);
-        if (rows_fetched == 0) {
+        if (rows_fetched == 0 ||
+            fetched.flag().find(kResultSetLastBlockFlag) != std::string::npos) {
             break;
         }
     }
@@ -5552,7 +5578,7 @@ SQLRETURN get_sql_info_text(ConnectionHandle* connection, HandleBase* handle,
             *text = current_catalog_from_url(connection->url);
             return SQL_SUCCESS;
         case SQL_DRIVER_NAME: *text = "libojp_odbc"; return SQL_SUCCESS;
-        case SQL_DRIVER_VER: *text = "00.01.0000"; return SQL_SUCCESS;
+        case SQL_DRIVER_VER: *text = OJP_ODBC_DRIVER_VERSION; return SQL_SUCCESS;
         case SQL_DRIVER_ODBC_VER:
         case SQL_ODBC_VER: *text = "03.80"; return SQL_SUCCESS;
         case SQL_DBMS_NAME:
@@ -7994,10 +8020,20 @@ static SQLRETURN get_type_info_unguarded(SQLHSTMT statement, SQLSMALLINT data_ty
         }
         const auto type_column_index = static_cast<std::size_t>(
             std::distance(target->columns.begin(), type_column));
-        for (const auto& row : target->rows) {
-            if (type_column_index >= row.size() ||
-                (!std::holds_alternative<std::int32_t>(row[type_column_index]) &&
-                 !std::holds_alternative<std::int64_t>(row[type_column_index]))) {
+        for (auto& row : target->rows) {
+            if (type_column_index >= row.size()) {
+                return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
+            }
+            auto& cell = row[type_column_index];
+            if (std::holds_alternative<std::string>(cell)) {
+                std::int64_t value = 0;
+                bool fraction_lost = false;
+                if (!cell_as_int64(cell, &value, &fraction_lost) || fraction_lost) {
+                    return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
+                }
+                cell = value;
+            } else if (!std::holds_alternative<std::int32_t>(cell) &&
+                       !std::holds_alternative<std::int64_t>(cell)) {
                 return fail(target, "JDBC type metadata contains an invalid DATA_TYPE value", "HY000");
             }
         }

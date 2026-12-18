@@ -3,9 +3,9 @@
 ##############################################################################
 # OJP Open Source JDBC Driver Downloader
 #
-# This script downloads open source JDBC drivers (H2, PostgreSQL, MySQL, 
-# MariaDB) from Maven Central and places them in the ojp-libs directory
-# for runtime loading by OJP Server.
+# This script resolves open source JDBC drivers (H2, PostgreSQL, MySQL,
+# MariaDB) into ojp-libs for runtime loading by OJP Server. A source
+# checkout uses Maven; a standalone distribution downloads from Central.
 #
 # Usage:
 #   ./download-drivers.sh [target-directory]
@@ -28,7 +28,7 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# Driver versions (matching those removed from pom.xml in Phase 2)
+# Standalone fallback versions; keep aligned with the root Maven properties.
 H2_VERSION="2.3.232"
 POSTGRESQL_VERSION="42.7.8"
 MYSQL_VERSION="9.5.0"
@@ -39,6 +39,19 @@ MAVEN_CENTRAL="https://repo1.maven.org/maven2"
 
 # Target directory (default or from argument)
 TARGET_DIR="${1:-./ojp-libs}"
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DRIVER_POM="$REPO_ROOT/scripts/odbc-jdbc-drivers/pom.xml"
+if [[ -x "$REPO_ROOT/mvnw" && -f "$DRIVER_POM" ]]; then
+    mkdir -p "$TARGET_DIR"
+    TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+    for driver in h2 postgresql mysql mariadb; do
+        "$REPO_ROOT/mvnw" --batch-mode -f "$DRIVER_POM" \
+            "-Dodbc.database=$driver" "-Dodbc.drivers.directory=$TARGET_DIR" process-resources
+    done
+    echo "JDBC drivers copied to $TARGET_DIR using Maven."
+    exit 0
+fi
 
 echo -e "${GREEN}OJP Open Source JDBC Driver Downloader${NC}"
 echo "========================================"

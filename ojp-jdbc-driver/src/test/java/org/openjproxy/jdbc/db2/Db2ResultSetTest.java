@@ -11,7 +11,9 @@ import java.io.StringWriter;
 import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
@@ -213,6 +215,51 @@ public class Db2ResultSetTest {
         assertEquals(Types.INTEGER, metaData.getColumnType(3));
         assertEquals(Types.DECIMAL, metaData.getColumnType(4));
         assertEquals(Types.SMALLINT, metaData.getColumnType(5));
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/db2_connection.csv")
+    void shouldReturnMetadataForEmptyResultSet(String driverClass, String url, String user, String pwd) throws SQLException {
+        setUp(driverClass, url, user, pwd);
+        resultSet = statement.executeQuery("SELECT id, name FROM DB2INST1.db2_resultset_test WHERE id < 0");
+
+        ResultSetMetaData metadata = resultSet.getMetaData();
+        assertEquals(2, metadata.getColumnCount());
+        assertEquals("ID", metadata.getColumnLabel(1).toUpperCase());
+        assertEquals(Types.INTEGER, metadata.getColumnType(1));
+        assertEquals("NAME", metadata.getColumnLabel(2).toUpperCase());
+        assertEquals(Types.VARCHAR, metadata.getColumnType(2));
+        assertFalse(resultSet.next());
+        assertTrue(metadata.getPrecision(1) > 0);
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/db2_connection.csv")
+    void shouldReturnGeneratedKeyMetadataBeforeFetching(String driverClass, String url, String user, String pwd) throws SQLException {
+        setUp(driverClass, url, user, pwd);
+        statement.execute("CREATE TABLE DB2INST1.db2_metadata_key_test "
+                + "(id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name VARCHAR(100))");
+        try {
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO DB2INST1.db2_metadata_key_test (name) VALUES (?)", Statement.RETURN_GENERATED_KEYS)) {
+                insert.setString(1, "generated");
+                assertEquals(1, insert.executeUpdate());
+                try (ResultSet keys = insert.getGeneratedKeys()) {
+                    ResultSetMetaData metadata = keys.getMetaData();
+                    assertEquals(1, metadata.getColumnCount());
+                    assertTrue(metadata.getColumnType(1) != Types.NULL);
+                    assertTrue(keys.next());
+                    int id = keys.getInt(1);
+                    try (ResultSet selected = statement.executeQuery(
+                            "SELECT id FROM DB2INST1.db2_metadata_key_test WHERE name = 'generated'")) {
+                        assertTrue(selected.next());
+                        assertEquals(id, selected.getInt(1));
+                    }
+                }
+            }
+        } finally {
+            statement.execute("DROP TABLE DB2INST1.db2_metadata_key_test");
+        }
     }
 
     @ParameterizedTest

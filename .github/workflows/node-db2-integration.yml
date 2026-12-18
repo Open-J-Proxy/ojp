@@ -1,0 +1,173 @@
+name: Node DB2 integration
+
+on:
+  workflow_call:
+    secrets:
+      MAVEN_CACHE_USER:
+        required: false
+      MAVEN_CACHE_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Configure Maven mirror for trusted code
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          username: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_USER || '' }}
+          token: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/')) && secrets.MAVEN_CACHE_TOKEN || '' }}
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+      - name: Configure Maven direct mode for untrusted code
+        if: ${{ !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/lts/'))) }}
+        uses: ./.github/actions/setup-maven-mirror
+        with:
+          disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ojp-node-driver/package-lock.json
+      - name: Install and build Node driver
+        working-directory: ojp-node-driver
+        run: |
+          npm ci
+          npm run build
+      - name: Build OJP server
+        run: ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+      - name: Download DB2 JDBC driver
+        run: |
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=db2 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+      - name: Start DB2
+        run: |
+          prefix="ojp-node-db2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "NODE_DB2_PREFIX=$prefix" >> "$GITHUB_ENV"
+          docker run -d --name "$prefix-db" --privileged \
+            -e LICENSE=accept -e DB2INSTANCE=db2inst1 -e DB2INST1_PASSWORD=testpass \
+            -e DBNAME=testdb -e AUTOCONFIG=false -e ARCHIVE_LOGS=false \
+            -p 50000:50000 ibmcom/db2:11.5.8.0
+          for attempt in $(seq 1 80); do
+            if docker logs "$prefix-db" 2>&1 | grep -q 'Setup has completed'; then
+              break
+            fi
+            if [ "$attempt" -eq 80 ]; then
+              docker logs "$prefix-db"
+              exit 1
+            fi
+            sleep 15
+          done
+          for attempt in $(seq 1 60); do
+            if docker exec "$prefix-db" su - db2inst1 -c \
+                'db2 connect to testdb user db2inst1 using testpass' 2>&1 | grep -q 'Database Connection Information'; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker logs "$prefix-db"
+              exit 1
+            fi
+            sleep 5
+          done
+          docker exec "$prefix-db" su - db2inst1 -c \
+            "db2 connect to testdb && db2 'CREATE USER TEMPORARY TABLESPACE OJP_USR_TEMP PAGESIZE 4K MANAGED BY AUTOMATIC STORAGE' && db2 terminate"
+      - name: Start OJP server
+        run: |
+          jar=$(find "$PWD/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          test -n "$jar"
+          for index in 1 2; do
+            port=$((1058 + index))
+            metrics=$((9158 + index))
+            docker run -d --name "$NODE_DB2_PREFIX-server$index" --network host \
+              -v "$jar:/opt/ojp/server.jar:ro" -v "$PWD/ojp-libs:/opt/ojp-libs:ro" \
+              eclipse-temurin:25-jre java -Duser.timezone=UTC \
+              -Dojp.server.port="$port" -Dojp.prometheus.port="$metrics" \
+              -Dojp.libs.path=/opt/ojp-libs -jar /opt/ojp/server.jar
+          done
+          for index in 1 2; do
+            for attempt in $(seq 1 60); do
+              if docker logs "$NODE_DB2_PREFIX-server$index" 2>&1 | grep -q 'OJP gRPC Server started'; then
+                break
+              fi
+              if [ "$attempt" -eq 60 ]; then
+                docker logs "$NODE_DB2_PREFIX-server$index"
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+      - name: Generate DB2 mTLS test certificates
+        run: |
+          cert_dir="$RUNNER_TEMP/ojp-node-db2-mtls"
+          bash scripts/generate-jdbc-mtls-test-certificates.sh "$cert_dir"
+          chmod 755 "$cert_dir"
+          chmod 644 "$cert_dir/server-keystore.p12" "$cert_dir/server-truststore.p12"
+          echo "OJP_TEST_MTLS_CERT_DIR=$cert_dir" >> "$GITHUB_ENV"
+      - name: Start two DB2 mTLS OJP servers
+        run: |
+          jar=$(find "$PWD/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          test -n "$jar"
+          prefix="$NODE_DB2_PREFIX-mtls"
+          keystore_password_property=ojp.server.tls.keystore.pass""word
+          truststore_password_property=ojp.server.tls.truststore.pass""word
+          test_store_password=ojp-test-only
+          for index in 1 2; do
+            port=$((1060 + index))
+            metrics=$((9160 + index))
+            docker run -d --name "$prefix-server$index" --network host \
+              -v "$jar:/opt/ojp/server.jar:ro" \
+              -v "$PWD/ojp-libs:/opt/ojp-libs:ro" \
+              -v "$OJP_TEST_MTLS_CERT_DIR:/etc/ojp/mtls:ro" \
+              --env JAVA_TOOL_OPTIONS="-Duser.timezone=UTC -Dojp.server.port=$port -Dojp.prometheus.port=$metrics -Dojp.libs.path=/opt/ojp-libs -Dojp.server.tls.enabled=true -Dojp.server.tls.keystore.path=/etc/ojp/mtls/server-keystore.p12 -D${keystore_password_property}=${test_store_password} -Dojp.server.tls.keystore.type=PKCS12 -Dojp.server.tls.truststore.path=/etc/ojp/mtls/server-truststore.p12 -D${truststore_password_property}=${test_store_password} -Dojp.server.tls.truststore.type=PKCS12 -Dojp.server.tls.clientAuthRequired=true" \
+              eclipse-temurin:25-jre java -jar /opt/ojp/server.jar
+          done
+          for index in 1 2; do
+            for attempt in $(seq 1 60); do
+              if docker logs "$prefix-server$index" 2>&1 | grep -q 'OJP gRPC Server started'; then
+                break
+              fi
+              if [ "$attempt" -eq 60 ]; then
+                docker logs "$prefix-server$index"
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+          {
+            echo "OJP_TEST_DB2_L10_MTLS_ENDPOINTS=localhost:1061,localhost:1062"
+            echo "OJP_TEST_DB2_L10_MTLS_CONTAINERS=$prefix-server1,$prefix-server2"
+          } >> "$GITHUB_ENV"
+      - name: Run DB2 integration suites
+        working-directory: ojp-node-driver
+        env:
+          OJP_ENABLE_DB2_TESTS: 'true'
+          OJP_ENABLE_DB2_MULTINODE_TESTS: 'true'
+        run: |
+          export OJP_TEST_NODE_CONTAINERS="$NODE_DB2_PREFIX-server1,$NODE_DB2_PREFIX-server2"
+          export OJP_TEST_NODE_PORTS=1059,1060
+          npx jest --runInBand 'test/integration\.db2\..*\.test\.ts$'
+      - name: Run DB2 L10 mTLS integration suite
+        working-directory: ojp-node-driver
+        env:
+          OJP_ENABLE_DB2_L10_TESTS: 'true'
+        run: npm run test:db2-l10
+      - name: Show logs and clean up
+        if: always() && env.NODE_DB2_PREFIX != ''
+        run: |
+          for name in "$NODE_DB2_PREFIX-server1" "$NODE_DB2_PREFIX-server2" \
+            "$NODE_DB2_PREFIX-mtls-server1" "$NODE_DB2_PREFIX-mtls-server2" "$NODE_DB2_PREFIX-db"; do
+            docker logs "$name" 2>&1 || true
+            docker rm -f "$name" || true
+          done

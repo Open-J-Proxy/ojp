@@ -17,6 +17,8 @@ on:
       - 'scripts/odbc-release-plan.py'
       - 'scripts/package-odbc-release.py'
       - 'scripts/checksum-odbc-release.py'
+      - 'scripts/check_odbc_exports.py'
+      - 'scripts/test_odbc_exports.py'
       - 'scripts/test*odbc-release*.py'
 
 permissions:
@@ -34,6 +36,7 @@ jobs:
           python3 scripts/test-odbc-release-approval.py
           python3 scripts/test-package-odbc-release.py
           python3 scripts/test-checksum-odbc-release.py
+          python3 scripts/test_odbc_exports.py
 
   build:
     name: ${{ matrix.platform }}
@@ -165,6 +168,9 @@ jobs:
           $vcpkg = if ($env:RUNNER_OS -eq 'Windows') { "$root/vcpkg.exe" } else { "$root/vcpkg" }
           & $vcpkg list | Out-File -Encoding utf8 odbc-release-build/vcpkg-dependencies.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Linux driver exports
+        if: runner.os == 'Linux'
+        run: python scripts/check_odbc_exports.py odbc-release-build/libojp_odbc.so
       - name: Package
         shell: pwsh
         run: |

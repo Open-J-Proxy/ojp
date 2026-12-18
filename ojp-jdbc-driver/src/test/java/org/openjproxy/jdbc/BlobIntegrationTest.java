@@ -3,6 +3,7 @@ package org.openjproxy.jdbc;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvFileSource;
+import org.openjproxy.jdbc.testutil.LobReleaseServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
      void setUp(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException {
 
+        LobReleaseServer.assumeServerEnabled(url);
         this.tableName = "blob_test_blob";
         if (url.toLowerCase().contains("mysql")) {
             assumeFalse(!isMySQLTestEnabled, "MySQL tests are not enabled");
@@ -57,7 +59,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_mysql_mariadb_oracle_connections.csv")
+    @CsvFileSource(resources = "/h2_mysql_mariadb_oracle_lob_connections.csv")
      void createAndReadingBLOBsSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, ClassNotFoundException, IOException {
         this.setUp(driverClass, url, user, pwd);
         System.out.println("Testing for url -> " + url);
@@ -131,7 +133,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
     }
 
     @ParameterizedTest
-    @CsvFileSource(resources = "/h2_mysql_mariadb_oracle_connections.csv")
+    @CsvFileSource(resources = "/h2_mysql_mariadb_oracle_lob_connections.csv")
      void creatingAndReadingLargeBLOBsSuccessful(String driverClass, String url, String user, String pwd) throws SQLException, IOException, ClassNotFoundException {
         this.setUp(driverClass, url, user, pwd);
         System.out.println("Testing for url -> " + url);

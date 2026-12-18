@@ -127,14 +127,19 @@ set_target_properties(ojp_odbc PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN YES)
 
-if(APPLE)
-    target_link_options(ojp_odbc PRIVATE
-        "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
-    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(ojp_odbc PRIVATE
-        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
-    set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+include(CTest)
+
+# Test executables link generated gRPC/protobuf symbols from the driver.
+if(NOT BUILD_TESTING)
+    if(APPLE)
+        target_link_options(ojp_odbc PRIVATE
+            "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+        set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.macos")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(ojp_odbc PRIVATE
+            "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+        set_property(TARGET ojp_odbc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.linux")
+    endif()
 endif()
 
 option(OJP_ODBC_RELEASE_SMOKE_TEST "Build the release archive smoke test" OFF)
@@ -174,7 +179,6 @@ if(WIN32 AND OJP_ODBC_BUILD_SETUP)
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 endif()
 
-include(CTest)
 option(OJP_ODBC_TEST_PYODBC "Run actual-driver pyodbc integration tests" OFF)
 if(BUILD_TESTING)
     if(OJP_ODBC_TEST_PYODBC)

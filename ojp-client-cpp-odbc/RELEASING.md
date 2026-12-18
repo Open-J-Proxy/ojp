@@ -98,6 +98,8 @@ The workflow checks the extracted library can load, reports the numeric ODBC
 driver version and exposes an XA function. On Windows it also loads the setup
 DLL and checks its DSN entry points. Linux and macOS restrict exports to ODBC
 and OJP XA entry points; Windows still uses automatic symbol export. These
+restrictions apply to non-test builds; test-enabled builds keep generated
+gRPC/protobuf symbols visible for the in-process parameter-service test. These
 checks do not replace database integration tests or prove compatibility with
 every ODBC application.
 

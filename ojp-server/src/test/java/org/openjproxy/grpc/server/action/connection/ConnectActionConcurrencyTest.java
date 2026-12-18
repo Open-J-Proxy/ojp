@@ -68,7 +68,6 @@ class ConnectActionConcurrencyTest {
                 sessionManager,
                 circuitBreakerRegistry,
                 serverConfiguration,
-                null,
                 null);
 
         // Use H2 in-memory database so the pool can actually be created without an external DB
@@ -147,7 +146,6 @@ class ConnectActionConcurrencyTest {
                 sessionManager,
                 circuitBreakerRegistry,
                 serverConfiguration,
-                null,
                 null);
 
         // Two different connection details producing different hashes (different DB names)

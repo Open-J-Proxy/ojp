@@ -142,38 +142,54 @@ public class GrpcServer {
 
         Server server = serverBuilder.build();
 
+        try {
+            statementService.initializePlugins();
+        } catch (Exception | Error e) {
+            statementService.shutdown();
+            shutdownExecutor(grpcExecutor, "gRPC server executor");
+            throw new IOException("Failed to initialize plugins", e);
+        }
+
         logger.info("Starting OJP gRPC Server on port {}", config.getServerPort());
         logger.info("Server configuration applied successfully");
 
         // Initialize session cleanup task if enabled
         ScheduledExecutorService sessionCleanupExecutor = null;
-        if (config.isSessionCleanupEnabled()) {
-            logger.info("Initializing session cleanup task: timeout={}min, interval={}min",
-                    config.getSessionTimeoutMinutes(), config.getSessionCleanupIntervalMinutes());
+        try {
+            if (config.isSessionCleanupEnabled()) {
+                logger.info("Initializing session cleanup task: timeout={}min, interval={}min",
+                        config.getSessionTimeoutMinutes(), config.getSessionCleanupIntervalMinutes());
 
-            sessionCleanupExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(r, "ojp-session-cleanup");
-                thread.setDaemon(true);
-                return thread;
-            });
+                sessionCleanupExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread thread = new Thread(r, "ojp-session-cleanup");
+                    thread.setDaemon(true);
+                    return thread;
+                });
 
-            long timeoutMillis = config.getSessionTimeoutMinutes() * 60 * 1000;
-            long intervalMillis = config.getSessionCleanupIntervalMinutes() * 60 * 1000;
+                long timeoutMillis = config.getSessionTimeoutMinutes() * 60 * 1000;
+                long intervalMillis = config.getSessionCleanupIntervalMinutes() * 60 * 1000;
 
-            SessionCleanupTask cleanupTask = new SessionCleanupTask(sessionManager, timeoutMillis);
-            sessionCleanupExecutor.scheduleAtFixedRate(
-                    cleanupTask,
-                    intervalMillis, // Initial delay
-                    intervalMillis, // Period
-                    TimeUnit.MILLISECONDS
-            );
+                SessionCleanupTask cleanupTask = new SessionCleanupTask(sessionManager, timeoutMillis);
+                sessionCleanupExecutor.scheduleAtFixedRate(
+                        cleanupTask,
+                        intervalMillis, // Initial delay
+                        intervalMillis, // Period
+                        TimeUnit.MILLISECONDS
+                );
 
-            logger.info("Session cleanup task started successfully");
-        } else {
-            logger.info("Session cleanup is disabled");
+                logger.info("Session cleanup task started successfully");
+            } else {
+                logger.info("Session cleanup is disabled");
+            }
+            server.start();
+        } catch (IOException | RuntimeException | Error e) {
+            if (sessionCleanupExecutor != null) {
+                sessionCleanupExecutor.shutdownNow();
+            }
+            statementService.shutdown();
+            shutdownExecutor(grpcExecutor, "gRPC server executor");
+            throw e;
         }
-
-        server.start();
         OjpHealthManager.setServiceStatus(OjpHealthManager.Services.OJP_SERVER,
                 HealthCheckResponse.ServingStatus.SERVING);
 
@@ -182,10 +198,6 @@ public class GrpcServer {
         ExecutorService finalGrpcExecutor = grpcExecutor;
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             logger.info("Shutting down OJP gRPC Server...");
-
-            // Shutdown SQL enhancer engine first
-            logger.info("Shutting down SQL enhancer engine...");
-            statementService.shutdown();
 
             // Shutdown session cleanup task
             if (finalSessionCleanupExecutor != null) {
@@ -217,6 +229,7 @@ public class GrpcServer {
             }
 
             shutdownExecutor(finalGrpcExecutor, "gRPC server executor");
+            statementService.shutdown();
             logger.info("OJP gRPC Server shutdown complete");
         }));
 

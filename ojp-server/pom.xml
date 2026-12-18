@@ -52,6 +52,11 @@
     <dependencies>
         <dependency>
             <groupId>org.openjproxy</groupId>
+            <artifactId>ojp-extension-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.openjproxy</groupId>
             <artifactId>ojp-grpc-commons</artifactId>
             <version>1.2.0-M2</version>
         </dependency>
@@ -213,14 +218,6 @@
             <groupId>io.prometheus</groupId>
             <artifactId>simpleclient_httpserver</artifactId>
             <version>0.16.0</version>
-        </dependency>
-
-        <!-- Apache Calcite SQL Parser and Optimizer -->
-        <!-- https://mvnrepository.com/artifact/org.apache.calcite/calcite-core -->
-        <dependency>
-            <groupId>org.apache.calcite</groupId>
-            <artifactId>calcite-core</artifactId>
-            <version>1.42.0</version>
         </dependency>
 
         <!-- Caffeine Cache - High-performance caching library (ADR-008) -->

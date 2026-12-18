@@ -12,6 +12,7 @@ import org.openjproxy.grpc.server.AdmissionControlManager;
 import org.openjproxy.grpc.server.ServerOverloadException;
 import org.openjproxy.grpc.server.SqlStatementXXHash;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.extension.ExecutionSchemaConstraint;
 import org.openjproxy.grpc.server.action.util.ProcessClusterHealthAction;
 
 import java.sql.SQLDataException;
@@ -83,6 +84,9 @@ public class CommandExecutionHelper {
 
             circuitBreaker.onSuccess(stmtHash);
 
+        } catch (ExecutionSchemaConstraint.MismatchException e) {
+            log.warn("Execution schema constraint rejected {}: {}", operationName, e.getMessage(), e);
+            sendSQLExceptionMetadata(e, responseObserver);
         } catch (SQLDataException e) {
             circuitBreaker.onFailure(stmtHash, e);
             log.error("SQL data failure during {} execution: {}",

@@ -135,6 +135,7 @@ public class ResultSetHelper {
         while (true) {
             if (!rs.next()) {
                 resultSetExhausted = true;
+                sessionManager.resultSetExhausted(session, resultSetUUID);
                 break;
             }
             justSent = false;

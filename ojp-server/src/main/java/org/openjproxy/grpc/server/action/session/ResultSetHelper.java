@@ -19,6 +19,7 @@ import org.openjproxy.grpc.server.utils.DateTimeUtils;
 import java.sql.Clob;
 import java.sql.Date;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -103,10 +104,11 @@ public class ResultSetHelper {
         var sessionManager = context.getSessionManager();
 
         ResultSet rs = sessionManager.getResultSet(session, resultSetUUID);
-        int columnCount = rs.getMetaData().getColumnCount();
+        ResultSetMetaData metadata = rs.getMetaData();
+        int columnCount = metadata.getColumnCount();
         List<String> labels = new ArrayList<>();
         for (int i = 0; i < columnCount; i++) {
-            labels.add(rs.getMetaData().getColumnName(i + 1));
+            labels.add(metadata.getColumnName(i + 1));
         }
 
         List<ResultRow> results = new ArrayList<>();
@@ -132,6 +134,8 @@ public class ResultSetHelper {
             collectResultSetMetadata(context, session, resultSetUUID, rs);
         }
 
+        int[] columnTypes = null;
+        String[] columnTypeNames = null;
         while (true) {
             if (!rs.next()) {
                 resultSetExhausted = true;
@@ -139,10 +143,18 @@ public class ResultSetHelper {
             }
             justSent = false;
             row++;
+            if (row == 1) {
+                columnTypes = new int[columnCount];
+                columnTypeNames = new String[columnCount];
+            }
             ResultRow.Builder rowBuilder = ResultRow.newBuilder();
             for (int i = 0; i < columnCount; i++) {
-                int colType = rs.getMetaData().getColumnType(i + 1);
-                String colTypeName = rs.getMetaData().getColumnTypeName(i + 1);
+                if (row == 1) {
+                    columnTypes[i] = metadata.getColumnType(i + 1);
+                    columnTypeNames[i] = metadata.getColumnTypeName(i + 1);
+                }
+                int colType = columnTypes[i];
+                String colTypeName = columnTypeNames[i];
                 Object currentValue = null;
 
                 boolean isSQLOrDB2 = DbName.SQL_SERVER.equals(dbName) || DbName.DB2.equals(dbName);

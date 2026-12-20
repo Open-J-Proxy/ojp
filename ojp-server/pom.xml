@@ -441,7 +441,7 @@
                     <plugin>
                         <groupId>org.openjproxy</groupId>
                         <artifactId>slim-jre-maven-plugin</artifactId>
-                        <version>0.0.2</version>
+                        <version>0.0.3</version>
                         <configuration>
                             <fromImage>${ojp.image.base}</fromImage>
                             <slimImage>${ojp.image.repository}:${ojp.image.tag}</slimImage>
@@ -455,6 +455,7 @@
                             <user>ojp</user>
                             <applicationDirectoryOwnership>100:101</applicationDirectoryOwnership>
                             <packageDependencies>false</packageDependencies>
+                            <omitJmodsFromFull>true</omitJmodsFromFull>
                             <jvmFlags>
                                 <jvmFlag>-Dojp.libs.path=/opt/ojp/ojp-libs</jvmFlag>
                             </jvmFlags>

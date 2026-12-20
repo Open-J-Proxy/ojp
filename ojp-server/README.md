@@ -73,7 +73,7 @@ mvn verify -pl ojp-server -am -Pdocker-build
 
 ### Experimental Maven image build
 
-The `slim-jre-image` profile configures version 0.0.4 of the Slim JRE Maven
+The `slim-jre-image` profile configures version 0.0.5 of the Slim JRE Maven
 plugin. It is an opt-in pilot; CI and releases continue to use the Dockerfile
 until image compatibility is verified. In particular, the plugin requires a
 musl Java 25 JDK with matching `jmods`; the current Alpine JDK image does not
@@ -100,7 +100,7 @@ access to the installed Maven artifacts and Docker daemon, assemble archives:
 
 ```bash
 ./mvnw -f ojp-server/pom.xml -Pslim-jre-image \
-  org.openjproxy:slim-jre-maven-plugin:0.0.4:buildTar
+  org.openjproxy:slim-jre-maven-plugin:0.0.5:buildTar
 docker load -i ojp-server/target/slim-jre-images/slim.tar
 docker load -i ojp-server/target/slim-jre-images/full.tar
 ```

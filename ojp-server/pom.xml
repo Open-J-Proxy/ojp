@@ -441,7 +441,7 @@
                     <plugin>
                         <groupId>org.openjproxy</groupId>
                         <artifactId>slim-jre-maven-plugin</artifactId>
-                        <version>0.0.4</version>
+                        <version>0.0.5</version>
                         <configuration>
                             <fromImage>${ojp.image.base}</fromImage>
                             <slimImage>${ojp.image.repository}:${ojp.image.tag}</slimImage>

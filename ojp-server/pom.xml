@@ -428,6 +428,51 @@
     <description>OJP Server (Open J Proxy)</description>
 
     <profiles>
+        <!-- Experimental configuration for explicit, non-publishing image builds. -->
+        <profile>
+            <id>slim-jre-image</id>
+            <properties>
+                <ojp.image.base>docker://ojp-image-base:local</ojp.image.base>
+                <ojp.image.repository>ojp-image-pilot</ojp.image.repository>
+                <ojp.image.tag>${project.version}</ojp.image.tag>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.openjproxy</groupId>
+                        <artifactId>slim-jre-maven-plugin</artifactId>
+                        <version>0.0.2</version>
+                        <configuration>
+                            <fromImage>${ojp.image.base}</fromImage>
+                            <slimImage>${ojp.image.repository}:${ojp.image.tag}</slimImage>
+                            <slimTags>
+                                <tag>${ojp.image.tag}-slim</tag>
+                            </slimTags>
+                            <fullImage>${ojp.image.repository}:${ojp.image.tag}-full</fullImage>
+                            <applicationJarPath>/opt/ojp/ojp-server.jar</applicationJarPath>
+                            <workingDirectory>/opt/ojp</workingDirectory>
+                            <launcher>jar</launcher>
+                            <user>ojp</user>
+                            <applicationDirectoryOwnership>100:101</applicationDirectoryOwnership>
+                            <packageDependencies>false</packageDependencies>
+                            <jvmFlags>
+                                <jvmFlag>-Dojp.libs.path=/opt/ojp/ojp-libs</jvmFlag>
+                            </jvmFlags>
+                            <environment>
+                                <JDK_JAVA_OPTIONS>-XX:+UseG1GC -Duser.timezone=UTC</JDK_JAVA_OPTIONS>
+                            </environment>
+                            <files>
+                                <file>
+                                    <source>${project.basedir}/ojp-libs</source>
+                                    <destination>/opt/ojp/ojp-libs</destination>
+                                    <ownership>100:101</ownership>
+                                </file>
+                            </files>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- Opt-in profile: builds the Docker image and runs OjpDockerImageIT.
              Requires ojp-libs/ to be populated and Docker daemon to be running.
              Usage: mvn verify -pl ojp-server -am -Pdocker-build -->

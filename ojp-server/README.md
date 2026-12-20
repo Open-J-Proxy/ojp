@@ -71,4 +71,39 @@ The `docker-build` Maven profile builds the image and runs `OjpDockerImageIT`, w
 mvn verify -pl ojp-server -am -Pdocker-build
 ```
 
+### Experimental Maven image build
+
+The `slim-jre-image` profile configures version 0.0.2 of the Slim JRE Maven
+plugin. It is an opt-in pilot; CI and releases continue to use the Dockerfile
+until image compatibility is verified. In particular, the plugin requires a
+musl Java 25 JDK with matching `jmods`; the current Alpine JDK image does not
+include them. Its full image also includes those `jmods`, unlike the current
+full image. The plugin-built image also makes `/opt` writable by the `ojp` user, unlike
+the current image. Do not publish these pilot images as replacements until
+these differences are resolved.
+
+From the repository root, build and install the server and its reactor
+dependencies with the usual JDK, populate `ojp-libs/`, and build the base
+containing the `ojp` user:
+
+```bash
+./mvnw install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+bash ojp-server/download-drivers.sh ojp-server/ojp-libs
+docker build -f ojp-server/Dockerfile.image-base -t ojp-image-base:local ojp-server
+```
+
+In a Linux environment running a matching Alpine Java 25 JDK with `jmods` and
+access to the installed Maven artifacts and Docker daemon, assemble archives:
+
+```bash
+./mvnw -f ojp-server/pom.xml -Pslim-jre-image \
+  org.openjproxy:slim-jre-maven-plugin:0.0.2:buildTar
+docker load -i ojp-server/target/slim-jre-images/slim.tar
+docker load -i ojp-server/target/slim-jre-images/full.tar
+```
+
+This creates `ojp-image-pilot:<version>` and its `-slim` alias, plus the
+`-full` image. Override `ojp.image.repository` and `ojp.image.tag` as needed;
+do not use production tags for testing. The build does not push images.
+
 For comprehensive Docker deployment examples and configuration options, see the **[Docker Deployment Guide](../documents/configuration/DOCKER_DEPLOYMENT.md)**.

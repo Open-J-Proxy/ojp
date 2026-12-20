@@ -68,6 +68,12 @@ def main(slim, full, jdk, artifact):
         actual = image_run(image, "sha256sum", "/opt/ojp/ojp-server.jar").split()[0]
         if actual != jar_hash:
             raise AssertionError(f"{image}: server artifact differs from build")
+        extra_jars = image_run(
+            image, "find", "/opt/ojp", "-type", "f", "-name", "*.jar",
+            "!", "-path", "/opt/ojp/ojp-libs/*", "!", "-path", "/opt/ojp/ojp-server.jar",
+        ).strip()
+        if extra_jars:
+            raise AssertionError(f"{image}: unexpected JARs outside the driver directory:\n{extra_jars}")
         runtime = image_run(image, "du", "-sk", "/opt/java").split()[0]
         size = json.loads(run("docker", "image", "inspect", image).stdout)[0]["Size"]
         unpacked, compressed = export_sizes(image)

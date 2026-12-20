@@ -78,9 +78,9 @@ plugin. It is an opt-in pilot; CI and releases continue to use the Dockerfile
 until image compatibility is verified. In particular, the plugin requires a
 musl Java 25 JDK with matching `jmods`; the current Alpine JDK image does not
 include them. Its full image also includes those `jmods`, unlike the current
-full image. The plugin-built image also makes `/opt` writable by the `ojp` user, unlike
-the current image. Do not publish these pilot images as replacements until
-these differences are resolved.
+full image. The plugin-built image also makes `/opt` writable by the `ojp`
+user, unlike the current image. Do not publish these pilot images as
+replacements until these differences are resolved.
 
 From the repository root, build and install the server and its reactor
 dependencies with the usual JDK, populate `ojp-libs/`, and build the base

@@ -81,7 +81,7 @@ public class Statement implements java.sql.Statement {
     }
 
     protected void checkClosed() throws SQLException {
-        if (this.closed) {
+        if (isClosed()) {
             throw new SQLException("Statement is closed.");
         }
     }
@@ -254,6 +254,9 @@ public class Statement implements java.sql.Statement {
     @Override
     public void close() throws SQLException {
         log.debug("close called");
+        if (isClosed()) {
+            return;
+        }
         this.closed = true;
         if (this.getStatementUUID() != null) {
             this.callProxy(CallType.CALL_CLOSE, "", Void.class);
@@ -538,7 +541,11 @@ public class Statement implements java.sql.Statement {
     @Override
     public boolean isClosed() throws SQLException {
         log.debug("isClosed called");
-        return this.closed;
+        return this.closed || isConnectionDetached();
+    }
+
+    boolean isConnectionDetached() {
+        return connection != null && connection.isSessionDetached();
     }
 
     @Override

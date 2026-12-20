@@ -184,6 +184,16 @@ public class MultinodeStatementService implements StatementService {
 
         if (responseHasSession) {
             String sessionUUID = responseSessionInfo.getSessionUUID();
+            if (!responseSessionInfo.getIsXA()) {
+                if (requestHadNoSession && !responseSessionInfo.getOwnerIncarnationId().isEmpty()) {
+                    connectionManager.bindSession(sessionUUID, server.getAddress());
+                    return;
+                }
+                if (!requestHadNoSession && !requestSessionInfo.getOwnerIncarnationId().isEmpty()) {
+                    // Keep the establishment route even if later responses report another endpoint.
+                    return;
+                }
+            }
             String targetServer = responseSessionInfo.getTargetServer();
 
             // Check if session is already bound
@@ -629,6 +639,10 @@ public class MultinodeStatementService implements StatementService {
 
     @Override
     public void terminateSession(SessionInfo session) throws SQLException {
+        terminateSession(session, true);
+    }
+
+    public void terminateSession(SessionInfo session, boolean allowRetry) throws SQLException {
         SQLException terminationFailure = null;
 
         try {
@@ -639,9 +653,11 @@ public class MultinodeStatementService implements StatementService {
                     log.info("Terminating session {} on bound server {}", session.getSessionUUID(), boundServer);
                     ServerEndpoint server = connectionManager.affinityServer(session.getSessionUUID());
                     StatementServiceGrpcClient client = getClient(server);
-                    client.terminateSession(session);
+                    client.terminateSession(session, allowRetry);
                     log.info("Successfully terminated session {} on server {}",
                             session.getSessionUUID(), server.getAddress());
+                } else if (!session.getIsXA() && !session.getOwnerIncarnationId().isEmpty()) {
+                    throw new SQLException("Cannot confirm session termination because its owner route is unavailable", "08001");
                 } else {
                     log.info("Session {} not bound, attempting termination on all connected servers",
                             session.getSessionUUID());

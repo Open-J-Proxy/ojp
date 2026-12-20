@@ -9,6 +9,7 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.Status;
 import lombok.extern.slf4j.Slf4j;
+import org.openjproxy.grpc.TerminationRejection;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -47,8 +48,12 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
         if (!tryAcquire(cleanup)) {
             log.warn("Request rejected due to concurrency limit: method={}, inFlight={}, maxConcurrentRequests={}",
                     methodName, getCurrentInFlightRequests(), maxConcurrentRequests);
+            Metadata trailers = new Metadata();
+            if (cleanup) {
+                trailers.put(TerminationRejection.REASON, TerminationRejection.GLOBAL_RPC_LIMIT);
+            }
             call.close(Status.RESOURCE_EXHAUSTED.withDescription("Server overloaded: too many concurrent requests"),
-                    new Metadata());
+                    trailers);
             return new ServerCall.Listener<>() { };
         }
 

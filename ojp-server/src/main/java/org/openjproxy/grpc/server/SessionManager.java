@@ -16,6 +16,10 @@ import java.util.Collection;
  * Manages sessions established with clients
  */
 public interface SessionManager {
+
+    default String getIncarnationId() {
+        return "";
+    }
     void registerClientUUID(String connectionHash, String clientUUID);
     void deregisterClientUUID(String connectionHash, String clientUUID);
     int getClientCount(String connectionHash);

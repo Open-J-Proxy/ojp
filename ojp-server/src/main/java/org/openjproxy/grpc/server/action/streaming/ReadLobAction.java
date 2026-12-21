@@ -294,6 +294,10 @@ public class ReadLobAction implements Action<ReadLobRequest, LobDataBlock> {
         int availableLength = (request.getPosition() + request.getLength()) < lobLength ? request.getLength()
                 : (int) (lobLength - request.getPosition() + 1);
         readLobContextBuilder.availableLength(Optional.of(availableLength));
+        // A JDBC driver may not implement ranged reads (for example, SQL Server).
+        if (lobLength == 0) {
+            return InputStream.nullInputStream();
+        }
         return blob.getBinaryStream(request.getPosition(), availableLength);
     }
 

@@ -28,6 +28,7 @@ class SuiteSelectionTest(unittest.TestCase):
             "scripts/mvn-with-rate-limit-retry.sh", "ojp-server/download-drivers.sh",
             ".github/actions/restore-jdbc-build/action.yml",
             "scripts/package-jdbc-build.py", "scripts/restore-jdbc-build.sh",
+            "scripts/provision-ci-server-drivers.sh",
             ".github/actions/setup-maven-mirror/setup_maven_mirror.py",
             ".github/workflows/ci-test-selection.yml", "scripts/select-ci-suites.py",
         ):
@@ -45,6 +46,10 @@ class SuiteSelectionTest(unittest.TestCase):
         self.assertTrue(starter["java_build"])
         self.assertFalse(starter["java"])
         self.assertTrue(starter["framework"])
+        python = selector.select(["ojp-client-python-dbapi/tests/test_database.py"])
+        self.assertTrue(python["python"])
+        self.assertFalse(python["java"])
+        self.assertFalse(python["java_build"])
         cpp = selector.select(["scripts/run-odbc-maven-tests.sh"])
         self.assertTrue(cpp["cpp"])
         self.assertFalse(cpp["java"])

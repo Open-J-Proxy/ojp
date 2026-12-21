@@ -48,6 +48,18 @@ On the first Main CI attempt, PostgreSQL on JDK 17 and 21, Oracle on JDK 21, and
 
 The JDBC producer now runs the existing `DriverConnectUrlTest` once per JDK before publication, which resolves Surefire's runtime provider. Main CI integration jobs restore the producer archive for the same commit and run Maven offline. The handoff retains Maven repository IDs for provenance and excludes settings credentials, partial transfers, and producer test reports. Hosted acceptance for this change requires the original four failing jobs to reach actual test execution on the new commit, with the existing H2 gate and database coverage intact. If an offline input is missing, the consumer fails and exposes the missing Maven coordinate.
 
+## Shared server inputs for Python CI
+
+On the next Main CI attempt, the shared JDBC producers, all eight H2 jobs, PostgreSQL on JDK 17 and 21, and DB2 on JDK 11 passed. Oracle was cancelled during test execution. The Python/MySQL job still compiled its own server and failed in the root project before compilation because Maven Central returned HTTP 429 for `maven-clean-plugin:3.2.0`. [Main CI attempt after the offline JDBC change](https://github.com/felipestanzani/ojp/actions/runs/50856403312)
+
+The Python H2, PostgreSQL and six database matrix jobs now download the same run's server JAR and JDBC drivers. Python-only changes still select those producers. The server JAR producer resolves and packages the reactor once for both Python and the Java image job. One driver producer resolves the existing Maven driver profiles and uses a versioned driver cache. Python jobs stage the four common drivers and add only the vendor driver selected by their existing matrix where applicable. The image job stages all seven. The Python launch commands, selected tests and database matrix stay as before. The producer logs are archived on build or provisioning failure.
+
+## JDBC producer dependency cache
+
+Main CI uses a dedicated GitHub Actions cache for each JDBC producer's Maven repository. The cache is keyed by runner OS and architecture, target JDK, repository mode (Central or the trusted Central mirror), and the digest of the Maven POMs and wrapper inputs. When a POM changes, a restore prefix lets the producer reuse downloads from the latest accessible cache for the same environment. Maven resolves the current POM and fetches any missing coordinates. A successful job saves the resulting dependencies under the new key. GitHub limits which cache entries a workflow can access across branches and PRs. [GitHub Actions cache matching and access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-key-matching)
+
+The producer removes locally installed OJP artifacts after cache restore and before cache save. It also removes partial downloads and transfer-failure markers before save. The cache path contains only the Maven repository and excludes Maven settings and credentials. Consumers keep using the same-run, same-commit archive offline. The manual reliability workflow keeps its independent cold and warm scenarios and does not use this persistent cache. A cold or expired cache or a new coordinate can still require Maven Central access.
+
 ## Failure investigation
 
 1. Keep the original run URL and save its report, experiment artifacts, and job logs before retention expires. Record the SHA, run attempt, scenario, JDK, Maven version, runner image, failed phase, and observed failure category.

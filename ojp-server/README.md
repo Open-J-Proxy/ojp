@@ -74,16 +74,20 @@ mvn verify -pl ojp-server -am -Pdocker-build
 ### Experimental Maven image build
 
 The `slim-jre-image` profile configures version 0.0.5 of the Slim JRE Maven
-plugin. It is an opt-in pilot; CI and releases continue to use the Dockerfile
-until image compatibility is verified. In particular, the plugin requires a
-musl Java 25 JDK with matching `jmods`; the current Alpine JDK image does not
-include them. The plugin omits build-only `jmods` from the full image by default.
+plugin. The release workflow uses the Dockerfile by default; its experimental
+`use_slim_jre_plugin` option builds and tests both plugin images before
+publishing. The plugin requires a musl Java 25 JDK with matching `jmods`; the
+current Alpine JDK image does not include them. The release option uses a
+pinned Temurin Alpine JDK and matching checksum-verified `jmods`. The plugin
+omits build-only `jmods` from the full image by default.
 The plugin can fail runtime validation when `JAVA_TOOL_OPTIONS` is set;
 see [plugin issue #11](https://github.com/Open-J-Proxy/slim-jre-maven-plugin/issues/11).
 It also duplicates runtime symlink targets in the image; see
 [plugin issue #15](https://github.com/Open-J-Proxy/slim-jre-maven-plugin/issues/15).
-Do not publish pilot images as replacements until all image and release
-compatibility checks pass.
+The build-time `JAVA_TOOL_OPTIONS` issue does not prevent setting that variable
+in a running image. The release option runs the existing image checks and H2
+integration tests for both variants; other databases and platforms need
+separate validation.
 
 From the repository root, build and install the server and its reactor
 dependencies with the usual JDK, populate `ojp-libs/`, and build the base

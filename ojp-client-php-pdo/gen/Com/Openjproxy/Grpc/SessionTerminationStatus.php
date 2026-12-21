@@ -18,6 +18,10 @@ class SessionTerminationStatus extends \Google\Protobuf\Internal\Message
      * Generated from protobuf field <code>bool terminated = 1;</code>
      */
     protected $terminated = false;
+    /**
+     * Generated from protobuf field <code>string validatedOwnerIncarnationId = 2;</code>
+     */
+    protected $validatedOwnerIncarnationId = '';
 
     /**
      * Constructor.
@@ -26,6 +30,7 @@ class SessionTerminationStatus extends \Google\Protobuf\Internal\Message
      *     Optional. Data for populating the Message object.
      *
      *     @type bool $terminated
+     *     @type string $validatedOwnerIncarnationId
      * }
      */
     public function __construct($data = NULL) {
@@ -50,6 +55,28 @@ class SessionTerminationStatus extends \Google\Protobuf\Internal\Message
     public function setTerminated(bool $var)
     {
         $this->terminated = $var;
+
+        return $this;
+    }
+
+    /**
+     * Generated from protobuf field <code>string validatedOwnerIncarnationId = 2;</code>
+     * @return string
+     */
+    public function getValidatedOwnerIncarnationId()
+    {
+        return $this->validatedOwnerIncarnationId;
+    }
+
+    /**
+     * Generated from protobuf field <code>string validatedOwnerIncarnationId = 2;</code>
+     * @param string $var
+     * @return $this
+     */
+    public function setValidatedOwnerIncarnationId(string $var)
+    {
+        GPBUtil::checkString($var, true);
+        $this->validatedOwnerIncarnationId = $var;
 
         return $this;
     }

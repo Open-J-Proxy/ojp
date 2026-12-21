@@ -1850,8 +1850,12 @@ type SessionInfo struct {
 	ClientCount     int32            `protobuf:"varint,9,opt,name=clientCount,proto3" json:"clientCount,omitempty"`
 	MaxAdmission    int32            `protobuf:"varint,10,opt,name=maxAdmission,proto3" json:"maxAdmission,omitempty"`
 	ObservedPeak    int32            `protobuf:"varint,11,opt,name=observedPeak,proto3" json:"observedPeak,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Identifies the session manager that established the ordinary session.
+	OwnerIncarnationId string `protobuf:"bytes,12,opt,name=ownerIncarnationId,proto3" json:"ownerIncarnationId,omitempty"`
+	// Set by a client only on a protected terminateSession request.
+	ExpectedOwnerIncarnationId string `protobuf:"bytes,13,opt,name=expectedOwnerIncarnationId,proto3" json:"expectedOwnerIncarnationId,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *SessionInfo) Reset() {
@@ -1959,6 +1963,20 @@ func (x *SessionInfo) GetObservedPeak() int32 {
 		return x.ObservedPeak
 	}
 	return 0
+}
+
+func (x *SessionInfo) GetOwnerIncarnationId() string {
+	if x != nil {
+		return x.OwnerIncarnationId
+	}
+	return ""
+}
+
+func (x *SessionInfo) GetExpectedOwnerIncarnationId() string {
+	if x != nil {
+		return x.ExpectedOwnerIncarnationId
+	}
+	return ""
 }
 
 type OpResult struct {
@@ -2457,10 +2475,11 @@ func (x *LobDataBlock) GetMetadata() []*PropertyEntry {
 }
 
 type SessionTerminationStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Terminated    bool                   `protobuf:"varint,1,opt,name=terminated,proto3" json:"terminated,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"open.v1"`
+	Terminated                  bool                   `protobuf:"varint,1,opt,name=terminated,proto3" json:"terminated,omitempty"`
+	ValidatedOwnerIncarnationId string                 `protobuf:"bytes,2,opt,name=validatedOwnerIncarnationId,proto3" json:"validatedOwnerIncarnationId,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *SessionTerminationStatus) Reset() {
@@ -2498,6 +2517,13 @@ func (x *SessionTerminationStatus) GetTerminated() bool {
 		return x.Terminated
 	}
 	return false
+}
+
+func (x *SessionTerminationStatus) GetValidatedOwnerIncarnationId() string {
+	if x != nil {
+		return x.ValidatedOwnerIncarnationId
+	}
+	return ""
 }
 
 type TargetCall struct {
@@ -3773,7 +3799,7 @@ const file_StatementService_proto_rawDesc = "" +
 	"\x04rows\x18\x03 \x03(\v2\x1e.com.openjproxy.grpc.ResultRowR\x04rows\"\x91\x01\n" +
 	"\x0fTransactionInfo\x12(\n" +
 	"\x0ftransactionUUID\x18\x01 \x01(\tR\x0ftransactionUUID\x12T\n" +
-	"\x11transactionStatus\x18\x02 \x01(\x0e2&.com.openjproxy.grpc.TransactionStatusR\x11transactionStatus\"\xcd\x03\n" +
+	"\x11transactionStatus\x18\x02 \x01(\x0e2&.com.openjproxy.grpc.TransactionStatusR\x11transactionStatus\"\xbd\x04\n" +
 	"\vSessionInfo\x12\x1a\n" +
 	"\bconnHash\x18\x01 \x01(\tR\bconnHash\x12\x1e\n" +
 	"\n" +
@@ -3788,7 +3814,9 @@ const file_StatementService_proto_rawDesc = "" +
 	"\vclientCount\x18\t \x01(\x05R\vclientCount\x12\"\n" +
 	"\fmaxAdmission\x18\n" +
 	" \x01(\x05R\fmaxAdmission\x12\"\n" +
-	"\fobservedPeak\x18\v \x01(\x05R\fobservedPeak\"\xbb\x02\n" +
+	"\fobservedPeak\x18\v \x01(\x05R\fobservedPeak\x12.\n" +
+	"\x12ownerIncarnationId\x18\f \x01(\tR\x12ownerIncarnationId\x12>\n" +
+	"\x1aexpectedOwnerIncarnationId\x18\r \x01(\tR\x1aexpectedOwnerIncarnationId\"\xbb\x02\n" +
 	"\bOpResult\x12:\n" +
 	"\asession\x18\x01 \x01(\v2 .com.openjproxy.grpc.SessionInfoR\asession\x123\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1f.com.openjproxy.grpc.ResultTypeR\x04type\x12\x1d\n" +
@@ -3832,11 +3860,12 @@ const file_StatementService_proto_rawDesc = "" +
 	"\bposition\x18\x02 \x01(\x03R\bposition\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x126\n" +
 	"\alobType\x18\x04 \x01(\x0e2\x1c.com.openjproxy.grpc.LobTypeR\alobType\x12>\n" +
-	"\bmetadata\x18\x05 \x03(\v2\".com.openjproxy.grpc.PropertyEntryR\bmetadata\":\n" +
+	"\bmetadata\x18\x05 \x03(\v2\".com.openjproxy.grpc.PropertyEntryR\bmetadata\"|\n" +
 	"\x18SessionTerminationStatus\x12\x1e\n" +
 	"\n" +
 	"terminated\x18\x01 \x01(\bR\n" +
-	"terminated\"\xe5\x01\n" +
+	"terminated\x12@\n" +
+	"\x1bvalidatedOwnerIncarnationId\x18\x02 \x01(\tR\x1bvalidatedOwnerIncarnationId\"\xe5\x01\n" +
 	"\n" +
 	"TargetCall\x129\n" +
 	"\bcallType\x18\x01 \x01(\x0e2\x1d.com.openjproxy.grpc.CallTypeR\bcallType\x12\"\n" +

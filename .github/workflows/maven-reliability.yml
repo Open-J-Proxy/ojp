@@ -169,22 +169,13 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: Download the third-party cache for offline consumption
-        uses: actions/download-artifact@v4.3.0
-        with:
-          name: maven-reliability-seed
-          path: ${{ runner.temp }}
-      - name: Verify clean consumer inputs
-        run: |
-          mkdir "$RUNNER_TEMP/maven"
-          tar -xzf "$RUNNER_TEMP/maven-seed.tar.gz" -C "$RUNNER_TEMP/maven"
-          python3 scripts/verify-maven-reliability.py check-consumer
+      - name: Verify clean consumer checkout
+        run: python3 scripts/verify-maven-reliability.py check-consumer
       - name: Restore producer archive
         uses: ./.github/actions/restore-jdbc-build
         with:
           java-version: ${{ matrix.java }}
           artifact-name: maven-shared-cold-jdbc-${{ matrix.java }}
-          maven-repository: ${{ runner.temp }}/maven/repository
       - name: Execute tests from the restored build
         env:
           SCOPE: jdbc-${{ matrix.java }}

@@ -1,6 +1,6 @@
 # Maven build reliability report
 
-The verification workflow and CI selection regressions have been implemented against upstream `main` at `c1cf9233a8f817e12614bc16ce60b31982042f35`. Local validation covers workflow syntax and the verification utilities. Hosted acceptance remains unverified. This report has no hosted run ID, build durations, or first-attempt success rates to report.
+The verification workflow, offline JDBC artifact handoff, and CI selection regressions are based on upstream `main` at `c1cf9233a8f817e12614bc16ce60b31982042f35`. Local validation covers workflow syntax and the verification utilities. Hosted acceptance remains unverified. This report has no hosted run ID, build durations, or first-attempt success rates to report.
 
 ## Reactor review
 
@@ -18,7 +18,7 @@ The verification workflow and CI selection regressions have been implemented aga
 
 | Workflow | Maven and suite-selection findings |
 | --- | --- |
-| `main.yml` | Selected reactor verification, shared server images, per-JDK JDBC build artifacts, and H2-first integration gating. Final status requires every selected job to succeed and every expected dependency to be represented in the final result. The explicit H2 XA invocation requires a fresh Surefire report with executed tests. |
+| `main.yml` | Selected reactor verification, shared server images, per-JDK JDBC build artifacts with an offline Maven repository, and H2-first integration gating. Final status requires every selected job to succeed and every expected dependency to be represented in the final result. The explicit H2 XA invocation requires a fresh Surefire report with executed tests. |
 | `ci-test-selection.yml` | Reusable merge-base selector for Main, Dart, Go, PHP, and Node. Maven descriptors, wrapper and shared build changes trigger full selection. Missing diff evidence also triggers full selection. |
 | `cpp-odbc-database-integration.yml` | Reusable native/database suite invoked by Main. Uses the profile-driven Maven ODBC harness and retains its existing database matrix. |
 | `dart-h2-l1.yml`, `go-h2.yml`, `php-pdo-crud-test.yml` | Each prepares a Java server and has a final result check that rejects a skipped selected job. |
@@ -35,12 +35,18 @@ Dispatch **Maven build reliability** from the repository's Actions tab once the 
 
 - Six **cold** builds start in separate fresh checkouts with empty local repositories and resolve from Maven Central.
 - Six **warm** builds use separate fresh checkouts and run Maven offline. A dedicated hosted seed job resolves third-party dependencies and Surefire's runtime provider on the same SHA. It strips all local `org.openjproxy*` content before upload and transfers only the Maven repository. Every warm build checks that the repository is populated and contains no OJP artifacts before building.
-- Four **JDBC consumers** verify the third-party-only seed, restore the corresponding cold producer's archive through Main CI's restore action, and invoke `surefire:test` directly and offline. A fresh `DriverConnectUrlTest` report must show execution. This exercises the cross-job artifact handoff on all four JDBC JDKs without compiling in the consumer or resolving a published OJP dependency as a fallback.
+- Four **JDBC consumers** restore only the corresponding cold producer's archive through Main CI's restore action. The archive carries compiled classes and a private Maven repository with the installed OJP artifacts, Surefire and its JUnit provider, and test dependencies. Each consumer uses the hosted runner's Maven, as Main CI does, and invokes `surefire:test` directly and offline. A fresh `DriverConnectUrlTest` report must show execution. The consumer starts with a clean checkout and no dependency-cache restore. It performs no compilation and cannot fall back to Central.
 - The **report** requires the dependency seed, all twelve builds, and all four consumers to succeed on workflow attempt 1. Every cold/warm pair must have matching primary and attached JAR inventories, JAR entry names, compiled class versions and counts, and, for the full reactor, provisioned driver filenames. The comparison ignores ZIP timestamps, entry ordering, and manifest values. It does not compare whole-file bytes or claim a reproducible signed release.
 
 Each matrix disables fail-fast and caps parallelism at four. The job timeouts cap one dispatch at 318 hosted runner-minutes, including seeding, artifact transfer, and reporting. There are no automatic build retries. The existing integration workflows remain the acceptance checks for database behavior. This verification deliberately uses `-DskipTests` for compilation and packaging and executes the named JDBC smoke test in the consumer. Existing database coverage remains in its normal workflows.
 
 The run summary and downloadable report list each expected experiment, first-attempt result, elapsed seconds, failure category, and runner image. Individual artifacts contain phase commands, exit codes, logs, toolchain metadata, package inventories, and available Surefire XML. Evidence is retained for 14 days. Dependency and build transfer archives expire after two days. A runner loss, cancellation, or artifact upload failure may leave only Actions job logs. The report treats missing evidence as a failed acceptance condition.
+
+## PR #25 investigation
+
+On the first Main CI attempt, PostgreSQL on JDK 17 and 21, Oracle on JDK 21, and DB2 on JDK 11 reached `surefire:test` and failed to fetch the Surefire 3.2.5 POM. Maven Central returned HTTP 429 before the test provider could start. Java reactor verification, JDBC artifact production, and the H2 matrix passed in that run. [Original Main CI run](https://github.com/felipestanzani/ojp/actions/runs/50821364487)
+
+The JDBC producer now runs the existing `DriverConnectUrlTest` once per JDK before publication, which resolves Surefire's runtime provider. Main CI integration jobs restore the producer archive for the same commit and run Maven offline. The handoff retains Maven repository IDs for provenance and excludes settings credentials, partial transfers, and producer test reports. Hosted acceptance for this change requires the original four failing jobs to reach actual test execution on the new commit, with the existing H2 gate and database coverage intact. If an offline input is missing, the consumer fails and exposes the missing Maven coordinate.
 
 ## Failure investigation
 
@@ -51,6 +57,6 @@ The run summary and downloadable report list each expected experiment, first-att
 
 ## Validation and open issues
 
-- **Static validation passed.** All 17 workflow files passed actionlint 1.7.12. Selector tests cover root, module and profile POMs, wrapper inputs, the shared contract, CI scripts, scoped client changes, documentation, rename handling, and unavailable diff evidence. All 29 Maven mirror unit tests passed. Local fixtures also exercised the archive layout, report verdicts, and rejection of an all-skipped Surefire report.
+- **Static validation passed.** All 17 workflow files passed actionlint 1.7.12. Selector tests cover root, module and profile POMs, wrapper inputs, the shared contract, CI scripts, scoped client changes, documentation, rename handling, and unavailable diff evidence. All 29 Maven mirror unit tests passed. Local fixtures also exercised the archive layout, private offline restore, missing Surefire input, mirror credential exclusion, commit matching, report verdicts, and rejection of an all-skipped Surefire report.
 - **Hosted acceptance is pending.** The workflow is new and must reach the repository's default branch for manual dispatch. The local implementation and review did not include a hosted dispatch. Offline compatibility, actual driver provisioning and artifact consumption, timings, and first-attempt success remain unmeasured.
 - **Scope of the verdict.** Verification isolates its own repository and settings. The normal CI Maven mirror, GitHub dependency cache, container image paths, and signed release paths retain their separate acceptance checks. A single dispatch measures these conditions for one commit and one hosted runner family.

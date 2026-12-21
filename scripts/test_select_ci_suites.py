@@ -27,6 +27,7 @@ class SuiteSelectionTest(unittest.TestCase):
             "scripts/odbc-jdbc-drivers/pom.xml", "spring-boot-starter-ojp/pom.xml",
             "scripts/mvn-with-rate-limit-retry.sh", "ojp-server/download-drivers.sh",
             ".github/actions/restore-jdbc-build/action.yml",
+            "scripts/package-jdbc-build.py", "scripts/restore-jdbc-build.sh",
             ".github/actions/setup-maven-mirror/setup_maven_mirror.py",
             ".github/workflows/ci-test-selection.yml", "scripts/select-ci-suites.py",
         ):

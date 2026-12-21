@@ -122,10 +122,17 @@ class Experiment:
     def __init__(self, name):
         self.evidence = Path(os.environ["RUNNER_TEMP"]) / "evidence"
         self.evidence.mkdir(exist_ok=True)
-        self.repository = Path(os.environ["RUNNER_TEMP"]) / "maven" / "repository"
-        self.repository.mkdir(parents=True, exist_ok=True)
-        settings = self.repository.parent / "settings.xml"
-        settings.write_text("<settings xmlns='http://maven.apache.org/SETTINGS/1.2.0'/>\n")
+        consuming = name.startswith("consume-")
+        self.maven_command = "mvn" if consuming else "./mvnw"
+        if consuming:
+            self.repository = Path(os.environ["JDBC_MAVEN_REPOSITORY"])
+            settings = Path(os.environ["JDBC_MAVEN_SETTINGS"])
+        else:
+            self.repository = self.evidence.parent / "maven" / "repository"
+            self.repository.mkdir(parents=True, exist_ok=True)
+            settings = self.repository.parent / "settings.xml"
+            settings.write_text("<settings xmlns='http://maven.apache.org/SETTINGS/1.2.0'/>\n")
+        self.settings = settings
         self.env = dict(os.environ, MAVEN_USER_HOME=str(self.repository.parent), MAVEN_SKIP_RC="true",
                         MAVEN_OPTS="-Dfile.encoding=UTF-8 -Duser.timezone=UTC",
                         MAVEN_ARGS=shlex.join([
@@ -177,7 +184,7 @@ class Experiment:
         self.write_result()
 
     def maven(self, phase, *args, limit=120, category=None):
-        self.command(phase, ["./mvnw", *args], maven=True, limit=limit, category=category)
+        self.command(phase, [self.maven_command, *args], maven=True, limit=limit, category=category)
 
     def toolchains(self):
         self.command("java", ["java", "-version"])
@@ -268,10 +275,21 @@ class Experiment:
                 "python3", "scripts/test-server-artifact.py", f"{SERVER}/target/{SERVER}-{version}.jar",
             ], limit=65, category="packaging-contract")
         if scope.startswith("jdbc-"):
-            self.command("shared-archive", [
-                "bash", "scripts/package-jdbc-build.sh", str(self.repository),
-                str(self.evidence.parent / "ojp-jdbc-build.tar.gz"),
-            ], category="artifact-production")
+            reports = Path(JDBC) / "target" / "surefire-reports"
+            try:
+                self.maven("prepare-surefire-runtime", "surefire:test", "-pl", JDBC,
+                           f"-Dtest={SMOKE_TEST}", "-Dsurefire.failIfNoSpecifiedTests=true")
+                self.command("producer-test-execution", [
+                    "python3", "scripts/check-surefire-execution.py", str(reports), SMOKE_TEST,
+                ], category="test-execution")
+            finally:
+                if reports.is_dir():
+                    shutil.copytree(reports, self.evidence / "producer-surefire-reports")
+            if scenario == "cold":
+                self.command("shared-archive", [
+                    "python3", "scripts/package-jdbc-build.py", str(self.repository), str(self.settings),
+                    str(self.evidence.parent / "ojp-jdbc-build.tar.gz"), os.environ["GITHUB_SHA"],
+                ], category="artifact-production")
         (self.evidence / "inventory.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
     def consume(self):
@@ -352,9 +370,6 @@ def main():
                       Path(os.environ["RUNNER_TEMP"]) / "maven-reliability-report.md")
     if args.mode == "check-consumer":
         check_checkout()
-        repository = Path(os.environ["RUNNER_TEMP"]) / "maven" / "repository"
-        require(repository.is_dir() and any(repository.rglob("*.jar"))
-                and not has_ojp_artifacts(repository), "Consumer needs a third-party-only seed")
         return 0
     name = "seed" if args.mode == "seed" else f"{args.mode}-{args.scope}"
     experiment = Experiment(name)

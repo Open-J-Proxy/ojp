@@ -1,14 +1,11 @@
 name: Restore shared JDBC build
-description: Restore compiled JDBC test classes and locally built Maven dependencies.
+description: Restore a same-commit JDBC test build and configure its private offline Maven repository.
 inputs:
   java-version:
     description: Java version used to build the JDBC artifacts
     required: true
   artifact-name:
     description: Override the artifact name for an independent verification experiment
-    required: false
-  maven-repository:
-    description: Override the destination Maven repository
     required: false
 runs:
   using: composite
@@ -18,14 +15,4 @@ runs:
         name: ${{ inputs.artifact-name || format('ojp-jdbc-build-java-{0}', inputs.java-version) }}
         path: ${{ runner.temp }}/ojp-jdbc-build
     - shell: bash
-      env:
-        MAVEN_REPOSITORY: ${{ inputs.maven-repository }}
-      run: |
-        tar -xzf "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-build.tar.gz" -C "$RUNNER_TEMP/ojp-jdbc-build"
-        test -d "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target/classes"
-        test -d "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target/test-classes"
-        test -d "$RUNNER_TEMP/ojp-jdbc-build/repository/org/openjproxy"
-        repository=${MAVEN_REPOSITORY:-"$HOME/.m2/repository"}
-        mkdir -p "$repository/org"
-        cp -a "$RUNNER_TEMP/ojp-jdbc-build/repository/org/openjproxy" "$repository/org/"
-        cp -a "$RUNNER_TEMP/ojp-jdbc-build/ojp-jdbc-driver/target" "$GITHUB_WORKSPACE/ojp-jdbc-driver/"
+      run: bash scripts/restore-jdbc-build.sh

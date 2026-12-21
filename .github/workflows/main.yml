@@ -362,9 +362,7 @@ jobs:
 
       - name: Package shared build
         run: |
-          tar -czf "$RUNNER_TEMP/ojp-jdbc-build.tar.gz" \
-            -C "$HOME/.m2" repository/org/openjproxy \
-            -C "$GITHUB_WORKSPACE" ojp-jdbc-driver/target
+          bash scripts/package-jdbc-build.sh "$HOME/.m2/repository" "$RUNNER_TEMP/ojp-jdbc-build.tar.gz"
 
       - name: Upload shared build
         uses: actions/upload-artifact@v4.6.2
@@ -483,9 +481,12 @@ jobs:
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
       - name: Verify JDBC H2 L9 XA coverage
-        run: >-
-          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true
-          -DenableH2Tests=true -Dtest=H2XAIntegrationTest
+        run: |
+          reports=ojp-jdbc-driver/target/surefire-reports
+          rm -f "$reports"/TEST-*.H2XAIntegrationTest.xml
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -DenableH2Tests=true -Dtest=H2XAIntegrationTest -Dsurefire.failIfNoSpecifiedTests=true
+          python3 scripts/check-surefire-execution.py "$reports" H2XAIntegrationTest
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -4485,6 +4486,12 @@ jobs:
             'cpp-odbc-other-databases': 'cpp',
             'notify-integration': 'framework'
           };
+          for (const job of [...Object.keys(suites), 'detect-changes', 'h2-integration-gate']) {
+            if (!needs[job]) {
+              console.error(`Missing required result for ${job}`);
+              failed = true;
+            }
+          }
           for (const [job, details] of Object.entries(needs)) {
             let expected = 'true';
             if (job in suites) {

@@ -90,6 +90,14 @@ func decodeValue(value *pb.ParameterValue) (any, error) {
 			return []string(nil), nil
 		}
 		return append([]string(nil), typed.StringArrayValue.GetValues()...), nil
+	case *pb.ParameterValue_TypedValue:
+		if typed.TypedValue == nil {
+			return nil, nil
+		}
+		if data, ok := typed.TypedValue.GetPayload().(*pb.TypedValue_Data); ok {
+			return append([]byte(nil), data.Data...), nil
+		}
+		return typed.TypedValue.GetText(), nil
 	case nil:
 		return nil, nil
 	default:

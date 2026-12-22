@@ -444,18 +444,19 @@ String encoding adds minimal overhead:
 
 **Breaking change for results.** JSON/JSONB columns used to arrive as `string_value`; they now arrive as `typed_value`, as do XML, spatial, `vector`, Oracle `INTERVAL` and the other types above. A client whose decoder ignores field 20 sees an unset oneof and reads `NULL`, with no error. Every client must be regenerated from the new proto and must map `typed_value.text` to a string and `typed_value.data` to bytes.
 
-| Client | How it gets the proto | Behavior on `typed_value` today | Work needed |
+| Client | How it gets the proto | Status | Validation |
 |---|---|---|---|
-| `ojp-node-driver` (and `ojp-node-typeorm-adapter`, `ojp-typeorm-driver`) | Loads `@ojp/grpc-contract` at runtime, so field 20 is decoded automatically | `fromParameterValue` falls through to `null` | Add a `typedValue` branch (text/data) |
-| `ojp-client-go-database-sql` | Committed `internal/gen/go/.../StatementService.pb.go` | `decodeValue` returns `unsupported result value` once regenerated, `nil` before | Regenerate; add `ParameterValue_TypedValue` case |
-| `ojp-client-python-dbapi` | Committed `_proto/StatementService_pb2.py` | `decode` raises `NotSupportedError` once regenerated, `None` before | Regenerate; handle `typed_value` |
-| `ojp-client-dotnet-ado-net` | Generated from the contract | `Decode` throws `NotSupportedException` | Add `TypedValue` case |
-| `ojp-client-php-pdo` | Committed `gen/` | `match` throws `Unsupported OJP result value type` | Regenerate; add `typed_value` arm |
-| `ojp-client-ruby-dbi` | Committed `StatementService_pb.rb` | `decode_value` returns `nil` | Regenerate; add `:typed_value` |
-| `ojp-client-dart-drift` | Committed `lib/src/generated/` | Returns `null` | Regenerate; check `hasTypedValue()` |
-| `ojp-client-cpp-odbc` | Generated from the contract | `decode_value` has no `kTypedValue` case | Add the case |
-| `ojp-odbc-integration` | Only wraps the C++ client | Inherits the C++ client | None beyond the C++ fix |
+| `ojp-node-driver` (and `ojp-node-typeorm-adapter`, `ojp-typeorm-driver`) | Loads `@ojp/grpc-contract` at runtime | `fromParameterValue` handles `typedValue` (text/data). The `@ojp/grpc-contract` dependency still needs a version bump | Jest |
+| `ojp-client-go-database-sql` | Committed generated stubs | Regenerated; `decodeValue` handles `ParameterValue_TypedValue` | Go tests |
+| `ojp-client-python-dbapi` | Generated with `python -m ojp._generate` | Regenerated; `decode` handles `typed_value` | pytest |
+| `ojp-client-dotnet-ado-net` | Generated from the contract at build time | `Decode` handles `TypedValue` | Build and 5 tests pass; no live server run |
+| `ojp-client-php-pdo` | Committed `gen/` | Regenerated; `typed_value` arm added | Not executed (no PHP runtime available) |
+| `ojp-client-ruby-dbi` | Committed `StatementService_pb.rb` | Regenerated; `:typed_value` handled | Not executed (no Ruby runtime available) |
+| `ojp-client-dart-drift` | Committed `lib/src/generated/` | Regenerated; `hasTypedValue()` handled | `dart analyze` |
+| `ojp-client-cpp-odbc` | Generated from the contract at build time | `decode_value` has a `kTypedValue` case | Builds; integration tests pass against a server from this branch (H2, PostgreSQL, MariaDB, SQL Server, Oracle, DB2, CockroachDB) |
+| `ojp-odbc-integration` | Only wraps the C++ client | Inherits the C++ fix | Same as the C++ client |
 
+All clients decode the envelope. Clients marked "Not executed" were changed but could not be run in the authoring environment, so run their suites before release.
 Until a client is updated, the safe workaround is to cast in SQL (`col::text`, `CAST(col AS VARCHAR)`, `ST_AsText(col)`) so the column comes back as a plain string. Sending parameters is unaffected: clients that do not know the envelope keep using `PT_STRING`.
 
 ## Release Notes

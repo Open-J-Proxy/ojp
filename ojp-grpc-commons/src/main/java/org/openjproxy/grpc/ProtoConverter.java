@@ -448,26 +448,16 @@ public class ProtoConverter {
         if ("oracle.sql.INTERVALYM".equals(className)) {
             return TypedValue.ofText("interval year to month", value.toString());
         }
-        Class<?> pgObjectClass = findPgObjectClass(value.getClass());
-        if (pgObjectClass == null) {
-            return null;
-        }
-        try {
-            String typeName = (String) pgObjectClass.getMethod("getType").invoke(value);
-            String text = (String) pgObjectClass.getMethod("getValue").invoke(value);
-            return TypedValue.ofText(typeName, text);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalArgumentException("Unsupported PostgreSQL PGobject without accessible getType()", e);
-        }
+        return isPgObject(value.getClass()) ? PgObjectAccessor.toTypedValue(value) : null;
     }
 
-    private static Class<?> findPgObjectClass(Class<?> clazz) {
+    private static boolean isPgObject(Class<?> clazz) {
         for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
             if (PGOBJECT_CLASS_NAME.equals(c.getName())) {
-                return c;
+                return true;
             }
         }
-        return null;
+        return false;
     }
 
     private static ParameterValue typedValueToProto(TypedValue typedValue) {

@@ -67,6 +67,14 @@
             <version>${slf4j.version}</version>
             <scope>provided</scope>
         </dependency>
+
+        <!-- Only for direct PGobject calls (no reflection, GraalVM friendly); never shipped, the app brings its own driver -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.14</version>
+            <scope>provided</scope>
+        </dependency>
         
         <!-- SLF4J Simple for tests only -->
         <dependency>

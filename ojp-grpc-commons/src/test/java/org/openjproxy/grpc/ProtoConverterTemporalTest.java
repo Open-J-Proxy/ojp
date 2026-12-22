@@ -275,7 +275,7 @@ class ProtoConverterTemporalTest {
     }
 
     @Test
-    void testPgObjectRelayPreservesTypeMetadata() {
+    void testPgObjectRelayPreservesTypeMetadata() throws java.sql.SQLException {
         PGobject pgObject = new PGobject();
         pgObject.setType("jsonb");
         pgObject.setValue("{\"active\":true}");

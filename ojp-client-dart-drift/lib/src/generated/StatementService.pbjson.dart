@@ -452,6 +452,15 @@ const ParameterValue$json = {
       '9': 0,
       '10': 'rowidlifetimeValue'
     },
+    {
+      '1': 'typed_value',
+      '3': 20,
+      '4': 1,
+      '5': 11,
+      '6': '.com.openjproxy.grpc.TypedValue',
+      '9': 0,
+      '10': 'typedValue'
+    },
   ],
   '8': [
     {'1': 'value'},
@@ -478,8 +487,29 @@ final $typed_data.Uint8List parameterValueDescriptor = $convert.base64Decode(
     'VlGBEgASgLMhwuZ29vZ2xlLnByb3RvYnVmLlN0cmluZ1ZhbHVlSABSD2JpZ2ludGVnZXJWYWx1'
     'ZRJQChJzdHJpbmdfYXJyYXlfdmFsdWUYEiABKAsyIC5jb20ub3Blbmpwcm94eS5ncnBjLlN0cm'
     'luZ0FycmF5SABSEHN0cmluZ0FycmF5VmFsdWUSTwoTcm93aWRsaWZldGltZV92YWx1ZRgTIAEo'
-    'CzIcLmdvb2dsZS5wcm90b2J1Zi5TdHJpbmdWYWx1ZUgAUhJyb3dpZGxpZmV0aW1lVmFsdWVCBw'
-    'oFdmFsdWU=');
+    'CzIcLmdvb2dsZS5wcm90b2J1Zi5TdHJpbmdWYWx1ZUgAUhJyb3dpZGxpZmV0aW1lVmFsdWUSQg'
+    'oLdHlwZWRfdmFsdWUYFCABKAsyHy5jb20ub3Blbmpwcm94eS5ncnBjLlR5cGVkVmFsdWVIAFIK'
+    'dHlwZWRWYWx1ZUIHCgV2YWx1ZQ==');
+
+@$core.Deprecated('Use typedValueDescriptor instead')
+const TypedValue$json = {
+  '1': 'TypedValue',
+  '2': [
+    {'1': 'type_name', '3': 1, '4': 1, '5': 9, '10': 'typeName'},
+    {'1': 'text', '3': 2, '4': 1, '5': 9, '9': 0, '10': 'text'},
+    {'1': 'data', '3': 3, '4': 1, '5': 12, '9': 0, '10': 'data'},
+    {'1': 'sql_type', '3': 4, '4': 1, '5': 5, '10': 'sqlType'},
+  ],
+  '8': [
+    {'1': 'payload'},
+  ],
+};
+
+/// Descriptor for `TypedValue`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List typedValueDescriptor = $convert.base64Decode(
+    'CgpUeXBlZFZhbHVlEhsKCXR5cGVfbmFtZRgBIAEoCVIIdHlwZU5hbWUSFAoEdGV4dBgCIAEoCU'
+    'gAUgR0ZXh0EhQKBGRhdGEYAyABKAxIAFIEZGF0YRIZCghzcWxfdHlwZRgEIAEoBVIHc3FsVHlw'
+    'ZUIJCgdwYXlsb2Fk');
 
 @$core.Deprecated('Use intArrayDescriptor instead')
 const IntArray$json = {

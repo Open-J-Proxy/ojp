@@ -9,9 +9,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.postgresql.util.PGobject;
-import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.dto.Parameter;
 import org.openjproxy.grpc.dto.ParameterType;
+import org.openjproxy.grpc.dto.TypedValue;
 import org.openjproxy.grpc.server.SessionManager;
 
 import javax.sql.rowset.serial.SerialClob;
@@ -215,9 +215,10 @@ class ParameterHandlerTest {
     }
 
     @Test
-    void shouldRebuildRelayedPgObjectBeforeBinding() throws SQLException {
+    void shouldRebuildPgObjectFromTypedValueBeforeBinding() throws SQLException {
+        mockProduct("PostgreSQL");
         Parameter param = Parameter.builder().index(1).type(ParameterType.OBJECT)
-                .values(List.of("{\"name\":\"ojp\"}", CommonConstants.OJP_RELAYED_PGOBJECT_MARKER, "jsonb"))
+                .values(List.of(TypedValue.ofText("jsonb", "{\"name\":\"ojp\"}")))
                 .build();
 
         ParameterHandler.addParam(sessionManager, session, 1, ps, param);
@@ -225,6 +226,26 @@ class ParameterHandlerTest {
         verify(ps).setObject(eq(1), argThat(value ->
                 value instanceof PGobject
                         && hasExpectedPgObjectState(value, "jsonb", "{\"name\":\"ojp\"}")));
+    }
+
+    @Test
+    void shouldBindTypedJsonAsStringOnMysql() throws SQLException {
+        mockProduct("MySQL");
+        Parameter param = Parameter.builder().index(1).type(ParameterType.OBJECT)
+                .values(List.of(TypedValue.ofText("json", "{\"a\":1}")))
+                .build();
+
+        ParameterHandler.addParam(sessionManager, session, 1, ps, param);
+
+        verify(ps).setString(1, "{\"a\":1}");
+    }
+
+    private void mockProduct(String product) throws SQLException {
+        java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        java.sql.DatabaseMetaData metaData = org.mockito.Mockito.mock(java.sql.DatabaseMetaData.class);
+        when(ps.getConnection()).thenReturn(connection);
+        when(connection.getMetaData()).thenReturn(metaData);
+        when(metaData.getDatabaseProductName()).thenReturn(product);
     }
 
     @Test

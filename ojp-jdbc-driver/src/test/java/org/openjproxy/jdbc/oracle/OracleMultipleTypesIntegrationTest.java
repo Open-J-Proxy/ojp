@@ -633,4 +633,99 @@ public class OracleMultipleTypesIntegrationTest {
         }
         return data;
     }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/oracle_connections.csv")
+    void typedXmlAndJsonRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "Oracle tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                try {
+                    st.execute("DROP TABLE oracle_typed_values");
+                } catch (SQLException e) {
+                    // table does not exist yet
+                }
+                st.execute("CREATE TABLE oracle_typed_values (id NUMBER PRIMARY KEY, doc XMLTYPE, js JSON)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO oracle_typed_values VALUES (?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("xml", "<root><a>1</a></root>"));
+                ps.setObject(3, org.openjproxy.grpc.dto.TypedValue.ofText("json", "{\"k\": [1, 2]}"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT XMLSERIALIZE(CONTENT doc AS CLOB) AS doc_text, js FROM oracle_typed_values WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertTrue(rs.getString(1).contains("<a>1</a>"));
+                org.openjproxy.grpc.dto.TypedValue js = rs.getObject(2, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("json", js.getTypeName());
+                assertTrue(js.getText().replace(" ", "").contains("\"k\":[1,2]"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/oracle_connections.csv")
+    void typedIntervalAndSpatialRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "Oracle tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                try {
+                    st.execute("DROP TABLE oracle_typed_extra");
+                } catch (SQLException e) {
+                    // table does not exist yet
+                }
+                st.execute("CREATE TABLE oracle_typed_extra (id NUMBER PRIMARY KEY, span INTERVAL DAY TO SECOND, "
+                        + "geo SDO_GEOMETRY)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO oracle_typed_extra VALUES (?, ?, SDO_UTIL.FROM_WKTGEOMETRY(?))")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("interval day to second", "2 03:00:00"));
+                ps.setString(3, "POINT(1 2)");
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT span, SDO_UTIL.TO_WKTGEOMETRY(geo) AS wkt FROM oracle_typed_extra WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                String span = rs.getString(1);
+                assertTrue(span.startsWith("2 3:0:0"), span);
+                assertEquals("POINT (1.0 2.0)", rs.getString(2).trim().replace("POINT(", "POINT ("));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/oracle_connections.csv")
+    void timeZoneRowidAndYearMonthIntervalAreReadable(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "Oracle tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                try {
+                    st.execute("DROP TABLE oracle_typed_misc");
+                } catch (SQLException e) {
+                    // table does not exist yet
+                }
+                st.execute("CREATE TABLE oracle_typed_misc (id NUMBER PRIMARY KEY, tstz TIMESTAMP WITH TIME ZONE, "
+                        + "tsltz TIMESTAMP WITH LOCAL TIME ZONE, ym INTERVAL YEAR TO MONTH)");
+                st.execute("INSERT INTO oracle_typed_misc VALUES (1, "
+                        + "TIMESTAMP '2024-01-02 03:04:05 +02:00', TIMESTAMP '2024-01-02 03:04:05 +00:00', "
+                        + "INTERVAL '1-2' YEAR TO MONTH)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT tstz, tsltz, ROWID, ym FROM oracle_typed_misc WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertNotNull(rs.getObject(1));
+                assertNotNull(rs.getObject(2));
+                assertFalse(rs.getString(3).isEmpty());
+                assertEquals("1-2", rs.getString(4));
+            }
+        }
+    }
 }

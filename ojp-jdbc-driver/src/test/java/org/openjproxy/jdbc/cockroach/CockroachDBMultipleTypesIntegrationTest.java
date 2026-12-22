@@ -485,4 +485,30 @@ class CockroachDBMultipleTypesIntegrationTest {
     }
 
     // Note: testCockroachDBIntervalType removed due to OJP driver limitation with PostgreSQL-specific types
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/cockroachdb_connection.csv")
+    void typedValueRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(!isTestEnabled, "CockroachDB tests are not enabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TABLE IF EXISTS crdb_typed");
+                st.execute("CREATE TABLE crdb_typed (id INT PRIMARY KEY, ip INET, geo GEOMETRY)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO crdb_typed VALUES (?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("inet", "10.1.2.3"));
+                ps.setObject(3, org.openjproxy.grpc.dto.TypedValue.ofText("geometry", "SRID=4326;POINT(1 2)"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("SELECT ip, geo FROM crdb_typed WHERE id = 1");
+                 java.sql.ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("10.1.2.3", rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class).getText());
+                assertEquals("SRID=4326;POINT (1 2)",
+                        rs.getObject(2, org.openjproxy.grpc.dto.TypedValue.class).getText());
+            }
+        }
+    }
 }

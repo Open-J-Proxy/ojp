@@ -807,6 +807,36 @@ BigDecimal is sent in `bytes_value` using the BigDecimalWire format documented i
 
 `url_value`, `rowid_value`, `uuid_value`, `biginteger_value`, `rowidlifetime_value` are all `google.protobuf.StringValue` (a wrapper message). An absent (unset) wrapper means SQL NULL. An empty string inside the wrapper is a valid non-null value.
 
+#### 7.2.3 TypedValue envelope (database-specific types)
+
+Types that are not plain primitives, strings, bytes or temporals (JSON/JSONB, XML, `inet`, `interval`, enums, `geometry`/`geography`, `vector`, ...) travel in the `typed_value` field (field 20 of the `ParameterValue` oneof) as a `TypedValue` message:
+
+```
+TypedValue {
+    type_name: string            // database type name, as reported by the database/driver
+    oneof payload {
+        text: string             // textual form: JSON, XML, inet, interval literal, WKT/EWKT, vector literal
+        data: bytes              // binary form
+    }
+    sql_type: int32              // optional java.sql.Types constant; 0 = unspecified
+}
+```
+
+Rules for clients:
+
+1. **The type is explicit.** The sender always states `type_name`; neither side infers it from the content. Use the name the database reports for the column (`jsonb`, `inet`, `xml`, `geometry`, `vector`, `interval day to second`, ...). Matching is case-insensitive.
+2. **No database field.** The server rebuilds the vendor object from `type_name` + payload according to the database behind the connection (for example `PGobject` on PostgreSQL, `SQLXML` on SQL Server and DB2, a character stream on Oracle for `xml`, bytes for H2 `json`).
+3. **`sql_type`.** When non-zero, the server binds the text with `setObject(text, sql_type)`.
+4. **Spatial values.** Send WKT or EWKT (`SRID=4326;POINT(1 2)`) in `text`. On MySQL/MariaDB and SQL Server the server converts it to the native binary format (MySQL: 4-byte little-endian SRID + WKB; SQL Server: CLR serialization). On PostgreSQL/PostGIS the text is passed through. Without an SRID, geometry uses 0 and SQL Server geography uses 4326.
+5. **Results.** The server returns `typed_value` for columns of these types. Clients that read result values must handle this oneof case in addition to the primitive cases, and decode `text` or `data` according to `type_name`. PostGIS, MySQL/MariaDB and SQL Server geometry/geography columns all come back as WKT/EWKT (`SRID=4326;POINT (1 2)`); the server converts PostGIS hex-EWKB itself. Oracle `INTERVAL` columns come back as `interval day to second` / `interval year to month` with the Oracle literal (for example `2 3:0:0.0`).
+6. **Parameter type.** Send the parameter with `PT_OBJECT` and a single `typed_value` entry in `values`. A client that does not support the envelope must fall back to `PT_STRING` and rely on SQL-side casts (for example `CAST(? AS JSONB)`).
+7. **Compatibility.** This is a breaking protocol change in 2.0: a client that does not know field 20 reads these result values as empty, and the legacy PGobject marker string is no longer produced or accepted.
+
+> **Reference implementation:**
+> - `ojp-grpc-commons` — [`TypedValue`](../../ojp-grpc-commons/src/main/java/org/openjproxy/grpc/dto/TypedValue.java) and `ProtoConverter.typedValueToProto` / `typedValueFromProto`.
+> - `ojp-server` — [`TypedValueBinder`](../../ojp-server/src/main/java/org/openjproxy/grpc/server/statement/TypedValueBinder.java) (per-database binding) and [`GeometryConverter`](../../ojp-server/src/main/java/org/openjproxy/grpc/server/statement/GeometryConverter.java) (WKT to native spatial bytes, via JTS).
+> - `ojp-jdbc-driver` — `ResultSet.getObject(index, TypedValue.class)` returns the envelope; `getString` returns its text.
+
 > **Reference implementation:**
 > - `ojp-grpc-commons` — [`ProtoConverter.toProto(Parameter)`](../../ojp-grpc-commons/src/main/java/org/openjproxy/grpc/ProtoConverter.java): converts a host-language `Parameter` object to `ParameterProto`; `fromProto(ParameterProto)` is the inverse.
 > - `ProtoConverter.toParameterValue(Object value)`: the central dispatcher that routes each Java type to the correct `ParameterValue` oneof field.

@@ -13,6 +13,7 @@ import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.ProtoConverter;
 import org.openjproxy.grpc.client.StatementService;
 import org.openjproxy.grpc.dto.OpQueryResult;
+import org.openjproxy.grpc.dto.TypedValue;
 import org.openjproxy.jdbc.sqlserver.HydratedBlob;
 
 import java.io.ByteArrayInputStream;
@@ -226,6 +227,9 @@ public class ResultSet extends RemoteProxyResultSet {
         lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
+        }
+        if (lastValueRead instanceof TypedValue) {
+            return ((TypedValue) lastValueRead).getText();
         }
         if (String.valueOf(lastValueRead).startsWith(CommonConstants.OJP_CLOB_PREFIX)) {
             Clob clob = this.getClob(columnIndex);
@@ -2271,6 +2275,10 @@ public class ResultSet extends RemoteProxyResultSet {
         if (lastValueRead == null) {
             return null;
         }
+        if (TypedValue.class.equals(type)) {
+            return type.cast(lastValueRead instanceof TypedValue ? lastValueRead
+                    : TypedValue.ofText(null, String.valueOf(lastValueRead)));
+        }
         if (type == null || Object.class.equals(type)) {
             return (T) this.resolveObjectValue(columnIndex, lastValueRead);
         }
@@ -2293,6 +2301,10 @@ public class ResultSet extends RemoteProxyResultSet {
     }
 
     private Object resolveObjectValue(int columnIndex, Object value) throws SQLException {
+        if (value instanceof TypedValue) {
+            TypedValue typed = (TypedValue) value;
+            return typed.getText() != null ? typed.getText() : typed.getData();
+        }
         if (isClobReferenceValue(value)) {
             return this.getClob(columnIndex);
         }

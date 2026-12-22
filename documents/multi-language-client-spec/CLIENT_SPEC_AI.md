@@ -146,6 +146,19 @@ ParameterValue (oneof):
   string_array_value: StringArray # PT_ARRAY of strings
   url_value: google.protobuf.StringValue      # PT_URL; absent wrapper = SQL NULL
   rowid_value: google.protobuf.StringValue    # PT_ROW_ID; base64 bytes; absent = SQL NULL
+  typed_value: TypedValue         # field 20; PT_OBJECT parameters and results of database-specific types
+
+TypedValue:
+  type_name: string               # database type name, lowercase (json, jsonb, xml, inet, interval, geometry, vector, enum name...)
+  payload (oneof): text: string | data: bytes
+  sql_type: int32                 # optional java.sql.Types code; 0 = unspecified
+
+TypedValue rules:
+  - Parameters: send PT_OBJECT with one ParameterValue{typed_value}. Server binds per database (PGobject, SQLXML, native spatial bytes, ...).
+  - Spatial text is WKT/EWKT ("SRID=4326;POINT (1 2)") for every database, in both directions.
+  - Results: JSON/JSONB, XML, inet/interval/other PostgreSQL types, spatial, VECTOR, H2 GEOMETRY/UUID/INTERVAL and Oracle INTERVAL are returned as typed_value (previously JSON/JSONB were string_value).
+  - A client that ignores field 20 sees an empty oneof (VALUE_NOT_SET) and reads NULL: decoders MUST handle typed_value (text -> string, data -> bytes).
+  - A client without envelope support sends PT_STRING and relies on SQL casts (e.g. CAST(? AS JSONB)).
 
 TimestampWithZone:
   epochSeconds: int64

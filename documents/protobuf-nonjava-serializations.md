@@ -438,9 +438,40 @@ String encoding adds minimal overhead:
 - **URL**: Variable length, similar to original string
 - **RowId**: Base64 encoding increases size by ~33% vs raw bytes, but removes Java serialization overhead
 
+## TypedValue Envelope (database-specific types)
+
+`ParameterValue` gained field 20, `typed_value`, a `TypedValue` envelope (`type_name`, `text` or `data`, optional `sql_type`) for values that are not plain primitives: JSON/JSONB, XML, `inet`, `interval`, enums, spatial, `vector`, `decfloat`, and so on. It is language-independent: the sender states the type explicitly and the server rebuilds the vendor object (`PGobject`, `SQLXML`, native spatial bytes, ...). See section 7.2.3 of `multi-language-client-spec/CLIENT_SPEC.md` for the wire rules.
+
+**Breaking change for results.** JSON/JSONB columns used to arrive as `string_value`; they now arrive as `typed_value`, as do XML, spatial, `vector`, Oracle `INTERVAL` and the other types above. A client whose decoder ignores field 20 sees an unset oneof and reads `NULL`, with no error. Every client must be regenerated from the new proto and must map `typed_value.text` to a string and `typed_value.data` to bytes.
+
+| Client | How it gets the proto | Behavior on `typed_value` today | Work needed |
+|---|---|---|---|
+| `ojp-node-driver` (and `ojp-node-typeorm-adapter`, `ojp-typeorm-driver`) | Loads `@ojp/grpc-contract` at runtime, so field 20 is decoded automatically | `fromParameterValue` falls through to `null` | Add a `typedValue` branch (text/data) |
+| `ojp-client-go-database-sql` | Committed `internal/gen/go/.../StatementService.pb.go` | `decodeValue` returns `unsupported result value` once regenerated, `nil` before | Regenerate; add `ParameterValue_TypedValue` case |
+| `ojp-client-python-dbapi` | Committed `_proto/StatementService_pb2.py` | `decode` raises `NotSupportedError` once regenerated, `None` before | Regenerate; handle `typed_value` |
+| `ojp-client-dotnet-ado-net` | Generated from the contract | `Decode` throws `NotSupportedException` | Add `TypedValue` case |
+| `ojp-client-php-pdo` | Committed `gen/` | `match` throws `Unsupported OJP result value type` | Regenerate; add `typed_value` arm |
+| `ojp-client-ruby-dbi` | Committed `StatementService_pb.rb` | `decode_value` returns `nil` | Regenerate; add `:typed_value` |
+| `ojp-client-dart-drift` | Committed `lib/src/generated/` | Returns `null` | Regenerate; check `hasTypedValue()` |
+| `ojp-client-cpp-odbc` | Generated from the contract | `decode_value` has no `kTypedValue` case | Add the case |
+| `ojp-odbc-integration` | Only wraps the C++ client | Inherits the C++ client | None beyond the C++ fix |
+
+Until a client is updated, the safe workaround is to cast in SQL (`col::text`, `CAST(col AS VARCHAR)`, `ST_AsText(col)`) so the column comes back as a plain string. Sending parameters is unaffected: clients that do not know the envelope keep using `PT_STRING`.
+
 ## Release Notes
 
-### Version 0.2.1 (Current)
+### TypedValue envelope
+
+**Breaking Changes**:
+- New `typed_value` field (20) in `ParameterValue`; JSON/JSONB results moved from `string_value` to `typed_value`
+- Spatial values use WKT/EWKT in both directions for every database
+
+**Files Changed**:
+- `ojp-grpc-contract/proto/StatementService.proto`
+- `ojp-grpc-commons/.../dto/TypedValue.java` (new), `ProtoConverter.java`
+- `ojp-server/.../statement/TypedValueBinder.java` (new), `GeometryConverter.java` (new), `ResultSetHelper.java`
+
+### Version 0.2.1
 
 **Breaking Changes**:
 - URL and RowId parameters now use string-based encoding in protobuf

@@ -586,4 +586,60 @@ public class SQLServerMultipleTypesIntegrationTest {
             assertEquals(expectedLt.getSecond(), retrievedLt.getSecond());
         }
     }
+
+    @ParameterizedTest
+    @ArgumentsSource(SQLServerConnectionProvider.class)
+    void typedXmlRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "SQL Server tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("IF OBJECT_ID('sqlserver_typed_xml') IS NOT NULL DROP TABLE sqlserver_typed_xml");
+                st.execute("CREATE TABLE sqlserver_typed_xml (id INT PRIMARY KEY, doc XML)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO sqlserver_typed_xml VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("xml", "<root><a>1</a></root>"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("SELECT doc FROM sqlserver_typed_xml WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                org.openjproxy.grpc.dto.TypedValue doc = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("xml", doc.getTypeName());
+                assertTrue(doc.getText().contains("<a>1</a>"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ArgumentsSource(SQLServerConnectionProvider.class)
+    void typedSpatialRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "SQL Server tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("IF OBJECT_ID('sqlserver_typed_spatial') IS NOT NULL DROP TABLE sqlserver_typed_spatial");
+                st.execute("CREATE TABLE sqlserver_typed_spatial (id INT PRIMARY KEY, geom GEOMETRY, geog GEOGRAPHY)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO sqlserver_typed_spatial VALUES (?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("geometry", "POINT(1 2)"));
+                ps.setObject(3, org.openjproxy.grpc.dto.TypedValue.ofText("geography", "SRID=4326;POINT(-48.5 -27.6)"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT geom, geog, geom.STAsText() AS wkt FROM sqlserver_typed_spatial WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("POINT (1 2)", rs.getString("wkt"));
+                org.openjproxy.grpc.dto.TypedValue geom = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("geometry", geom.getTypeName());
+                assertEquals("POINT (1 2)", geom.getText());
+                org.openjproxy.grpc.dto.TypedValue geog = rs.getObject(2, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("geography", geog.getTypeName());
+                assertEquals("SRID=4326;POINT (-48.5 -27.6)", geog.getText());
+            }
+        }
+    }
 }

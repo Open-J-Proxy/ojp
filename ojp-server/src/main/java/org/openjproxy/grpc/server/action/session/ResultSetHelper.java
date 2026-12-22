@@ -10,10 +10,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.database.DatabaseUtils;
 import org.openjproxy.grpc.ProtoConverter;
+import org.openjproxy.grpc.dto.TypedValue;
 import org.openjproxy.grpc.server.HydratedResultSetMetadata;
 import org.openjproxy.grpc.server.action.ActionContext;
 import org.openjproxy.grpc.server.lob.LobProcessor;
 import org.openjproxy.grpc.server.resultset.ResultSetWrapper;
+import org.openjproxy.grpc.server.statement.GeometryConverter;
 import org.openjproxy.grpc.server.utils.DateTimeUtils;
 
 import java.sql.Clob;
@@ -148,16 +150,35 @@ public class ResultSetHelper {
                 boolean isSQLOrDB2 = DbName.SQL_SERVER.equals(dbName) || DbName.DB2.equals(dbName);
 
                 // Postgres uses type BYTEA which translates to type VARBINARY
+                if (isSpatialType(colTypeName, dbName)) {
+                    rowBuilder.addColumns(ProtoConverter.toParameterValue(readSpatial(rs, i + 1, colTypeName, dbName)));
+                    continue;
+                }
+                if (isH2TextType(colTypeName, dbName)) {
+                    String h2Type = colTypeName.toUpperCase(java.util.Locale.ROOT);
+                    String typeName = h2Type.startsWith("INTERVAL") ? "interval" : h2Type.toLowerCase(java.util.Locale.ROOT);
+                    rowBuilder.addColumns(ProtoConverter.toParameterValue(typedText(typeName, rs.getString(i + 1))));
+                    continue;
+                }
+                if (isXmlType(colTypeName)) {
+                    // Some drivers report XML columns with a type code other than Types.SQLXML
+                    rowBuilder.addColumns(ProtoConverter.toParameterValue(typedText("xml", rs.getString(i + 1))));
+                    continue;
+                }
                 switch (colType) {
                     case Types.OTHER: {
                         // PostgreSQL reports JSON and JSONB columns as Types.OTHER.
-                        // Use getString() which is supported by all JDBC drivers for JSON columns
-                        // and returns the JSON text directly without vendor-specific wrapper objects.
-                        if ("json".equalsIgnoreCase(colTypeName) || "jsonb".equalsIgnoreCase(colTypeName)) {
-                            currentValue = rs.getString(i + 1);
+                        // getString() returns the JSON text without vendor wrapper objects. Other OTHER types
+                        // (inet, hstore, ...) come back as vendor objects that ProtoConverter wraps in TypedValue.
+                        if (isJsonType(colTypeName)) {
+                            currentValue = typedText(colTypeName, rs.getString(i + 1));
                         } else {
                             currentValue = rs.getObject(i + 1);
                         }
+                        break;
+                    }
+                    case Types.SQLXML: {
+                        currentValue = typedText("xml", rs.getString(i + 1));
                         break;
                     }
                     case Types.VARBINARY: {
@@ -184,7 +205,9 @@ public class ResultSetHelper {
                         boolean isMySqlTextLob = (DbName.MYSQL.equals(dbName) || DbName.MARIADB.equals(dbName))
                                 && isTextLobType(colTypeName);
                         if (colType != Types.CLOB && !isMySqlTextLob) {
-                            currentValue = rs.getObject(i + 1);
+                            currentValue = isJsonType(colTypeName)
+                                    ? typedText(colTypeName, rs.getString(i + 1))
+                                    : rs.getObject(i + 1);
                             break;
                         }
                         if (isSQLOrDB2) {
@@ -230,11 +253,24 @@ public class ResultSetHelper {
                         currentValue = rs.getTimestamp(i + 1);
                         break;
                     }
+                    case Types.ROWID: {
+                        currentValue = rs.getString(i + 1);
+                        break;
+                    }
                     default: {
+                        if (DbName.ORACLE.equals(dbName) && "VECTOR".equalsIgnoreCase(colTypeName)) {
+                            currentValue = typedText("vector", rs.getString(i + 1));
+                            break;
+                        }
+                        if (DbName.ORACLE.equals(dbName) && (colType == -101 || colType == -102)) {
+                            // oracle.sql.TIMESTAMPTZ/LTZ are vendor classes the protocol cannot carry
+                            currentValue = rs.getObject(i + 1, java.time.OffsetDateTime.class);
+                            break;
+                        }
                         // Oracle 21c+ native JSON columns use a vendor-specific type code (not Types.OTHER).
                         // Detect them by column type name and use getString() to return plain JSON text.
-                        if ("json".equalsIgnoreCase(colTypeName)) {
-                            currentValue = rs.getString(i + 1);
+                        if (isJsonType(colTypeName)) {
+                            currentValue = typedText(colTypeName, rs.getString(i + 1));
                         } else {
                             currentValue = rs.getObject(i + 1);
                         }
@@ -306,6 +342,65 @@ public class ResultSetHelper {
         if (sessionInfo != null && !sessionInfo.getSessionUUID().isEmpty()) {
             context.getSessionManager().updateSessionActivity(sessionInfo);
         }
+    }
+
+    private static boolean isJsonType(String columnTypeName) {
+        return "json".equalsIgnoreCase(columnTypeName) || "jsonb".equalsIgnoreCase(columnTypeName);
+    }
+
+    private static boolean isSpatialType(String columnTypeName, DbName dbName) {
+        if (columnTypeName == null) {
+            return false;
+        }
+        String name = columnTypeName.toUpperCase(java.util.Locale.ROOT);
+        if (DbName.MYSQL.equals(dbName) || DbName.MARIADB.equals(dbName)) {
+            return name.equals("GEOMETRY") || name.equals("POINT") || name.equals("LINESTRING")
+                    || name.equals("POLYGON") || name.equals("MULTIPOINT") || name.equals("MULTILINESTRING")
+                    || name.equals("MULTIPOLYGON") || name.equals("GEOMETRYCOLLECTION");
+        }
+        if (DbName.POSTGRES.equals(dbName)) {
+            return name.equals("GEOMETRY") || name.equals("GEOGRAPHY");
+        }
+        return DbName.SQL_SERVER.equals(dbName) && (name.equals("GEOMETRY") || name.equals("GEOGRAPHY"));
+    }
+
+    private static TypedValue readSpatial(ResultSet rs, int column, String columnTypeName, DbName dbName)
+            throws SQLException {
+        boolean geography = "geography".equalsIgnoreCase(columnTypeName);
+        if (DbName.POSTGRES.equals(dbName)) {
+            String hex = rs.getString(column);
+            return hex == null ? null : typedText(geography ? "geography" : "geometry",
+                    GeometryConverter.postgisHexToText(hex));
+        }
+        byte[] bytes = rs.getBytes(column);
+        if (bytes == null) {
+            return null;
+        }
+        String text;
+        if (DbName.SQL_SERVER.equals(dbName)) {
+            ClassLoader loader = rs.unwrap(ResultSet.class).getClass().getClassLoader();
+            text = GeometryConverter.sqlServerBytesToText(bytes, geography, loader);
+        } else {
+            text = GeometryConverter.mySqlBytesToText(bytes);
+        }
+        return typedText(geography ? "geography" : "geometry", text);
+    }
+
+    // H2 returns JTS and Interval objects from getObject, which the protocol cannot carry
+    private static boolean isH2TextType(String columnTypeName, DbName dbName) {
+        if (columnTypeName == null || !DbName.H2.equals(dbName)) {
+            return false;
+        }
+        String name = columnTypeName.toUpperCase(java.util.Locale.ROOT);
+        return name.equals("GEOMETRY") || name.equals("UUID") || name.startsWith("INTERVAL");
+    }
+
+    private static boolean isXmlType(String columnTypeName) {
+        return "xml".equalsIgnoreCase(columnTypeName) || "xmltype".equalsIgnoreCase(columnTypeName);
+    }
+
+    private static TypedValue typedText(String typeName, String text) {
+        return text == null ? null : TypedValue.ofText(typeName.toLowerCase(java.util.Locale.ROOT), text);
     }
 
     private static boolean isTextLobType(String columnTypeName) {

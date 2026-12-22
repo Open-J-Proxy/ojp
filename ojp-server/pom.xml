@@ -223,6 +223,13 @@
             <version>1.42.0</version>
         </dependency>
 
+        <!-- JTS - WKT/WKB geometry conversion for typed spatial values -->
+        <dependency>
+            <groupId>org.locationtech.jts</groupId>
+            <artifactId>jts-core</artifactId>
+            <version>1.19.0</version>
+        </dependency>
+
         <!-- Caffeine Cache - High-performance caching library (ADR-008) -->
         <!-- https://mvnrepository.com/artifact/com.github.ben-manes.caffeine/caffeine -->
         <dependency>

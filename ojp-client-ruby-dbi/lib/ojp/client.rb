@@ -187,6 +187,9 @@ module Ojp
       when :double_value then value.double_value
       when :string_value then value.string_value
       when :bytes_value then value.bytes_value
+      when :typed_value
+        typed = value.typed_value
+        typed.payload == :data ? typed.data : typed.text
       when :timestamp_value
         instant = value.timestamp_value.instant
         timestamp = Time.at(instant.seconds, instant.nanos, :nanosecond)

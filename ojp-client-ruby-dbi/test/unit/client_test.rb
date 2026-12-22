@@ -27,6 +27,15 @@ class ClientTest < Minitest::Test
     assert_nil client.send(:decode_value, Com::Openjproxy::Grpc::ParameterValue.new(is_null: true))
   end
 
+  def test_decodes_typed_value_text_and_bytes
+    client = Ojp::Client.allocate
+    text = Com::Openjproxy::Grpc::TypedValue.new(type_name: "jsonb", text: '{"a":1}')
+    data = Com::Openjproxy::Grpc::TypedValue.new(type_name: "vector", data: "\x01\x02".b)
+
+    assert_equal '{"a":1}', client.send(:decode_value, Com::Openjproxy::Grpc::ParameterValue.new(typed_value: text))
+    assert_equal "\x01\x02".b, client.send(:decode_value, Com::Openjproxy::Grpc::ParameterValue.new(typed_value: data))
+  end
+
   def test_close_terminates_session_and_closes_channel_once
     client = Ojp::Client.allocate
     stub = Class.new do

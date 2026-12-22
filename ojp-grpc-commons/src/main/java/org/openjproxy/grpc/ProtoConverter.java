@@ -448,7 +448,29 @@ public class ProtoConverter {
         if ("oracle.sql.INTERVALYM".equals(className)) {
             return TypedValue.ofText("interval year to month", value.toString());
         }
-        return isPgObject(value.getClass()) ? PgObjectAccessor.toTypedValue(value) : null;
+        if (!isPgObject(value.getClass())) {
+            return null;
+        }
+        try {
+            return PgObjectAccessor.toTypedValue(value);
+        } catch (LinkageError e) {
+            // The server loads JDBC drivers from ojp-libs in a separate class loader, so the class is not visible here
+            return pgObjectByReflection(value);
+        }
+    }
+
+    private static TypedValue pgObjectByReflection(Object value) {
+        try {
+            Class<?> pgObjectClass = value.getClass();
+            while (!PGOBJECT_CLASS_NAME.equals(pgObjectClass.getName())) {
+                pgObjectClass = pgObjectClass.getSuperclass();
+            }
+            String typeName = (String) pgObjectClass.getMethod("getType").invoke(value);
+            String text = (String) pgObjectClass.getMethod("getValue").invoke(value);
+            return TypedValue.ofText(typeName, text);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Unsupported PostgreSQL PGobject without accessible getType()", e);
+        }
     }
 
     private static boolean isPgObject(Class<?> clazz) {

@@ -44,6 +44,12 @@ describe('valueMapper', () => {
     expect(fromParameterValue(proto.values[0])).toBe('hello');
   });
 
+  it('should decode a typed_value envelope as its text or bytes', () => {
+    expect(fromParameterValue({ typedValue: { typeName: 'jsonb', text: '{"a":1}' } })).toBe('{"a":1}');
+    const data = Buffer.from([1, 2, 3]);
+    expect(fromParameterValue({ typedValue: { typeName: 'vector', data } })).toBe(data);
+  });
+
   it('should convert Buffer to PT_BYTES', () => {
     const buf = Buffer.from('abc');
     const proto = toParameterProto(1, buf);

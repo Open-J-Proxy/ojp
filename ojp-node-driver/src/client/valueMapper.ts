@@ -445,6 +445,10 @@ export function fromParameterValue(value: ParameterValue | undefined): unknown {
   if (value.rowidlifetimeValue !== undefined) {
     return value.rowidlifetimeValue.value;
   }
+  if (value.typedValue !== undefined) {
+    // Vendor types (json, jsonb, xml, inet, geometry as EWKT...) carry text; binary types carry bytes.
+    return value.typedValue.text !== undefined ? value.typedValue.text : value.typedValue.data;
+  }
   if (value.dateValue) {
     const { year, month, day } = value.dateValue;
     return new Date(Date.UTC(year, month - 1, day));

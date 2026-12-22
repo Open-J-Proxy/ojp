@@ -208,6 +208,9 @@ final class OjpConnection
             'double_value' => $value->getDoubleValue(),
             'string_value' => $value->getStringValue(),
             'bytes_value' => $value->getBytesValue(),
+            'typed_value' => $value->getTypedValue()->getPayload() === 'data'
+                ? $value->getTypedValue()->getData()
+                : $value->getTypedValue()->getText(),
             'is_null', '' => null,
             default => throw new RuntimeException('Unsupported OJP result value type: ' . $value->getValue()),
         };

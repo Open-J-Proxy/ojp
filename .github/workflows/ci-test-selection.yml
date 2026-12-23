@@ -59,137 +59,34 @@ jobs:
       framework: ${{ steps.select.outputs.framework }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Test suite selection
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_select_ci_suites.py' -v
+          python3 -B -m unittest discover -s scripts -p 'test_jdbc_build_bundle.py' -v
+
+      - name: Check out PR head and history for change detection
+        id: pr
         if: github.event_name == 'pull_request' && !inputs.full-suite
+        continue-on-error: true
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Find PR merge base
-        id: base
-        if: github.event_name == 'pull_request' && !inputs.full-suite
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
-          echo "sha=$MERGE_BASE" >> "$GITHUB_OUTPUT"
-
-      - name: Match affected paths
-        id: paths
-        if: steps.base.outcome == 'success' && steps.base.outputs.sha != ''
-        continue-on-error: true
-        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
-        with:
-          token: ''
-          base: ${{ steps.base.outputs.sha }}
-          predicate-quantifier: every
-          filters: |
-            shared:
-              - '{ojp-grpc-contract,ojp-grpc-commons,ojp-server,ojp-extension-api,ojp-plugin-example,ojp-plugin-sql-enhancer,ojp-datasource-api,ojp-datasource-hikari,ojp-datasource-dbcp,ojp-xa-pool-commons}/**'
-              - '!**/*.md'
-            selection:
-              - '.github/workflows/ci-test-selection.yml'
-            jdbc:
-              - 'ojp-jdbc-driver/**'
-              - '!**/*.md'
-            testcontainers:
-              - 'ojp-testcontainers/**'
-              - '!**/*.md'
-            starter:
-              - 'spring-boot-starter-ojp/**'
-              - '!**/*.md'
-            dotnet:
-              - 'ojp-client-dotnet-ado-net/**'
-              - '!**/*.md'
-            ruby:
-              - 'ojp-client-ruby-dbi/**'
-              - '!**/*.md'
-            python:
-              - 'ojp-client-python-dbapi/**'
-              - '!**/*.md'
-            cpp:
-              - 'ojp-client-cpp-odbc/**'
-              - '.github/workflows/cpp-odbc-database-integration.yml'
-              - 'scripts/run-odbc-ci-tests.sh'
-              - 'scripts/run-odbc-maven-tests.sh'
-              - 'scripts/odbc-jdbc-drivers/**'
-              - 'ojp-odbc-integration/**'
-              - '!**/*.md'
-            dart:
-              - 'ojp-client-dart-drift/**'
-              - '!**/*.md'
-            go:
-              - 'ojp-client-go-database-sql/**'
-              - '!**/*.md'
-            php:
-              - 'ojp-client-php-pdo/**'
-              - '!**/*.md'
-            node:
-              - '{ojp-node-driver/**,.github/workflows/node-client-integration.yml,.github/workflows/node-oracle-integration.yml,.github/workflows/node-db2-integration.yml,.github/workflows/node-cockroachdb-integration.yml}'
-              - 'scripts/odbc-jdbc-drivers/**'
-              - '!**/*.md'
-            node_typeorm:
-              - 'ojp-node-typeorm-adapter/**'
-              - '!**/*.md'
-            unknown:
-              - '**'
-              - '!{documents,ojp-grpc-contract,ojp-grpc-commons,ojp-server,ojp-extension-api,ojp-plugin-example,ojp-plugin-sql-enhancer,ojp-datasource-api,ojp-datasource-hikari,ojp-datasource-dbcp,ojp-xa-pool-commons,ojp-jdbc-driver,ojp-testcontainers,spring-boot-starter-ojp,ojp-node-driver,ojp-node-typeorm-adapter,ojp-client-dotnet-ado-net,ojp-client-ruby-dbi,ojp-client-python-dbapi,ojp-client-cpp-odbc,ojp-odbc-integration,ojp-client-dart-drift,ojp-client-go-database-sql,ojp-client-php-pdo}/**'
-              - '!.github/workflows/node-client-integration.yml'
-              - '!.github/workflows/node-oracle-integration.yml'
-              - '!.github/workflows/node-db2-integration.yml'
-              - '!.github/workflows/node-cockroachdb-integration.yml'
-              - '!.github/workflows/cpp-odbc-database-integration.yml'
-              - '!scripts/run-odbc-ci-tests.sh'
-              - '!scripts/run-odbc-maven-tests.sh'
-              - '!scripts/odbc-jdbc-drivers/**'
-              - '!.github/workflows/ci-test-selection.yml'
-              - '!**/*.md'
-              - '!{LICENSE,LICENSE.*,NOTICE,NOTICE.*}'
+          path: selection-pr
 
       - name: Select suites and explain selection
         id: select
         env:
           EVENT: ${{ github.event_name }}
           FORCE_FULL: ${{ inputs.full-suite }}
-          DETECTION: ${{ steps.paths.outcome }}
-          FILTERS: ${{ toJSON(steps.paths.outputs) }}
+          PR_CHECKOUT: ${{ steps.pr.outcome }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          node <<'NODE'
-          const fs = require('fs');
-          const paths = JSON.parse(process.env.FILTERS);
-          const changed = key => paths[key] === 'true';
-          const classified = ['shared', 'selection', 'unknown', 'jdbc', 'testcontainers', 'starter',
-            'dotnet', 'ruby', 'python', 'cpp', 'dart', 'go', 'php', 'node', 'node_typeorm']
-            .every(key => ['true', 'false'].includes(paths[key]));
-          const full = process.env.EVENT !== 'pull_request' ||
-            process.env.FORCE_FULL === 'true' ||
-            process.env.DETECTION !== 'success' || !classified ||
-            changed('shared') || changed('unknown');
-          const java = full || changed('jdbc') || changed('testcontainers');
-          const javaBuild = java || changed('starter');
-          const modules = full || changed('testcontainers')
-            ? ['ojp-grpc-commons', 'ojp-jdbc-driver', 'ojp-server',
-               'ojp-extension-api', 'ojp-plugin-example', 'ojp-plugin-sql-enhancer',
-               'ojp-datasource-api', 'ojp-datasource-hikari', 'ojp-datasource-dbcp',
-               'ojp-xa-pool-commons', 'ojp-testcontainers', 'spring-boot-starter-ojp']
-            : [changed('jdbc') && 'ojp-jdbc-driver',
-               changed('starter') && 'spring-boot-starter-ojp'].filter(Boolean);
-          const selected = {full, java, java_build: javaBuild,
-            java_modules: modules.join(','), framework: java || changed('starter')};
-          for (const suite of ['dotnet', 'ruby', 'python', 'cpp', 'dart', 'go', 'php']) {
-            selected[suite] = full || changed(suite);
-          }
-          selected.node = full || changed('node') || changed('selection');
-          selected.node_typeorm = full || changed('node_typeorm') || changed('selection');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT,
-            Object.entries(selected).map(([k, v]) => `${k}=${v}\n`).join(''));
-          const reason = full
-            ? 'Full coverage: push/manual run, override, shared/unknown changes, or detection uncertainty.'
-            : 'PR selection from merge-base changes; documentation does not select integration suites.';
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `### CI suite selection\n${reason}\n\n` +
-            '| Suite | Selected |\n| --- | --- |\n' +
-            Object.entries(selected).map(([k, v]) => `| ${k} | ${v} |\n`).join(''));
-          NODE
+          selector="$PWD/scripts/select-ci-suites.py"
+          if [ "$PR_CHECKOUT" = success ]; then cd selection-pr; fi
+          python3 "$selector" --event "$EVENT" --force-full "$FORCE_FULL" --checkout-outcome "$PR_CHECKOUT"

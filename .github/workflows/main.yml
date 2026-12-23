@@ -78,10 +78,10 @@ jobs:
     name: Verify selected Java modules (JDK 25)
     runs-on: ubuntu-latest
     needs: [detect-changes]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java_build == 'true' }}
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (needs.detect-changes.outputs.java_build == 'true' || needs.detect-changes.outputs.python == 'true') }}
     env:
       JAVA_MODULES: ${{ needs.detect-changes.outputs.java_modules }}
-      BUILD_SERVER_JAR: ${{ needs.detect-changes.outputs.java }}
+      BUILD_SERVER_JAR: ${{ needs.detect-changes.outputs.java == 'true' || needs.detect-changes.outputs.python == 'true' }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -114,18 +114,20 @@ jobs:
         with:
           disabled: ${{ vars.MAVEN_CACHE_DISABLED }}
 
-      # Also builds ojp-server when Java integration suites run, so the image
-      # job reuses this JAR instead of resolving the reactor a second time.
+      # Java image and Python integration jobs use the same server JAR.
       - name: Install selected reactor and dependencies
+        shell: bash
         run: |
-          test -n "$JAVA_MODULES"
           build_modules="$JAVA_MODULES"
-          if [ "$BUILD_SERVER_JAR" = "true" ]; then
-            build_modules="$build_modules,ojp-server"
+          if [ "$BUILD_SERVER_JAR" = "true" ] && [[ ",$build_modules," != *,ojp-server,* ]]; then
+            build_modules="${build_modules:+$build_modules,}ojp-server"
           fi
-          bash scripts/mvn-with-rate-limit-retry.sh clean install -pl "$build_modules" -am -DskipTests -Dgpg.skip=true
+          test -n "$build_modules"
+          bash scripts/mvn-with-rate-limit-retry.sh clean install -pl "$build_modules" -am \
+            -DskipTests -Dgpg.skip=true | tee "$RUNNER_TEMP/ojp-java-build.log"
 
       - name: Verify selected modules only
+        if: needs.detect-changes.outputs.java_build == 'true'
         run: bash scripts/mvn-with-rate-limit-retry.sh verify -pl "$JAVA_MODULES" -Dgpg.skip=true
 
       - name: Upload OJP Server JAR
@@ -140,6 +142,14 @@ jobs:
           overwrite: true
           retention-days: 1
           if-no-files-found: error
+
+      - name: Preserve failed reactor build log
+        if: failure()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-java-build-failure-log
+          path: ${{ runner.temp }}/ojp-java-build.log
+          retention-days: 7
 
   # ===========================================================================
   # JOB 0: Resolve OJP image tag
@@ -179,13 +189,66 @@ jobs:
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "ojp_image=rrobetti/ojp:${VERSION}" >> $GITHUB_OUTPUT
 
+  # Resolve server drivers once for the Java images and Python jobs.
+  prepare-server-drivers:
+    name: Provision shared OJP Server JDBC drivers
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && (needs.detect-changes.outputs.java == 'true' || needs.detect-changes.outputs.python == 'true') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Restore versioned JDBC drivers
+        id: drivers-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ojp-server-drivers
+          key: ojp-server-drivers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pom.xml', 'scripts/odbc-jdbc-drivers/pom.xml') }}
+
+      - uses: actions/setup-java@v5
+        if: steps.drivers-cache.outputs.cache-hit != 'true'
+        with:
+          java-version: 25
+          distribution: temurin
+
+      - *setup-maven-mirror-trusted
+      - *setup-maven-mirror-direct
+
+      - name: Resolve JDBC drivers from the Maven profiles
+        if: steps.drivers-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          bash scripts/provision-ci-server-drivers.sh "$RUNNER_TEMP/ojp-server-drivers" \
+            |& tee "$RUNNER_TEMP/ojp-driver-provisioning.log"
+
+      - name: Validate the provisioned drivers
+        run: bash scripts/provision-ci-server-drivers.sh "$RUNNER_TEMP/ojp-server-drivers" --check
+
+      - name: Publish shared JDBC drivers
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-server-drivers
+          path: ${{ runner.temp }}/ojp-server-drivers
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Preserve failed driver provisioning log
+        if: failure()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ojp-driver-provisioning-failure-log
+          path: ${{ runner.temp }}/ojp-driver-provisioning.log
+          retention-days: 7
+
   # Build once, then distribute the image to every Java integration matrix.
   # Public GHCR base mirrors allow fork PRs to build without registry credentials.
   build-ojp-image:
     name: Build shared OJP Server image
     runs-on: ubuntu-latest
-    needs: [detect-changes, java-verify, resolve-version]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.java-verify.result == 'success' && needs.resolve-version.result == 'success' }}
+    needs: [detect-changes, java-verify, resolve-version, prepare-server-drivers]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.java == 'true' && needs.java-verify.result == 'success' && needs.resolve-version.result == 'success' && needs.prepare-server-drivers.result == 'success' }}
     steps:
       - name: Git checkout
         uses: actions/checkout@v5
@@ -195,12 +258,9 @@ jobs:
         with:
           java-version: 25
           distribution: temurin
-          cache: maven
 
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
-
-      - name: Download OJP Server JAR
+      - &download-server-jar
+        name: Download OJP Server JAR
         uses: actions/download-artifact@v4.3.0
         with:
           name: ojp-server-jar
@@ -214,19 +274,17 @@ jobs:
           timeout 150s python3 scripts/test-server-artifact.py \
               "ojp-server/target/ojp-server-${OJP_VERSION}.jar"
 
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
+      - &download-server-drivers
+        name: Download shared server JDBC drivers
+        uses: actions/download-artifact@v4.3.0
         with:
-          path: ojp-server/ojp-libs
-          key: jdbc-drivers-image-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
+          name: ojp-server-drivers
+          path: ${{ runner.temp }}/ojp-server-drivers
 
-      - name: Download JDBC drivers for all Java integration suites
+      - name: Stage JDBC drivers for both server images
         run: |
-          bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
-          for database in db2 oracle sqlserver; do
-            bash scripts/mvn-with-rate-limit-retry.sh -f scripts/odbc-jdbc-drivers/pom.xml \
-              "-Dodbc.database=$database" -Dodbc.drivers.directory="$PWD/ojp-server/ojp-libs" process-resources
-          done
+          mkdir -p ojp-server/ojp-libs
+          cp "$RUNNER_TEMP"/ojp-server-drivers/*/*.jar ojp-server/ojp-libs/
 
       - name: Log in to GHCR
         uses: docker/login-action@v3.5.0
@@ -335,10 +393,22 @@ jobs:
         with:
           java-version: 25
           distribution: temurin
-          cache: maven
 
       - *setup-maven-mirror-trusted
       - *setup-maven-mirror-direct
+
+      - name: Cache JDBC producer Maven dependencies
+        uses: actions/cache@v4
+        env:
+          CACHE_PREFIX: jdbc-producer-maven-v1-${{ runner.os }}-${{ runner.arch }}-jdk-${{ matrix.java-version }}-${{ env.MAVEN_CACHE_USER != '' && 'mirror' || 'central' }}
+        with:
+          path: ~/.m2/repository
+          key: ${{ env.CACHE_PREFIX }}-${{ hashFiles('**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd') }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}-
+
+      - name: Discard historical OJP artifacts from the dependency cache
+        run: rm -rf "$HOME/.m2/repository/org/openjproxy"
 
       - name: Install JDBC reactor dependencies
         run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-grpc-commons,ojp-testcontainers -am -DskipTests -Dgpg.skip=true
@@ -352,19 +422,30 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
+          overwrite-settings: 'false'
 
       - name: Build JDBC driver and test classes
         run: bash scripts/mvn-with-rate-limit-retry.sh clean install -pl ojp-jdbc-driver -am -DskipTests -Dgpg.skip=true
 
-      - name: Package shared build
+      - name: Prepare and verify Surefire runtime
         run: |
-          tar -czf "$RUNNER_TEMP/ojp-jdbc-build.tar.gz" \
-            -C "$HOME/.m2" repository/org/openjproxy \
-            -C "$GITHUB_WORKSPACE" ojp-jdbc-driver/target
+          mvn --batch-mode --no-transfer-progress surefire:test -pl ojp-jdbc-driver \
+            -Dtest=DriverConnectUrlTest -Dsurefire.failIfNoSpecifiedTests=true -Dgpg.skip=true
+          python3 scripts/check-surefire-execution.py ojp-jdbc-driver/target/surefire-reports DriverConnectUrlTest
+
+      - name: Package shared build and its offline Maven dependencies
+        run: |
+          python3 scripts/package-jdbc-build.py "$HOME/.m2/repository" "$HOME/.m2/settings.xml" \
+            "$RUNNER_TEMP/ojp-jdbc-build.tar.gz" "$GITHUB_SHA"
+
+      - name: Remove reactor artifacts and failed transfers before saving the cache
+        if: always()
+        run: |
+          repository="$HOME/.m2/repository"
+          if [ -d "$repository" ]; then
+            rm -rf "$repository/org/openjproxy"
+            find "$repository" -type f \( -name '*.lastUpdated' -o -name '*.part' -o -name '*.part.lock' \) -delete
+          fi
 
       - name: Upload shared build
         uses: actions/upload-artifact@v4.6.2
@@ -372,6 +453,7 @@ jobs:
           name: ojp-jdbc-build-java-${{ matrix.java-version }}
           path: ${{ runner.temp }}/ojp-jdbc-build.tar.gz
           retention-days: 1
+          compression-level: 0
           if-no-files-found: error
 
   # ===========================================================================
@@ -410,10 +492,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         if: matrix.image-variant == 'slim'
@@ -457,10 +535,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -483,9 +557,12 @@ jobs:
           -DenableServerPriorityTests=${{ matrix.java-version == 25 }}
 
       - name: Verify JDBC H2 L9 XA coverage
-        run: >-
-          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true
-          -DenableH2Tests=true -Dtest=H2XAIntegrationTest
+        run: |
+          reports=ojp-jdbc-driver/target/surefire-reports
+          rm -f "$reports"/TEST-*.H2XAIntegrationTest.xml
+          mvn surefire:test -pl ojp-jdbc-driver -Dgpg.skip=true \
+            -DenableH2Tests=true -Dtest=H2XAIntegrationTest -Dsurefire.failIfNoSpecifiedTests=true
+          python3 scripts/check-surefire-execution.py "$reports" H2XAIntegrationTest
 
       - name: Show ojp-server.log
         if: always()  # ensures it runs even if previous steps fail
@@ -685,8 +762,8 @@ jobs:
   python-h2-l1:
     name: Python DB-API Tests against H2
     runs-on: ubuntu-latest
-    needs: [detect-changes]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' }}
+    needs: [detect-changes, java-verify, prepare-server-drivers]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.java-verify.result == 'success' && needs.prepare-server-drivers.result == 'success' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -700,27 +777,19 @@ jobs:
         with:
           java-version: '25'
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Build OJP server
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+      - *download-server-jar
+      - *download-server-drivers
 
-      - name: Restore JDBC driver cache
-        uses: actions/cache@v4
-        with:
-          path: ojp-libs
-          key: jdbc-drivers-${{ hashFiles('ojp-server/download-drivers.sh', 'scripts/odbc-jdbc-drivers/pom.xml', 'pom.xml') }}
-
-      - name: Download JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
+      - name: Stage JDBC drivers for Python integration tests
+        run: |
+          mkdir -p ojp-libs
+          cp "$RUNNER_TEMP"/ojp-server-drivers/common/*.jar ojp-libs/
 
       - name: Install Python client
         working-directory: ojp-client-python-dbapi
@@ -955,8 +1024,8 @@ jobs:
   python-postgres-test:
     name: Python DB-API Tests against PostgreSQL
     runs-on: ubuntu-latest
-    needs: [detect-changes, h2-integration-gate]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.h2-integration-gate.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, java-verify, prepare-server-drivers]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.h2-integration-gate.result == 'success' && needs.java-verify.result == 'success' && needs.prepare-server-drivers.result == 'success' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -970,10 +1039,6 @@ jobs:
         with:
           java-version: '25'
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -990,11 +1055,13 @@ jobs:
           timeout 90 bash -c \
             'until docker exec ojp-python-postgres pg_isready -U testuser -d defaultdb; do sleep 2; done'
 
-      - name: Build OJP server
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+      - *download-server-jar
+      - *download-server-drivers
 
-      - name: Download JDBC drivers
-        run: bash ojp-server/download-drivers.sh ./ojp-libs
+      - name: Stage JDBC drivers for Python integration tests
+        run: |
+          mkdir -p ojp-libs
+          cp "$RUNNER_TEMP"/ojp-server-drivers/common/*.jar ojp-libs/
 
       - name: Install Python client
         working-directory: ojp-client-python-dbapi
@@ -1254,8 +1321,8 @@ jobs:
   python-database-test:
     name: Python DB-API Tests against ${{ matrix.database }}
     runs-on: ubuntu-latest
-    needs: [detect-changes, h2-integration-gate]
-    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.h2-integration-gate.result == 'success' }}
+    needs: [detect-changes, h2-integration-gate, java-verify, prepare-server-drivers]
+    if: ${{ !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.python == 'true' && needs.h2-integration-gate.result == 'success' && needs.java-verify.result == 'success' && needs.prepare-server-drivers.result == 'success' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -1306,28 +1373,24 @@ jobs:
         with:
           java-version: '25'
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Build OJP server
-        run: mvn clean install -pl ojp-server -am -DskipTests -Dgpg.skip=true
+      - *download-server-jar
+      - *download-server-drivers
 
-      - name: Download JDBC drivers
+      - name: Stage JDBC drivers for Python integration tests
         env:
           DATABASE: ${{ matrix.database }}
         run: |
-          bash ojp-server/download-drivers.sh ./ojp-libs
+          mkdir -p ojp-libs
+          cp "$RUNNER_TEMP"/ojp-server-drivers/common/*.jar ojp-libs/
           case "$DATABASE" in
             oracle|sqlserver|db2)
-              ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
-                "-Dodbc.database=$DATABASE" -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+              cp "$RUNNER_TEMP"/ojp-server-drivers/"$DATABASE"/*.jar ojp-libs/
               ;;
           esac
 
@@ -1609,10 +1672,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -1676,10 +1735,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -1805,10 +1860,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -1838,10 +1889,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -1932,10 +1979,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -1965,10 +2008,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -2033,10 +2072,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -2066,10 +2101,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -2200,10 +2231,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -2233,10 +2260,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -2650,10 +2673,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3062,10 +3081,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3563,10 +3578,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3604,10 +3615,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -3669,10 +3676,6 @@ jobs:
         with:
           java-version: 25
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server Docker image
         uses: actions/download-artifact@v4.3.0
@@ -3702,10 +3705,6 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Restore shared JDBC build
         uses: ./.github/actions/restore-jdbc-build
@@ -4024,10 +4023,6 @@ jobs:
         with:
           java-version: 25
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Start PostgreSQL with XA support
         run: |
@@ -4190,10 +4185,6 @@ jobs:
         with:
           java-version: 25
           distribution: temurin
-          cache: maven
-
-      - *setup-maven-mirror-trusted
-      - *setup-maven-mirror-direct
 
       - name: Download OJP Server image
         uses: actions/download-artifact@v4.3.0
@@ -4418,6 +4409,7 @@ jobs:
     needs:
       - detect-changes
       - java-verify
+      - prepare-server-drivers
       - resolve-version
       - build-ojp-image
       - build-jdbc
@@ -4456,8 +4448,16 @@ jobs:
           const needs = JSON.parse(process.env.JOB_RESULTS);
           const selected = JSON.parse(process.env.SELECTED);
           let failed = false;
+          const either = (first, second) => [first, second].every(value => ['true', 'false'].includes(value))
+            ? String(first === 'true' || second === 'true') : undefined;
+          const gates = {
+            ...selected,
+            server_build: either(selected.java_build, selected.python),
+            server_drivers: either(selected.java, selected.python),
+          };
           const suites = {
-            'java-verify': 'java_build',
+            'java-verify': 'server_build',
+            'prepare-server-drivers': 'server_drivers',
             'resolve-version': 'java',
             'build-ojp-image': 'java',
             'build-jdbc': 'java',
@@ -4485,10 +4485,16 @@ jobs:
             'cpp-odbc-other-databases': 'cpp',
             'notify-integration': 'framework'
           };
+          for (const job of [...Object.keys(suites), 'detect-changes', 'h2-integration-gate']) {
+            if (!needs[job]) {
+              console.error(`Missing required result for ${job}`);
+              failed = true;
+            }
+          }
           for (const [job, details] of Object.entries(needs)) {
             let expected = 'true';
             if (job in suites) {
-              expected = selected[suites[job]];
+              expected = gates[suites[job]];
             }
             if (job === 'notify-integration' &&
                 !['push', 'workflow_dispatch'].includes(process.env.EVENT_NAME)) {

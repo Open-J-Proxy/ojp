@@ -470,7 +470,7 @@ jobs:
             sqlserver) pattern='integration\.(sqlServer|multinode)' ;;
           esac
           npx jest --runInBand "$pattern" --json --outputFile="$RUNNER_TEMP/node-integration.json"
-          node -e "const r=require(process.argv[1]); if (r.numFailedTests > 0 || r.numFailedTestSuites > 0 || r.numRuntimeErrorTestSuites > 0) process.exit(1)" "$RUNNER_TEMP/node-integration.json"
+          node -e "const r=require(process.argv[1]); if (!(r.numPassedTests > 0) || r.numFailedTests > 0 || r.numFailedTestSuites > 0 || r.numRuntimeErrorTestSuites > 0) process.exit(1)" "$RUNNER_TEMP/node-integration.json"
 
       - name: Run TypeORM adapter integration suites
         if: needs.detect-changes.outputs.node_typeorm == 'true' && (matrix.database == 'postgres' || matrix.database == 'sqlserver')
@@ -486,7 +486,7 @@ jobs:
             pattern='integration\.mssql\.test\.ts$'
           fi
           npx jest --runInBand "$pattern" --json --outputFile="$RUNNER_TEMP/typeorm-integration.json"
-          node -e "const r=require(process.argv[1]); if (r.numFailedTests > 0 || r.numFailedTestSuites > 0 || r.numRuntimeErrorTestSuites > 0) process.exit(1)" "$RUNNER_TEMP/typeorm-integration.json"
+          node -e "const r=require(process.argv[1]); if (!(r.numPassedTests > 0) || r.numFailedTests > 0 || r.numFailedTestSuites > 0 || r.numRuntimeErrorTestSuites > 0) process.exit(1)" "$RUNNER_TEMP/typeorm-integration.json"
 
       - name: Show logs and clean up test containers
         if: always() && env.NODE_TEST_PREFIX != ''
@@ -495,3 +495,34 @@ jobs:
             docker logs "$name" 2>&1 || true
             docker rm -f "$name" || true
           done
+
+  node-ci-result:
+    name: Node CI Result
+    runs-on: ubuntu-latest
+    if: ${{ always() }}
+    needs: [detect-changes, h2-integration, oracle-integration, db2-integration, cockroachdb-integration, integration]
+    steps:
+      - name: Verify selected suite results
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const results = JSON.parse(process.env.JOB_RESULTS);
+          const detection = results['detect-changes'];
+          const {node, node_typeorm: typeorm} = detection.outputs || {};
+          let failed = detection.result !== 'success' ||
+            ![node, typeorm].every(value => ['true', 'false'].includes(value));
+          const required = {
+            'h2-integration': node === 'true' || typeorm === 'true',
+            'oracle-integration': node === 'true',
+            'db2-integration': node === 'true',
+            'cockroachdb-integration': node === 'true',
+            integration: node === 'true' || typeorm === 'true',
+          };
+          for (const [job, selected] of Object.entries(required)) {
+            const result = results[job]?.result;
+            console.log(`${job}: selected=${selected}, result=${result}`);
+            failed ||= selected ? result !== 'success' : !['skipped', 'success'].includes(result);
+          }
+          if (failed) process.exit(1);
+          NODE

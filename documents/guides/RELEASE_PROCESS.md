@@ -23,6 +23,7 @@ the manual steps still required when the automated workflow cannot be used.
 3. [Automated Release (GitHub Workflow)](#automated-release-github-workflow)
    - [How to Trigger](#how-to-trigger)
    - [What the Workflow Does](#what-the-workflow-does)
+   - [How Automated Deployments Work](#how-automated-deployments-work)
    - [Version Scheme](#version-scheme)
    - [Dry Run Mode](#dry-run-mode)
 4. [Manual Release Process](#manual-release-process)
@@ -262,6 +263,43 @@ All Maven commands in the release job use the committed Maven Wrapper (`./mvnw`)
 pinned to Maven 3.9.16, with Java 25. If Central deployment fails, the workflow
 prints the Maven version and lists `target/central-publishing/central-bundle.zip`
 when present. Check for versioned POMs and stray artifact-level metadata in that list.
+
+### How Automated Deployments Work
+
+An automated release is a small sequence of safe steps:
+
+1. The workflow checks that Git writes are allowed and chooses the release version.
+2. It builds and tests the code, creates the versioned artifacts, and publishes
+   Maven Central, Docker Hub, npm, and/or ODBC only after the earlier checks pass.
+3. It creates the release tag and GitHub Release.
+4. Only after every selected deployment has succeeded, it advances the committed
+   development version and pushes that update.
+
+When no release version is supplied, the workflow removes a trailing
+`-SNAPSHOT` from the committed version. The version is then released normally,
+and the next development version is committed only after success. A supplied
+release version is temporary: it is used only for the artifacts and Git tag,
+without changing or advancing source versions.
+
+The release tag also protects the source tree. Automatic releases tag the
+tested release source. Manual version overrides tag the original source tree,
+so a temporary version never becomes a committed source change. Before the
+final development-version update, the workflow checks that the release branch
+has not moved. If it moved or a later deployment failed, published artifacts
+and tags are not removed or rewritten; a maintainer must review and reconcile
+the remaining state manually.
+
+**Every new automated deployment must follow these rules:**
+
+- Validate and build it before publication.
+- Publish it only after the complete release has been authorized and all
+  required earlier gates pass.
+- Treat release versions and package versions as immutable.
+- Advance source or package development versions only after the deployment
+  succeeds.
+- Check that the release branch still points to the original release commit
+  before committing development-version changes.
+- Fail safely instead of rewriting published artifacts, tags, or source history.
 
 #### Git tagging strategy
 

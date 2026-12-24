@@ -1,0 +1,4 @@
+FROM alpine:3.21
+
+RUN addgroup -S ojp && adduser -S ojp -G ojp && \
+    test "$(id -u ojp)" = 100 && test "$(id -g ojp)" = 101

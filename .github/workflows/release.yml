@@ -78,6 +78,8 @@
 #   to Maven Central; Docker Hub publishing and the remaining release steps still run.
 #   Check "Include ODBC release" to call the separate ODBC release workflow with
 #   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
+#   Check "Build Docker images with the experimental Slim JRE Maven plugin" to
+#   use the opt-in plugin path instead of the default Dockerfile build.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #
@@ -100,6 +102,11 @@ on:
         type: boolean
       include_odbc:
         description: 'Also publish ODBC binaries for the same release version'
+        required: false
+        default: 'false'
+        type: boolean
+      use_slim_jre_plugin:
+        description: 'Build Docker images with the experimental Slim JRE Maven plugin'
         required: false
         default: 'false'
         type: boolean
@@ -435,12 +442,51 @@ jobs:
         run: timeout 240s bash ojp-server/download-drivers.sh ./ojp-server/ojp-libs
 
       - name: Build release Docker images
+        if: ${{ inputs.use_slim_jre_plugin == false }}
         timeout-minutes: 15
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.release }}
         run: |
           timeout 840s docker build --target slim -t "rrobetti/ojp:${RELEASE_VERSION}" ojp-server/
           timeout 840s docker build --target full -t "rrobetti/ojp:${RELEASE_VERSION}-full" ojp-server/
+
+      - name: Install reactor artifacts for plugin image build
+        if: ${{ inputs.use_slim_jre_plugin == true }}
+        run: |
+          ./mvnw --batch-mode install -pl ojp-server,ojp-jdbc-driver -am \
+              -DskipTests -Dgpg.skip=true --no-transfer-progress
+
+      - name: Build release images with Slim JRE Maven plugin
+        if: ${{ inputs.use_slim_jre_plugin == true }}
+        timeout-minutes: 20
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          JDK_IMAGE="eclipse-temurin@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78"
+          JMODS_URL="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jmods_x64_alpine-linux_hotspot_25.0.5.1_2.tar.gz"
+          mkdir -p "$RUNNER_TEMP/ojp-jmods"
+          curl --fail --location --retry 3 "$JMODS_URL" -o "$RUNNER_TEMP/ojp-jmods.tar.gz"
+          echo "607358b33b3c52aa4b73194c590ecf1481a2148ddd1f5bc643f70310db7777d0  $RUNNER_TEMP/ojp-jmods.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/ojp-jmods.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ojp-jmods"
+          docker build -f ojp-server/Dockerfile.image-base -t ojp-image-base:local ojp-server/
+          docker build -t ojp-image-builder:local - <<EOF
+          FROM $JDK_IMAGE
+          RUN apk add --no-cache maven docker-cli
+          EOF
+          docker run --rm \
+            --user "$(id -u):$(stat -c %g /var/run/docker.sock)" \
+            -e HOME=/home/builder -e MAVEN_OPTS=-Duser.home=/home/builder \
+            -v "$GITHUB_WORKSPACE:/work" -v "$HOME/.m2:/home/builder/.m2" \
+            -v "$RUNNER_TEMP/ojp-jmods:/opt/java/openjdk/jmods:ro" \
+            -v /var/run/docker.sock:/var/run/docker.sock -w /work \
+            ojp-image-builder:local \
+            mvn -ntp -f ojp-server/pom.xml -Pslim-jre-image \
+              -Dojp.image.repository=rrobetti/ojp -Dojp.image.tag="$RELEASE_VERSION" \
+              org.openjproxy:slim-jre-maven-plugin:0.0.5:buildTar
+          docker load -i ojp-server/target/slim-jre-images/slim.tar
+          docker load -i ojp-server/target/slim-jre-images/full.tar
 
       - name: Verify executable server artifacts before publishing
         timeout-minutes: 3
@@ -454,10 +500,24 @@ jobs:
         timeout-minutes: 10
         env:
           RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+          JDK_IMAGE: ${{ inputs.use_slim_jre_plugin && 'eclipse-temurin@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78' || 'eclipse-temurin:25-jdk-alpine' }}
         run: |
           python3 scripts/test-image-variants.py \
             "rrobetti/ojp:${RELEASE_VERSION}" "rrobetti/ojp:${RELEASE_VERSION}-full" \
-            eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${RELEASE_VERSION}.jar"
+            "$JDK_IMAGE" "ojp-server/target/ojp-server-${RELEASE_VERSION}.jar"
+
+      - name: Test plugin images with H2
+        if: ${{ inputs.use_slim_jre_plugin == true }}
+        timeout-minutes: 10
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          set -euo pipefail
+          for suffix in "" "-full"; do
+            OJP_IMAGE="rrobetti/ojp:${RELEASE_VERSION}${suffix}" \
+              ./mvnw --batch-mode -pl ojp-jdbc-driver \
+              -Dtest=H2OjpContainerIntegrationTest test --no-transfer-progress
+          done
 
       # -----------------------------------------------------------------------
       # 8. Deploy only after both JAR and Docker startup checks succeed.

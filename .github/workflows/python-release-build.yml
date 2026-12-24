@@ -4,8 +4,9 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Exact Python distribution version
-        required: true
+        description: Optional expected Python version; defaults to pyproject.toml
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -24,11 +25,12 @@ jobs:
       - name: Install build tools
         run: python -m pip install build twine
       - name: Validate version
+        id: version
         working-directory: ojp-client-python-dbapi
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          python - <<'PY'
+          python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           import tomllib
           from packaging.version import Version
@@ -36,8 +38,11 @@ jobs:
           expected = os.environ["RELEASE_VERSION"]
           with open("pyproject.toml", "rb") as f:
               actual = tomllib.load(f)["project"]["version"]
-          if actual != expected or str(Version(actual)) != actual:
-              raise SystemExit(f"Release version {expected!r} must exactly match the canonical PEP 440 project version {actual!r}")
+          if str(Version(actual)) != actual:
+              raise SystemExit(f"Project version {actual!r} must be canonical PEP 440")
+          if expected and actual != expected:
+              raise SystemExit(f"Release version {expected!r} must exactly match the project version {actual!r}")
+          print(f"version={actual}")
           PY
       - name: Check generated bindings
         working-directory: ojp-client-python-dbapi
@@ -66,7 +71,7 @@ jobs:
           PY
       - name: Install and test each distribution outside the checkout
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/python-tests"

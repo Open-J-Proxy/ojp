@@ -109,7 +109,7 @@ on:
         default: ''
         type: string
       include_python:
-        description: 'Also publish the matching Python distribution to PyPI'
+        description: 'Also publish the Python distribution version from pyproject.toml to PyPI'
         required: false
         default: 'false'
         type: boolean
@@ -418,17 +418,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Python release version
-        if: ${{ inputs.include_python }}
-        env:
-          PLANNED_VERSION: ${{ needs.plan-odbc.outputs.version }}
-          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
-        run: |
-          if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
-            echo "::error::Python and Maven release versions differ; nothing will be published."
-            exit 1
-          fi
-
       # -----------------------------------------------------------------------
       # 6. Set release version in all pom.xml files
       # -----------------------------------------------------------------------
@@ -696,8 +685,6 @@ jobs:
     needs: plan-odbc
     if: ${{ inputs.include_python }}
     uses: ./.github/workflows/python-release-build.yml
-    with:
-      version: ${{ needs.plan-odbc.outputs.version }}
     permissions:
       contents: read
 

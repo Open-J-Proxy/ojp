@@ -38,12 +38,10 @@ top-level workflow, not in the reusable workflow.
 ## Release
 
 Set `[project].version` in `pyproject.toml` to the intended canonical PEP 440
-version and merge that change into `main` first. The input must match it
-exactly; the workflow never rewrites version metadata. Registry versions are
-immutable, so use a new version for each upload. For an integrated release,
-the Python version must also exactly match the Maven release version; e.g.
-Maven-only qualifiers that are not canonical PEP 440 cannot be used. Keep
-Python releases independent when the version schemes differ.
+version and merge that change into `main` first. The standalone input must
+match it exactly; the workflow never rewrites version metadata. Registry
+versions are immutable, so use a new version for each upload. Python and Maven
+versions are independent, including in an integrated release.
 
 In **Actions → Release Python client**, select `main`, enter the version and
 leave **dry_run** enabled to build and verify without publishing. For a test
@@ -54,11 +52,13 @@ normal PyPI index). For production, explicitly select `pypi`, disable
 and only from `Open-J-Proxy/ojp`'s `main`; dry runs can use other refs.
 
 Alternatively, in **Release to Maven Central & Docker Hub**, explicitly select
-**Include Python**. The default is off. A main release dry run still builds
-and verifies Python but never publishes it. A real release publishes Python to
+**Include Python**. The default is off. The build reads the Python version
+from `pyproject.toml` at the selected ref, independently of the Maven/ODBC
+release version. A main release dry run still builds and verifies Python but
+never publishes it. A real release publishes Python to
 PyPI only after the main release succeeds and the `pypi` environment is
-approved. A Python build/version mismatch stops the main release before it
-publishes. If PyPI publication later fails or is rejected, Maven/Docker may
+approved. A Python build or validation failure stops the main release before
+it publishes. If PyPI publication later fails or is rejected, Maven/Docker may
 already have been released; investigate and use the standalone workflow for
 the same version if it has not already been uploaded. GitHub artifacts expire
 after seven days; a standalone retry rebuilds and tests from the selected ref.

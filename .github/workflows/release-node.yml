@@ -31,6 +31,8 @@ jobs:
   authorize:
     name: Authorize Node release
     runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.caller.outputs.environment }}
     steps:
       - name: Restrict releases to the release owner and supported branches
         env:
@@ -41,12 +43,21 @@ jobs:
             echo "::error::Node releases must be run by the release owner from main or an lts branch."
             exit 1
           fi
+      - name: Identify main release workflow
+        id: caller
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "Open-J-Proxy/ojp/.github/workflows/release.yml@$GITHUB_REF" ]]; then
+            echo "environment=release-publish" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=release" >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     name: Build and test npm packages
     needs: authorize
     runs-on: ubuntu-latest
-    environment: release
+    # The main release already passed review; keep an environment for npm OIDC.
+    environment: ${{ needs.authorize.outputs.environment }}
     permissions:
       contents: read
       id-token: write

@@ -55,13 +55,18 @@ source directories. A dry run performs all these checks but never publishes.
 3. In **each** package's npm settings, add GitHub Actions trusted publishers for
    organization `Open-J-Proxy`, repository `ojp`, and workflow filenames
    `release-node.yml` (standalone) and `release.yml` (main release). Set the
-   environment to `release` and allow direct `npm publish`. npm checks the
-   caller workflow filename for reusable workflows. Configure both entries if
+   standalone publisher's environment to `release` and the main release
+   publisher's environment to `release-publish`, and allow direct `npm publish`.
+   npm checks the caller workflow filename for reusable workflows. Configure both entries if
    both release routes are needed; complete a publish within npm's trusted
    publisher validation period.
 4. Configure the GitHub `release` environment with required reviewers and
-   branch restrictions for `main` and permitted `lts/*` branches. No npm
-   publishing token is needed in GitHub; the workflow uses OIDC and runs only
+   branch restrictions for `main` and permitted `lts/*` branches. Configure
+   `release-publish` with the same branch restrictions but **no required
+   reviewers**: the main release has already been approved before calling Node.
+   When upgrading an existing setup, change only the `release.yml` npm trusted
+   publisher's environment from `release` to `release-publish` for both packages.
+   No npm publishing token is needed in GitHub; the workflow uses OIDC and runs only
    for the release owner. Review npm's
    [trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/)
    and restrict token publishing after verifying the setup.
@@ -79,10 +84,13 @@ source directories. A dry run performs all these checks but never publishes.
    commit the changes and pass CI. npm versions are immutable.
 2. Run **Release Node client** from `main` or an `lts/*` branch with **Dry
    run** selected. Alternatively select **Include Node client release** and
-   **Dry run** in the main release workflow. The `release` environment requires
-   approval before the Node workflow starts building, including for dry runs.
-3. Once checks pass, run again without dry run. The same environment approval
-   happens before the build; the contract is published first, followed by the
+   **Dry run** in the main release workflow. Standalone runs require `release`
+   environment approval before building, including for dry runs. Integrated
+   runs reuse the main release's approval and build in `release-publish` without
+   another review.
+3. Once checks pass, run again without dry run. Standalone runs still require
+   approval; integrated runs require only the main release approval.
+   The contract is published first, followed by the
    driver after all checks pass.
    If the exact contract version already exists, its protocol files and
    recorded hash must match before it is reused. Prereleases use `next`;

@@ -57,6 +57,14 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
+Approve the `release` environment once as `rrobetti`. Maven Central and Docker
+publish in that approved job; selected ODBC and Node child workflows run only
+after it succeeds and do not request another review. Standalone ODBC and Node
+releases retain their own approval gates. Integrated Node releases use the
+unprotected `release-publish` environment for npm OIDC; configure it and update
+both packages' main-release trusted publishers as described in
+[Releasing the Node client](../../ojp-node-driver/RELEASING.md#one-time-registry-setup).
+
 ODBC releases use the same version as the server and JDBC driver and are
 published to the separate
 [ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).

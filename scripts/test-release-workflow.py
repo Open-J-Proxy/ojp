@@ -26,6 +26,51 @@ def step_script(name):
     )
 
 
+class ReleaseApprovalTest(unittest.TestCase):
+    def test_node_reuses_only_the_main_release_approval(self):
+        workflow = (ROOT / ".github/workflows/release-node.yml").read_text()
+        script = textwrap.dedent(workflow.split("        id: caller\n        run: |\n", 1)[1]
+                                 .split("\n  build:", 1)[0])
+        cases = (
+            ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release.yml", "refs/heads/main", "release-publish"),
+            ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release.yml", "refs/heads/lts/1.0", "release-publish"),
+            ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release-node.yml", "refs/heads/main", "release"),
+            ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release-node.yml", "refs/heads/lts/1.0", "release"),
+            ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/other.yml", "refs/heads/main", "release"),
+            ("workflow_dispatch", "other/ojp/.github/workflows/release.yml", "refs/heads/main", "release"),
+            ("push", "Open-J-Proxy/ojp/.github/workflows/release.yml", "refs/heads/main", "release"),
+        )
+        for event, caller, ref, environment in cases:
+            with self.subTest(event=event, caller=caller, ref=ref), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = os.environ | {
+                    "GITHUB_EVENT_NAME": event, "GITHUB_WORKFLOW_REF": f"{caller}@{ref}",
+                    "GITHUB_REF": ref, "GITHUB_OUTPUT": str(output),
+                }
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+                self.assertEqual(output.read_text(), f"environment={environment}\n")
+
+        self.assertIn("environment: ${{ steps.caller.outputs.environment }}", workflow)
+        build = workflow.split("\n  build:\n", 1)[1].split("\n  advance-versions:", 1)[0]
+        self.assertIn("needs: authorize", build)
+        self.assertIn("environment: ${{ needs.authorize.outputs.environment }}", build)
+        self.assertIn("id-token: write", build)
+
+    def test_children_wait_for_the_approved_parent(self):
+        parent = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
+        self.assertIn("environment: release", parent)
+        self.assertIn("- name: Deploy to Maven Central", parent)
+        self.assertIn("- name: Push tested Docker image", parent)
+        node = WORKFLOW.split("\n  release-node:\n", 1)[1].split("\n  release-odbc:", 1)[0]
+        self.assertIn("needs: release", node)
+        odbc = WORKFLOW.split("\n  release-odbc:\n", 1)[1].split("\n  advance-development:", 1)[0]
+        self.assertIn("needs: [plan-odbc, release]", odbc)
+        workflow = (ROOT / ".github/workflows/release-odbc.yml").read_text()
+        approval = workflow.split("\n  approval:\n", 1)[1].split("\n  plan:", 1)[0]
+        self.assertIn("needs.authorize.outputs.trusted_caller != 'true'", approval)
+        self.assertIn("environment: release", approval)
+
+
 class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

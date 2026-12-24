@@ -18,6 +18,11 @@ class H2L1IntegrationTest < Minitest::Test
     assert_equal 0, dbh.do("CREATE TABLE #{table} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL)")
 
     assert_equal 1, dbh.do("INSERT INTO #{table} (id, name) VALUES (?, ?)", 1, "before")
+    dbh.execute("SELECT id AS item_id, name FROM #{table}") do |statement|
+      assert_equal "ITEM_ID", statement.column_info[0][:name]
+      assert_equal false, statement.column_info[0][:nullable]
+      assert_operator statement.column_info[0][:precision], :>, 0
+    end
     assert_equal [1, "before"], query_one(dbh, "SELECT id, name FROM #{table} WHERE id = ?", 1)
     assert_equal 1, dbh.do("UPDATE #{table} SET name = ? WHERE id = ?", "after", 1)
     assert_equal [1, "after"], query_one(dbh, "SELECT id, name FROM #{table} WHERE id = ?", 1)

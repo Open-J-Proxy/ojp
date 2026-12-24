@@ -3546,6 +3546,22 @@ SQLRETURN close_result_set(ConnectionHandle* connection, const std::string& resu
     return fail(statement, "OJP resource close retries were exhausted", "08S01");
 }
 
+void capture_column_metadata(StatementHandle* statement, const OpQueryResultProto& query) {
+    if (query.column_metadata_size() != query.labels_size() || query.labels_size() == 0) {
+        return;
+    }
+    std::vector<ColumnMetadata> metadata;
+    for (const auto& column : query.column_metadata()) {
+        if (!column.has_jdbc_type() || !column.has_precision() ||
+            !column.has_scale() || !column.has_nullable()) {
+            return;
+        }
+        metadata.push_back(ColumnMetadata{column.jdbc_type(), column.precision(),
+                                          column.scale(), column.nullable()});
+    }
+    statement->column_meta = std::move(metadata);
+}
+
 SQLRETURN fetch_update_result_set(ConnectionHandle* connection, StatementHandle* statement,
                                   const std::string& result_set_uuid) {
     bool decoded_all = true;
@@ -3574,6 +3590,7 @@ SQLRETURN fetch_update_result_set(ConnectionHandle* connection, StatementHandle*
         const auto& query = result.query_result();
         if (statement->columns.empty()) {
             statement->columns.assign(query.labels().begin(), query.labels().end());
+            capture_column_metadata(statement, query);
         }
         for (const auto& row : query.rows()) {
             std::vector<Cell> decoded;
@@ -4547,6 +4564,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
             }
             if (statement->columns.empty()) {
                 statement->columns.assign(query.labels().begin(), query.labels().end());
+                capture_column_metadata(statement, query);
             }
             for (const auto& row : query.rows()) {
                 std::vector<Cell> decoded;
@@ -4629,7 +4647,9 @@ SQLRETURN execute_statement(StatementHandle* statement) {
             }
         }
         if (!result_set_uuid.empty()) {
-            load_column_metadata(connection, statement, result_set_uuid);
+            if (statement->column_meta.empty()) {
+                load_column_metadata(connection, statement, result_set_uuid);
+            }
             const auto close_result = close_result_set(connection, result_set_uuid, statement);
             if (!SQL_SUCCEEDED(close_result)) {
                 return close_result;

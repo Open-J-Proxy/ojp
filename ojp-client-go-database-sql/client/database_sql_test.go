@@ -50,6 +50,65 @@ func TestDatabaseSQLDriverShouldRegisterForSqlOpen(t *testing.T) {
 	}
 }
 
+func TestMetadataUsesPrefetchedColumnAttributes(t *testing.T) {
+	label, typeName := "alias", "INTEGER"
+	jdbcType, nullable, readOnly := int32(4), int32(0), false
+	connection := &rpcConnection{}
+	columns, err := connection.Metadata(context.Background(), &MetadataRequest{
+		Columns: []string{"original"},
+		prefetched: []*pb.ResultColumnMetadata{{
+			Label: &label, TypeName: &typeName, JdbcType: &jdbcType,
+			Nullable: &nullable, ReadOnly: &readOnly,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 1 || columns[0].Name != "alias" ||
+		columns[0].SQLType != 4 || columns[0].TypeName != "INTEGER" ||
+		!columns[0].NullableKnown || columns[0].Nullable {
+		t.Fatalf("unexpected metadata: %+v", columns)
+	}
+}
+
+func TestMetadataFallsBackForAbsentOrPartialPrefetch(t *testing.T) {
+	for _, prefetched := range [][]*pb.ResultColumnMetadata{nil, {{}}} {
+		calls := 0
+		rpc := &sqlTestRPC{callResource: func(request *pb.CallResourceRequest) (*pb.CallResourceResponse, error) {
+			calls++
+			var value *pb.ParameterValue
+			switch request.GetTarget().GetNextCall().GetResourceName() {
+			case "ColumnCount":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_IntValue{IntValue: 1}}
+			case "ColumnLabel":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_StringValue{StringValue: "alias"}}
+			case "ColumnTypeName":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_StringValue{StringValue: "INTEGER"}}
+			case "ColumnType":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_IntValue{IntValue: 4}}
+			case "Nullable":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_IntValue{IntValue: 0}}
+			case "ReadOnly":
+				value = &pb.ParameterValue{Value: &pb.ParameterValue_BoolValue{BoolValue: false}}
+			default:
+				t.Fatal("unexpected metadata request")
+			}
+			return &pb.CallResourceResponse{Values: []*pb.ParameterValue{value}}, nil
+		}}
+		connection := &rpcConnection{
+			client:  newRPCClientWithRPC(rpc, func() error { return nil }),
+			session: &pb.SessionInfo{},
+		}
+		columns, err := connection.Metadata(context.Background(), &MetadataRequest{
+			ResultSetUUID: "rs", Columns: []string{"original"}, prefetched: prefetched,
+		})
+		if err != nil || len(columns) != 1 || columns[0].Name != "alias" ||
+			columns[0].SQLType != 4 || calls != 6 {
+			t.Fatalf("unexpected fallback: columns=%+v calls=%d err=%v", columns, calls, err)
+		}
+	}
+}
+
 func TestDatabaseSQLDriverShouldExecuteQueryAndTransactions(t *testing.T) {
 	startCalls := 0
 	commitCalls := 0

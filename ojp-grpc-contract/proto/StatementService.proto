@@ -154,6 +154,19 @@ message OpQueryResultProto {
     string resultSetUUID = 1;
     repeated string labels = 2;
     repeated ResultRow rows = 3;
+    repeated ResultColumnMetadata column_metadata = 4;
+}
+
+message ResultColumnMetadata {
+    optional string name = 1;
+    optional string label = 2;
+    optional int32 jdbc_type = 3;
+    optional string type_name = 4;
+    optional int32 precision = 5;
+    optional int32 scale = 6;
+    optional int32 display_size = 7;
+    optional int32 nullable = 8;
+    optional bool read_only = 9;
 }
 
 enum DbName {

@@ -111,6 +111,9 @@ public sealed class H2L1IntegrationTests
                 using var reader = empty.ExecuteReader();
                 Assert.Equal(2, reader.FieldCount);
                 Assert.Equal("ID", reader.GetName(0));
+                var ojpReader = Assert.IsType<OjpDataReader>(reader);
+                Assert.Equal("INTEGER", ojpReader.GetDataTypeName(0));
+                Assert.Equal(4, ojpReader.ColumnMetadata[0].JdbcType);
                 Assert.Equal(typeof(object), reader.GetFieldType(0));
                 Assert.False(reader.Read());
             }

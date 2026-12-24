@@ -53,6 +53,9 @@ void main() {
         expect(readiness.rows, [
           [1],
         ]);
+        expect(readiness.metadata, hasLength(1));
+        expect(readiness.metadata.first.jdbcType, 4);
+        expect(readiness.metadata.first.typeName, 'INTEGER');
 
         await executor.runCustom(
           'CREATE TABLE $table (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL)',

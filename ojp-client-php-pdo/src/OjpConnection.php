@@ -61,6 +61,7 @@ final class OjpConnection
         $call = $this->client->executeQuery($request);
         $columns = [];
         $rows = [];
+        $metadata = [];
         foreach ($call->responses() as $result) {
             if (!$result instanceof OpResult) {
                 continue;
@@ -74,6 +75,9 @@ final class OjpConnection
                 foreach ($queryResult->getLabels() as $label) {
                     $columns[] = $label;
                 }
+                foreach ($queryResult->getColumnMetadata() as $column) {
+                    $metadata[] = $column;
+                }
             }
             foreach ($queryResult->getRows() as $row) {
                 $values = [];
@@ -84,7 +88,7 @@ final class OjpConnection
             }
         }
         self::checkStatus('executeQuery', $call->getStatus());
-        return ['columns' => $columns, 'rows' => $rows];
+        return ['columns' => $columns, 'rows' => $rows, 'metadata' => $metadata];
     }
 
     public function terminate(): void

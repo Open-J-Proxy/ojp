@@ -349,6 +349,11 @@ public class Session {
         return this.attrMap.get(key);
     }
 
+    public void removeAttr(String key) {
+        this.notClosed();
+        this.attrMap.remove(key);
+    }
+
     public void addResultSet(String uuid, ResultSet rs) {
         this.notClosed();
         this.resultSetMap.put(uuid, rs);

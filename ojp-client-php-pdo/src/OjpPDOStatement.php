@@ -13,6 +13,7 @@ final class OjpPDOStatement extends PDOStatement
     private array $boundReferences = [];
     private array $boundTypes = [];
     private array $columns = [];
+    private array $metadata = [];
     private array $rows = [];
     private int $rowIndex = 0;
     private int $affectedRows = 0;
@@ -33,6 +34,7 @@ final class OjpPDOStatement extends PDOStatement
                 ? $this->getBoundValues()
                 : self::normalizeExecuteParameters($params);
             $this->columns = [];
+            $this->metadata = [];
             $this->rows = [];
             $this->rowIndex = 0;
             $this->affectedRows = 0;
@@ -41,6 +43,7 @@ final class OjpPDOStatement extends PDOStatement
             if (self::isQuery($this->sql)) {
                 $result = $this->connection->executeQuery($this->sql, $arguments);
                 $this->columns = $result['columns'];
+                $this->metadata = $result['metadata'];
                 $this->rows = $result['rows'];
             } else {
                 $this->affectedRows = $this->connection->executeUpdate($this->sql, $arguments);
@@ -149,10 +152,13 @@ final class OjpPDOStatement extends PDOStatement
         if (!array_key_exists($column, $this->columns)) {
             return false;
         }
+        $metadata = $this->metadata[$column] ?? null;
         return [
-            'name' => $this->columns[$column],
-            'native_type' => null,
+            'name' => $metadata !== null && $metadata->hasLabel() ? $metadata->getLabel() : $this->columns[$column],
+            'native_type' => $metadata !== null && $metadata->hasTypeName() ? $metadata->getTypeName() : null,
             'pdo_type' => PDO::PARAM_STR,
+            'precision' => $metadata !== null && $metadata->hasPrecision() ? $metadata->getPrecision() : null,
+            'scale' => $metadata !== null && $metadata->hasScale() ? $metadata->getScale() : null,
         ];
     }
 

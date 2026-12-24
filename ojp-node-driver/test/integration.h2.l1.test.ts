@@ -22,8 +22,11 @@ if (enabled && !endpoint) {
       await client.connect();
       try {
         await expect(client.connect()).rejects.toBeInstanceOf(OjpConnectionError);
-        expect((await statement.executeQuery('SELECT 1 AS L1_VALUE')).rows)
-          .toEqual([{ L1_VALUE: 1 }]);
+        const first = await statement.executeQuery('SELECT 1 AS L1_VALUE');
+        expect(first.rows).toEqual([{ L1_VALUE: 1 }]);
+        expect(first.metadata.columns[0]).toMatchObject({
+          label: 'L1_VALUE', jdbcType: 4, typeName: 'INTEGER',
+        });
         await statement.executeUpdate(
           `CREATE TABLE ${table} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL)`,
         );

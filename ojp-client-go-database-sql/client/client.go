@@ -49,10 +49,11 @@ type rpcConnection struct {
 }
 
 type queryResult struct {
-	Columns       []string
-	Rows          [][]any
-	cursor        int
-	resultSetUUID string
+	Columns        []string
+	Rows           [][]any
+	cursor         int
+	resultSetUUID  string
+	columnMetadata []*pb.ResultColumnMetadata
 }
 
 var processUUIDOnce sync.Once
@@ -250,6 +251,7 @@ func (c *rpcConnection) query(ctx context.Context, sql string, parameters []*pb.
 			}
 			if len(result.Columns) == 0 {
 				result.Columns = append(result.Columns, queryResult.GetLabels()...)
+				result.columnMetadata = queryResult.GetColumnMetadata()
 			}
 			for _, row := range queryResult.GetRows() {
 				columns := make([]any, len(row.GetColumns()))
@@ -287,6 +289,7 @@ func (c *rpcConnection) fetchNextRows(ctx context.Context, resultSetUUID string,
 		}
 		if len(qr.Columns) == 0 {
 			qr.Columns = append(qr.Columns, queryResult.GetLabels()...)
+			qr.columnMetadata = queryResult.GetColumnMetadata()
 		}
 		for _, row := range queryResult.GetRows() {
 			columns := make([]any, len(row.GetColumns()))

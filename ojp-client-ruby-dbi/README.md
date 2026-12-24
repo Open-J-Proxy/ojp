@@ -64,6 +64,9 @@ dsn = CSV.generate_line([
 
 Add this module and its dependencies to the Ruby application's bundle. The supported database access API is Ruby DBI; generated protocol bindings are implementation details. Active Record integration is not included.
 
+`column_info` uses available first-block labels, precision, scale, and nullability.
+Older servers may omit these attributes.
+
 ```ruby
 require "csv"
 require "dbi"

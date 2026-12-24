@@ -27,6 +27,20 @@ from tests.l8_servers import Server
 
 
 class DatabaseFixtureTests(unittest.TestCase):
+    def test_prefetched_result_metadata_and_missing_attribute_fallback(self):
+        connection = Mock()
+        connection._scalar.return_value = 7
+        cursor = dbapi_module.Cursor(connection)
+        cursor._prefetched_result_uuid = "rs"
+        cursor._prefetched_metadata = [pb.ResultColumnMetadata(label="alias", scale=0)]
+
+        self.assertEqual(cursor._metadata("rs", "ColumnCount"), 1)
+        self.assertEqual(cursor._metadata("rs", "ColumnLabel", 1), "alias")
+        self.assertEqual(cursor._metadata("rs", "Scale", 1), 0)
+        connection._scalar.assert_not_called()
+        self.assertEqual(cursor._metadata("rs", "Precision", 1), 7)
+        connection._scalar.assert_called_once()
+
     def test_l8_restart_server_enables_mtls_before_the_jar_argument(self):
         server = Server("server.jar", "drivers", "/tmp/test-certificates")
         jar_index = server.command.index("-jar")

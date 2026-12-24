@@ -1134,11 +1134,13 @@ class OpQueryResultProto extends $pb.GeneratedMessage {
     $core.String? resultSetUUID,
     $core.Iterable<$core.String>? labels,
     $core.Iterable<ResultRow>? rows,
+    $core.Iterable<ResultColumnMetadata>? columnMetadata,
   }) {
     final result = OpQueryResultProto._();
     if (resultSetUUID != null) result.resultSetUUID = resultSetUUID;
     if (labels != null) result.labels.addAll(labels);
     if (rows != null) result.rows.addAll(rows);
+    if (columnMetadata != null) result.columnMetadata.addAll(columnMetadata);
     return result;
   }
 
@@ -1160,6 +1162,8 @@ class OpQueryResultProto extends $pb.GeneratedMessage {
     ..pPS(2, _omitFieldNames ? '' : 'labels')
     ..pPM<ResultRow>(3, _omitFieldNames ? '' : 'rows',
         subBuilder: ResultRow.$_createMessage)
+    ..pPM<ResultColumnMetadata>(4, _omitFieldNames ? '' : 'columnMetadata',
+        subBuilder: ResultColumnMetadata.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1198,6 +1202,164 @@ class OpQueryResultProto extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(3)
   $pb.PbList<ResultRow> get rows => $_getList(2);
+
+  @$pb.TagNumber(4)
+  $pb.PbList<ResultColumnMetadata> get columnMetadata => $_getList(3);
+}
+
+class ResultColumnMetadata extends $pb.GeneratedMessage {
+  factory ResultColumnMetadata({
+    $core.String? name,
+    $core.String? label,
+    $core.int? jdbcType,
+    $core.String? typeName,
+    $core.int? precision,
+    $core.int? scale,
+    $core.int? displaySize,
+    $core.int? nullable,
+    $core.bool? readOnly,
+  }) {
+    final result = ResultColumnMetadata._();
+    if (name != null) result.name = name;
+    if (label != null) result.label = label;
+    if (jdbcType != null) result.jdbcType = jdbcType;
+    if (typeName != null) result.typeName = typeName;
+    if (precision != null) result.precision = precision;
+    if (scale != null) result.scale = scale;
+    if (displaySize != null) result.displaySize = displaySize;
+    if (nullable != null) result.nullable = nullable;
+    if (readOnly != null) result.readOnly = readOnly;
+    return result;
+  }
+
+  ResultColumnMetadata._();
+
+  factory ResultColumnMetadata.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ResultColumnMetadata()..mergeFromBuffer(data, registry);
+  factory ResultColumnMetadata.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ResultColumnMetadata()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ResultColumnMetadata',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'com.openjproxy.grpc'),
+      createEmptyInstance: ResultColumnMetadata.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'name')
+    ..aOS(2, _omitFieldNames ? '' : 'label')
+    ..aI(3, _omitFieldNames ? '' : 'jdbcType')
+    ..aOS(4, _omitFieldNames ? '' : 'typeName')
+    ..aI(5, _omitFieldNames ? '' : 'precision')
+    ..aI(6, _omitFieldNames ? '' : 'scale')
+    ..aI(7, _omitFieldNames ? '' : 'displaySize')
+    ..aI(8, _omitFieldNames ? '' : 'nullable')
+    ..aOB(9, _omitFieldNames ? '' : 'readOnly')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ResultColumnMetadata clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ResultColumnMetadata copyWith(void Function(ResultColumnMetadata) updates) =>
+      super.copyWith((message) => updates(message as ResultColumnMetadata))
+          as ResultColumnMetadata;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use ResultColumnMetadata() / ResultColumnMetadata.new instead')
+  static ResultColumnMetadata create() => ResultColumnMetadata._();
+  static $pb.GeneratedMessage $_createMessage() => ResultColumnMetadata._();
+  @$core.override
+  ResultColumnMetadata createEmptyInstance() => ResultColumnMetadata._();
+  @$core.pragma('dart2js:noInline')
+  static ResultColumnMetadata getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ResultColumnMetadata>(
+          ResultColumnMetadata.$_createMessage);
+  static ResultColumnMetadata? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get name => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set name($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get label => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set label($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasLabel() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearLabel() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.int get jdbcType => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set jdbcType($core.int value) => $_setSignedInt32(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasJdbcType() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearJdbcType() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get typeName => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set typeName($core.String value) => $_setString(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasTypeName() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearTypeName() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get precision => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set precision($core.int value) => $_setSignedInt32(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasPrecision() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearPrecision() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.int get scale => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set scale($core.int value) => $_setSignedInt32(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasScale() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearScale() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.int get displaySize => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set displaySize($core.int value) => $_setSignedInt32(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasDisplaySize() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearDisplaySize() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $core.int get nullable => $_getIZ(7);
+  @$pb.TagNumber(8)
+  set nullable($core.int value) => $_setSignedInt32(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasNullable() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearNullable() => $_clearField(8);
+
+  @$pb.TagNumber(9)
+  $core.bool get readOnly => $_getBF(8);
+  @$pb.TagNumber(9)
+  set readOnly($core.bool value) => $_setBool(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasReadOnly() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearReadOnly() => $_clearField(9);
 }
 
 class TransactionInfo extends $pb.GeneratedMessage {

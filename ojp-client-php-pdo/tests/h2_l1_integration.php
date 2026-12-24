@@ -38,6 +38,12 @@ $table = 'ojp_php_l1_' . bin2hex(random_bytes(6));
 try {
     assertSameValue('ojp', $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), 'PDO driver name');
     assertSameValue(1, $pdo->query('SELECT 1')->fetchColumn(), 'readiness query');
+    $metadataQuery = $pdo->query('SELECT CAST(12.34 AS DECIMAL(8,2)) AS total');
+    $column = $metadataQuery->getColumnMeta(0);
+    assertSameValue('TOTAL', $column['name'], 'column label');
+    assertSameValue('NUMERIC', $column['native_type'], 'column type name');
+    assertSameValue(8, $column['precision'], 'column precision');
+    assertSameValue(2, $column['scale'], 'column scale');
 
     $pdo->exec("CREATE TABLE $table (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL, active BOOLEAN NOT NULL)");
 

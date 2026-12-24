@@ -1010,6 +1010,8 @@ class Cursor:
         self._rows = []
         self._position = 0
         self.generated_keys = ()
+        self._prefetched_metadata = None
+        self._prefetched_result_uuid = None
 
     @property
     def closed(self) -> bool:
@@ -1027,6 +1029,8 @@ class Cursor:
         self.generated_keys = ()
         self._rows = []
         self._position = 0
+        self._prefetched_metadata = None
+        self._prefetched_result_uuid = None
 
     def _invalidate(self):
         self._closed = True
@@ -1165,6 +1169,11 @@ class Cursor:
                         if not identifier or (result_uuid and result_uuid != identifier):
                             raise OperationalError("server returned inconsistent result set identifiers")
                         result_uuid = identifier
+                        if (self._prefetched_metadata is None
+                                and block.query_result.column_metadata
+                                and len(block.query_result.column_metadata) == len(block.query_result.labels)):
+                            self._prefetched_result_uuid = identifier
+                            self._prefetched_metadata = list(block.query_result.column_metadata)
                         flags.update(block.flag.split("|") if block.flag else ())
                         if flags.difference({_ROW_BY_ROW, _LAST_BLOCK}):
                             raise NotSupportedError(f"unsupported query stream mode: {block.flag}")
@@ -1313,6 +1322,20 @@ class Cursor:
             reader._invalidate()
 
     def _metadata(self, identifier, name, index=None, *, call_type=pb.CALL_GET):
+        if identifier == self._prefetched_result_uuid and self._prefetched_metadata is not None:
+            if name == "ColumnCount" and index is None:
+                return len(self._prefetched_metadata)
+            fields = {
+                "ColumnLabel": "label", "ColumnName": "name", "ColumnType": "jdbc_type",
+                "ColumnTypeName": "type_name", "ColumnDisplaySize": "display_size",
+                "Precision": "precision", "Scale": "scale", "Nullable": "nullable",
+                "ReadOnly": "read_only",
+            }
+            field = fields.get(name)
+            if field and index is not None and 1 <= index <= len(self._prefetched_metadata):
+                column = self._prefetched_metadata[index - 1]
+                if column.HasField(field):
+                    return getattr(column, field)
         params = [] if index is None else [pb.ParameterValue(int_value=index)]
         return self.connection._scalar(
             pb.RES_RESULT_SET, identifier, pb.CALL_GET, "MetaData",

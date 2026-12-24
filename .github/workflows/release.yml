@@ -15,7 +15,7 @@
 #   6. Bumps all pom.xml versions to the release version
 #   7. Builds all Maven modules and the Docker image, then smoke-tests both
 #   8. Optionally deploys all modules to Maven Central after both startup gates pass
-#   9. Pushes the already-tested OJP Server Docker image to Docker Hub
+#   9. Optionally pushes the already-tested OJP Server Docker image to Docker Hub
 #   10. Creates a Git tag and a GitHub Release
 #   11. Publishes any selected Node and ODBC releases
 #   12. Advances development versions only after all selected releases succeed
@@ -54,25 +54,26 @@
 #
 # REQUIRED GITHUB SECRETS
 # -----------------------
+#   The following Sonatype and GPG secrets are required only for Maven Central:
 #   SONATYPE_USERNAME   Sonatype Central user-token username  (NOT your account username)
 #   SONATYPE_PASSWORD   Sonatype Central user-token password
 #   GPG_PRIVATE_KEY     ASCII-armored GPG private key (export: gpg --armor --export-secret-keys KEY_ID)
 #   GPG_PASSPHRASE      Passphrase for the GPG key
+#   The following Docker secrets are required only for Docker Hub:
 #   DOCKERHUB_USER      Docker Hub username (currently: rrobetti)
 #   DOCKERHUB_TOKEN     Docker Hub access token (Settings → Security → Access Tokens)
 #   RELEASE_TOKEN       PAT with repo+workflow scope (required to push workflow file changes)
-#   ODBC_RELEASES_TOKEN Fine-grained PAT with Contents:write on ojp-odbc-releases (only when Include ODBC release is selected)
+#   ODBC_RELEASES_TOKEN Fine-grained PAT with Contents:write on ojp-odbc-releases (only when ODBC is selected)
 #
 # HOW TO TRIGGER
 # --------------
 #   GitHub UI → Actions → "Release to Maven Central & Docker Hub" → Run workflow
 #   Check "Dry run" to validate the version calculation and build without publishing.
-#   Check "Skip Maven Central deployment" to continue the release without publishing
-#   to Maven Central; Docker Hub publishing and the remaining release steps still run.
-#   Check "Include ODBC release" to call the separate ODBC release workflow with
-#   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
-#   Check "Include Node client" to publish package.json versions, unless a
-#   Release version override is provided, in which case both npm packages use that version.
+#   All external releases are disabled by default; select the desired destinations.
+#   ODBC uses the same release version and requires ODBC_RELEASES_TOKEN.
+#   Node uses package.json versions unless a Release version override is provided.
+#   A non-dry run still creates a GitHub Release and, without an override,
+#   advances development versions.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #
@@ -88,18 +89,23 @@ on:
         required: false
         default: 'false'
         type: boolean
-      skip_maven_central:
-        description: 'Skip Maven Central deployment and continue the remaining release steps'
+      release_maven_central:
+        description: 'Release JDBC to Maven Central'
+        required: false
+        default: 'false'
+        type: boolean
+      release_docker_hub:
+        description: 'Release images to Docker Hub'
         required: false
         default: 'false'
         type: boolean
       include_node:
-        description: 'Include Node client release (uses Release version override when provided)'
+        description: 'Release OJP node client to NPM'
         required: false
         default: 'false'
         type: boolean
       include_odbc:
-        description: 'Also publish ODBC binaries for the same release version'
+        description: 'Release ODBC to ojp-odbc-releases'
         required: false
         default: 'false'
         type: boolean
@@ -145,7 +151,7 @@ jobs:
               sys.exit("ODBC archives are only available for major and feature releases (X.Y.0)")
           '
             if [[ "$DRY_RUN" != "true" && -z "$ODBC_RELEASES_TOKEN" ]]; then
-              echo "::error::Set ODBC_RELEASES_TOKEN before enabling Include ODBC release."
+              echo "::error::Set ODBC_RELEASES_TOKEN before enabling Release ODBC to ojp-odbc-releases."
               exit 1
             fi
           fi
@@ -241,14 +247,27 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Validate required secrets
         if: ${{ inputs.dry_run == false }}
+        env:
+          RELEASE_MAVEN: ${{ inputs.release_maven_central }}
+          RELEASE_DOCKER: ${{ inputs.release_docker_hub }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           missing=()
-          [[ -z "${{ secrets.SONATYPE_USERNAME }}"  ]] && missing+=("SONATYPE_USERNAME")
-          [[ -z "${{ secrets.SONATYPE_PASSWORD }}"  ]] && missing+=("SONATYPE_PASSWORD")
-          [[ -z "${{ secrets.GPG_PRIVATE_KEY }}"    ]] && missing+=("GPG_PRIVATE_KEY")
-          [[ -z "${{ secrets.GPG_PASSPHRASE }}"     ]] && missing+=("GPG_PASSPHRASE")
-          [[ -z "${{ secrets.DOCKERHUB_USER }}"     ]] && missing+=("DOCKERHUB_USER")
-          [[ -z "${{ secrets.DOCKERHUB_TOKEN }}"    ]] && missing+=("DOCKERHUB_TOKEN")
+          if [[ "$RELEASE_MAVEN" == "true" ]]; then
+            [[ -z "$SONATYPE_USERNAME" ]] && missing+=("SONATYPE_USERNAME")
+            [[ -z "$SONATYPE_PASSWORD" ]] && missing+=("SONATYPE_PASSWORD")
+            [[ -z "$GPG_PRIVATE_KEY" ]] && missing+=("GPG_PRIVATE_KEY")
+            [[ -z "$GPG_PASSPHRASE" ]] && missing+=("GPG_PASSPHRASE")
+          fi
+          if [[ "$RELEASE_DOCKER" == "true" ]]; then
+            [[ -z "$DOCKERHUB_USER" ]] && missing+=("DOCKERHUB_USER")
+            [[ -z "$DOCKERHUB_TOKEN" ]] && missing+=("DOCKERHUB_TOKEN")
+          fi
           if [[ ${#missing[@]} -gt 0 ]]; then
             echo "ERROR: The following required secrets are not configured:" >&2
             printf '  - %s\n' "${missing[@]}" >&2
@@ -262,7 +281,7 @@ jobs:
       # 3. Validate Docker Hub credentials (fast-fail before any version changes)
       # -----------------------------------------------------------------------
       - name: Validate Docker Hub credentials
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: |
           echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login \
             --username "${{ secrets.DOCKERHUB_USER }}" \
@@ -284,7 +303,7 @@ jobs:
           server-id: central
           server-username: SONATYPE_USERNAME
           server-password: SONATYPE_PASSWORD
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-private-key: ${{ inputs.dry_run == false && inputs.release_maven_central && secrets.GPG_PRIVATE_KEY || '' }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
 
       - name: Show Maven version
@@ -395,7 +414,7 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Deploy to Maven Central
         id: central_deploy
-        if: ${{ inputs.dry_run == false && inputs.skip_maven_central == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_maven_central == true }}
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
@@ -423,11 +442,11 @@ jobs:
       #    Fat JAR is already built by step 7 (./mvnw clean package).
       # -----------------------------------------------------------------------
       - name: Log in to Docker Hub
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin
 
       - name: Push tested Docker image (${{ steps.versions.outputs.release }})
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: |
           IMAGE="rrobetti/ojp:${{ steps.versions.outputs.release }}"
           docker tag "$IMAGE" "$IMAGE-slim"
@@ -505,7 +524,7 @@ jobs:
       # 14. Create GitHub Release from the new tag
       #     Release notes are generated automatically from merged pull requests
       #     since the previous release, categorised by label as defined in
-      #     .github/release.yml.  A fixed "Artifacts" footer is appended.
+      #     .github/release.yml. Links are appended for selected artifacts.
       # -----------------------------------------------------------------------
       - name: Create GitHub Release
         if: ${{ inputs.dry_run == false }}
@@ -527,15 +546,14 @@ jobs:
               target_commitish: '${{ steps.versions.outputs.branch }}',
             });
 
-            // Append a fixed artifacts footer to the auto-generated body.
-            const artifactsFooter = [
-              '',
-              '---',
-              '',
-              '### 📦 Artifacts',
-              `- **Maven Central:** [org.openjproxy](https://central.sonatype.com/search?q=org.openjproxy&smo=true)`,
-              `- **Docker Hub:** [rrobetti/ojp:${{ steps.versions.outputs.release }}](https://hub.docker.com/r/rrobetti/ojp)`,
-            ].join('\n');
+            const artifacts = [];
+            if (${{ inputs.release_maven_central }}) {
+              artifacts.push(`- **Maven Central:** [org.openjproxy](https://central.sonatype.com/search?q=org.openjproxy&smo=true)`);
+            }
+            if (${{ inputs.release_docker_hub }}) {
+              artifacts.push(`- **Docker Hub:** [rrobetti/ojp:${{ steps.versions.outputs.release }}](https://hub.docker.com/r/rrobetti/ojp)`);
+            }
+            const artifactsFooter = artifacts.length ? ['', '---', '', '### 📦 Artifacts', ...artifacts].join('\n') : '';
 
             const isPrerelease = '${{ steps.versions.outputs.is_prerelease }}' === 'true';
             // LTS maintenance releases must not become the "Latest" release,
@@ -571,11 +589,11 @@ jobs:
           echo "| Previous version | \`${{ steps.versions.outputs.current }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Released version | \`${{ steps.versions.outputs.release }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Planned next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Maven Central release requested | \`${{ inputs.release_maven_central }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Docker Hub release requested | \`${{ inputs.release_docker_hub }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ODBC release requested | \`${{ inputs.include_odbc }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Node release requested | \`${{ inputs.include_node }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Maven Central:** https://central.sonatype.com/search?q=org.openjproxy" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Docker Hub:** https://hub.docker.com/r/rrobetti/ojp" >> "$GITHUB_STEP_SUMMARY"
 
   release-node:
     name: Release Node client

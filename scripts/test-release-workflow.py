@@ -27,6 +27,60 @@ def step_script(name):
 
 
 class ReleaseApprovalTest(unittest.TestCase):
+    def test_external_releases_are_opt_in(self):
+        inputs = WORKFLOW.split("    inputs:\n", 1)[1].split("\njobs:", 1)[0]
+        for key, label in (
+            ("release_maven_central", "Release JDBC to Maven Central"),
+            ("release_docker_hub", "Release images to Docker Hub"),
+            ("include_odbc", "Release ODBC to ojp-odbc-releases"),
+            ("include_node", "Release OJP node client to NPM"),
+        ):
+            with self.subTest(key=key):
+                block = re.split(r"\n      (?=\S)", inputs.split(f"      {key}:\n", 1)[1], maxsplit=1)[0]
+                self.assertIn(f"description: '{label}'", block)
+                self.assertIn("default: 'false'", block)
+                self.assertIn("type: boolean", block)
+
+        for step, condition in (
+            ("Deploy to Maven Central", "inputs.release_maven_central"),
+            ("Validate Docker Hub credentials", "inputs.release_docker_hub"),
+            ("Log in to Docker Hub", "inputs.release_docker_hub"),
+            ("Push tested Docker image (${{ steps.versions.outputs.release }})", "inputs.release_docker_hub"),
+        ):
+            with self.subTest(step=step):
+                block = WORKFLOW.split(f"      - name: {step}\n", 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn(f"if: ${{{{ inputs.dry_run == false && {condition} == true }}}}", block)
+        for job, condition in (("release-node", "include_node"), ("release-odbc", "include_odbc")):
+            block = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+            self.assertIn(f"if: ${{{{ inputs.{condition} == true }}}}", block)
+        self.assertIn("inputs.dry_run == false && inputs.release_maven_central && secrets.GPG_PRIVATE_KEY", WORKFLOW)
+        self.assertIn("if (${{ inputs.release_maven_central }})", WORKFLOW)
+        self.assertIn("if (${{ inputs.release_docker_hub }})", WORKFLOW)
+
+    def test_only_selected_destinations_require_credentials(self):
+        script = step_script("Validate required secrets")
+        secrets = {
+            "SONATYPE_USERNAME": "value", "SONATYPE_PASSWORD": "value",
+            "GPG_PRIVATE_KEY": "value", "GPG_PASSPHRASE": "value",
+            "DOCKERHUB_USER": "value", "DOCKERHUB_TOKEN": "value",
+        }
+        cases = (
+            (False, False, {}, True),
+            (True, False, {k: v for k, v in secrets.items() if not k.startswith("DOCKER")}, True),
+            (False, True, {k: v for k, v in secrets.items() if k.startswith("DOCKER")}, True),
+            (True, True, secrets, True),
+            (True, False, {}, False),
+            (False, True, {}, False),
+            (True, True, {"DOCKERHUB_USER": "value", "DOCKERHUB_TOKEN": "value"}, False),
+        )
+        for maven, docker, supplied, succeeds in cases:
+            with self.subTest(maven=maven, docker=docker, supplied=supplied):
+                env = os.environ | {key: "" for key in secrets} | supplied | {
+                    "RELEASE_MAVEN": str(maven).lower(), "RELEASE_DOCKER": str(docker).lower(),
+                }
+                result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+
     def test_node_reuses_only_the_main_release_approval(self):
         workflow = (ROOT / ".github/workflows/release-node.yml").read_text()
         script = textwrap.dedent(workflow.split("        id: caller\n        run: |\n", 1)[1]

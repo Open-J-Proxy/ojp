@@ -3,16 +3,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { releaseVersion } = require('./bump-release-versions');
 
 const root = path.resolve(__dirname, '../..');
 const output = process.argv[2];
 if (!output) throw new Error('Provide a new output directory');
 const releaseVersionOverride = process.argv[3];
-const driverVersion = releaseVersionOverride || JSON.parse(
-  fs.readFileSync(path.join(root, 'ojp-node-driver/package.json'), 'utf8')
-).version;
-const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
-if (!semver.test(driverVersion)) throw new Error(`Invalid release version: ${driverVersion}`);
+const driverVersion = releaseVersion(require('../package.json').version, releaseVersionOverride);
+const contractVersion = releaseVersion(require('../../ojp-grpc-contract/package.json').version, releaseVersionOverride);
 const target = path.resolve(output);
 fs.mkdirSync(target);
 
@@ -33,12 +31,6 @@ function prepare(directory, destination, files, change) {
   change(manifest);
   fs.writeFileSync(path.join(dest, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
-
-const contract = JSON.parse(fs.readFileSync(path.join(root, 'ojp-grpc-contract/package.json'), 'utf8'));
-if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(contract.version)) {
-  throw new Error(`Invalid contract version: ${contract.version}`);
-}
-const contractVersion = releaseVersionOverride || contract.version;
 
 prepare('ojp-grpc-contract', 'contract', ['proto', 'CONTRACT_HASH.json', 'README.md'], (manifest) => {
   manifest.version = contractVersion;

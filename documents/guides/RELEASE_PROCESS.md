@@ -228,11 +228,9 @@ checkout → configure Git identity → real branch/tag push preflight
   → build JARs → download JDBC drivers → build Docker image locally
   → smoke-test both executable JARs and the Docker image
   → deploy to Maven Central (-Prelease) → push the tested Docker image
-  → update docs to new release version
-  → commit release pom changes → create annotated Git tag on the release commit
-  → bump to next SNAPSHOT → commit next-dev version
-  → atomically push to the current branch + push tag
-  → create GitHub Release with auto-generated release notes
+  → create and push the release tag → create GitHub Release
+  → publish selected Node and ODBC releases
+  → for an automatic release only, commit and push the next development versions
 ```
 
 Detailed steps in the workflow file: `.github/workflows/release.yml`.
@@ -256,9 +254,9 @@ this check and do not modify remote Git refs.
 
 The token needs permission to create and delete the temporary tag as well as
 push to the release branch. A temporary tag cannot prove access to every
-version-specific tag rule, and permissions can change during a run. The final
-branch/tag push is also atomic, so a rejected release tag cannot leave only the
-version-bump commits pushed.
+version-specific tag rule, and permissions can change during a run. The release
+tag is pushed before the development-version commit. If the branch changes
+during publication, the final update fails rather than overwriting those changes.
 
 All Maven commands in the release job use the committed Maven Wrapper (`./mvnw`),
 pinned to Maven 3.9.16, with Java 25. If Central deployment fails, the workflow
@@ -267,10 +265,11 @@ when present. Check for versioned POMs and stray artifact-level metadata in that
 
 #### Git tagging strategy
 
-The tag (`v<release-version>`) is created on the commit that contains the
-release version in the poms *before* the next-development-version bump commit.
-This means the tag always points to the exact source that was built and
-published — a clean snapshot with no `-SNAPSHOT` suffix anywhere.
+For an automatic release, the tag (`v<release-version>`) points to the release
+source, including the release POM version. For a manual version override, it
+points to the original source tree: the overridden POM version exists only in
+the published artifacts, not in Git. The tag is created before the next
+development commit.
 
 #### Auto-generated release notes
 
@@ -286,13 +285,20 @@ apply the appropriate label before merging it. A fixed **Artifacts** footer
 
 ### Version Scheme
 
-From `1.0.0` onwards, release versions are plain semver with no suffix:
+Leave the version input blank to release the committed version (removing a
+trailing `-SNAPSHOT` if present). The next development version is committed
+only after the GitHub release and every selected publication succeed. Supplying
+any manual version, stable or pre-release, never commits that version or bumps
+development versions. Dry runs never push changes.
 
 | Branch | Current (SNAPSHOT) | `release_version` input | Released as | Next dev |
 |---|---|---|---|---|
 | `main` | `1.0.0-SNAPSHOT` | _(none)_ | `1.0.0` | `1.1.0-SNAPSHOT` ¹ |
 | `main` | `1.1.0-SNAPSHOT` | _(none)_ | `1.1.0` | `1.2.0-SNAPSHOT` ¹ |
 | `main` | `1.1.1-SNAPSHOT` | _(none)_ | `1.1.1` | `1.1.2-SNAPSHOT` |
+| `main` | `1.2.0` | _(none)_ | `1.2.0` | `1.3.0-SNAPSHOT` |
+| `main` | `1.2.0-M2` | _(none)_ | `1.2.0-M2` | `1.3.0-SNAPSHOT` |
+| `main` | `1.2.0-SNAPSHOT` | `2.0.0` | `2.0.0` | _(unchanged)_ |
 | `lts/1.0` | `1.0.1-SNAPSHOT` | _(none)_ | `1.0.1` ³ | `1.0.2-SNAPSHOT` |
 | `lts/1.0` | `1.0.8-SNAPSHOT` | _(none)_ | `1.0.8` ³ | `1.0.9-SNAPSHOT` |
 | `main` | `1.0.0-SNAPSHOT` | `1.0.0-RC1` | `1.0.0-RC1` ² | _(unchanged)_ |
@@ -304,11 +310,8 @@ From `1.0.0` onwards, release versions are plain semver with no suffix:
 > because new backwards-compatible features belong in the next minor version.
 > The `lts/X.Y` branch owns `X.Y.z` patch maintenance.
 >
-> ² **Pre-release versions** (`X.Y.Z-<qualifier>` where qualifier starts with a letter, e.g. `RC1`,
-> `RC2`, `SNAPSHOT1`, `alpha1`): published as-is without version bump. The pom stays at the
-> current SNAPSHOT version. The Docker image is not tagged as `latest`.
-> The GitHub Release is created as a pre-release. After validation, trigger the workflow again
-> with no override to publish the final GA version.
+> ² Qualified releases are published as pre-releases and do not move Docker
+> `latest`. Manual overrides leave the committed version unchanged.
 >
 > ³ **LTS releases** (from an `lts/X.Y` branch): the Docker image is **not** tagged as `latest`
 > and the GitHub Release is **not** marked as "Latest". Both markers track the newest line
@@ -327,6 +330,12 @@ This updates:
 - Every module's `<version>` tag
 - Every module's `<parent><version>` tag
 - Every inter-module dependency `<version>` tag whose value matched the old version
+
+If publication succeeds but a later selected release or the final branch push
+fails, published artifacts and tags remain, but the development version is not
+bumped. Resolve the failure, then advance the relevant versions manually after
+verifying every requested publication; immutable artifacts may prevent rerunning
+the full release unchanged.
 
 ### Dry Run Mode
 

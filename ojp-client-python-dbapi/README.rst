@@ -13,16 +13,18 @@ Tested implementation levels
 Reported levels are cumulative: every lower level must pass before a higher
 one is claimed.
 
-| Database | Achieved level |
-|---|---:|
-| H2 | L9 |
-| PostgreSQL | L10 |
-| MySQL | L10 |
-| MariaDB | L10 |
-| Oracle | L10 |
-| SQL Server | L10 |
-| DB2 | L10 |
-| CockroachDB | L8 |
+=========== ==============
+Database    Achieved level
+=========== ==============
+H2          L9
+PostgreSQL  L10
+MySQL       L10
+MariaDB     L10
+Oracle      L10
+SQL Server  L10
+DB2         L10
+CockroachDB L8
+=========== ==============
 
 L1 coverage for every listed database exercises connection creation and
 non-pooling, synchronous session termination, closed-connection behavior,
@@ -92,10 +94,17 @@ From this directory::
 
     python -m pip install .
 
+Once published to PyPI, install the distribution with::
+
+    python -m pip install ojp-client-python-dbapi
+
 The installable distribution is ``ojp-client-python-dbapi``; the import is ``ojp``. Runtime
 dependencies are pinned in ``pyproject.toml``. Generated protobuf/gRPC bindings
 are package-private and included in the wheel. No Java runtime is needed on the
 Python client machine.
+
+Release maintainers: see `RELEASING.md <https://github.com/Open-J-Proxy/ojp/blob/main/ojp-client-python-dbapi/RELEASING.md>`_
+for registry setup and release instructions.
 
 Start an OJP server on Java 25, with ``-Duser.timezone=UTC`` and an H2 JDBC
 driver in its ``ojp-libs`` directory. Application-side connection pools must

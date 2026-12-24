@@ -108,6 +108,11 @@ on:
         required: false
         default: ''
         type: string
+      include_python:
+        description: 'Also publish the matching Python distribution to PyPI'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   plan-odbc:
@@ -151,9 +156,16 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Authorize optional Python publication
+        if: ${{ inputs.include_python && !inputs.dry_run && (github.repository != 'Open-J-Proxy/ojp' || github.ref != 'refs/heads/main' || github.actor != 'rrobetti') }}
+        run: |
+          echo "::error::Python publication requires main in Open-J-Proxy/ojp and actor rrobetti."
+          exit 1
+
   release:
     name: Release OJP
-    needs: plan-odbc
+    needs: [plan-odbc, build-python]
+    if: ${{ !cancelled() && needs.plan-odbc.result == 'success' && (needs.build-python.result == 'success' || (!inputs.include_python && needs.build-python.result == 'skipped')) }}
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.versions.outputs.release }}
@@ -403,6 +415,17 @@ jobs:
         run: |
           if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
             echo "::error::ODBC and Maven release versions differ; nothing will be published."
+            exit 1
+          fi
+
+      - name: Verify Python release version
+        if: ${{ inputs.include_python }}
+        env:
+          PLANNED_VERSION: ${{ needs.plan-odbc.outputs.version }}
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
+            echo "::error::Python and Maven release versions differ; nothing will be published."
             exit 1
           fi
 
@@ -667,3 +690,30 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
+
+  build-python:
+    name: Build and verify optional Python release
+    needs: plan-odbc
+    if: ${{ inputs.include_python }}
+    uses: ./.github/workflows/python-release-build.yml
+    with:
+      version: ${{ needs.plan-odbc.outputs.version }}
+    permissions:
+      contents: read
+
+  publish-python:
+    name: Publish Python to PyPI
+    needs: [build-python, release]
+    if: ${{ inputs.include_python && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ojp-client-python-dbapi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

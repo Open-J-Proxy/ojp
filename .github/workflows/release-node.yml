@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional version for both npm packages (leave blank to use package.json versions)
+        description: Override both npm versions without committing, or leave blank to release and advance each package
         type: string
         required: false
       dry_run:
@@ -151,3 +151,37 @@ jobs:
           tag=latest
           [[ "$version" == *-* ]] && tag=next
           npm publish "$driver" --access public --tag "$tag"
+
+  advance-versions:
+    name: Advance Node development versions
+    needs: build
+    # Reusable workflows inherit the caller's event and workflow ref. Only the
+    # standalone dispatch owns this commit; release.yml finalizes all clients together.
+    if: >-
+      ${{ success() && !inputs.dry_run && inputs.version == '' &&
+          github.workflow_ref == format('{0}/.github/workflows/release-node.yml@{1}', github.repository, github.ref) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Commit next snapshots on the released branch
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::The branch moved after dispatch. npm publication succeeded; reconcile versions manually."
+            exit 1
+          fi
+          node ojp-node-driver/scripts/bump-release-versions.js "$GITHUB_REF_NAME"
+          bash ojp-grpc-contract/scripts/verify-hash.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ojp-node-driver/package{,-lock}.json ojp-grpc-contract/{package,CONTRACT_HASH}.json
+          git commit -m "Advance Node development versions after npm release"
+          git push origin "HEAD:$GITHUB_REF"

@@ -6,7 +6,19 @@ contract versions come from their respective `package.json` files, independently
 Standalone runs can override both npm package versions without changing the source files.
 The main release's **Include Node client release** option passes through an explicitly
 provided **Release version** override for both packages; if that input is blank, each
-package uses its `package.json` version.
+package uses its committed `package.json` version with only a trailing
+`-SNAPSHOT` removed. For example, a driver at `1.2.0-SNAPSHOT` and contract
+at `1.1.3` publish as `1.2.0` and `1.1.3` respectively. Other prerelease
+qualifiers are preserved.
+
+An explicit version is used only in the staged packages. Neither overrides
+nor dry runs advance development versions. With a blank version, the standalone
+workflow commits the next snapshots only after npm publication succeeds.
+The main workflow instead waits for **all** selected releases to succeed before
+committing the next versions together. Each package advances separately from
+its numeric release version: `main` increments the minor for a zero patch
+(`1.2.0` → `1.3.0-SNAPSHOT`) and otherwise increments the patch. `lts/*`
+always increments the patch (`1.2.0` → `1.2.1-SNAPSHOT`).
 
 The repository uses a local `file:` dependency during development. The
 workflow verifies the contract hash, builds the driver, and stages release
@@ -53,6 +65,8 @@ source directories. A dry run performs all these checks but never publishes.
    for the release owner. Review npm's
    [trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/)
    and restrict token publishing after verifying the setup.
+5. For automatic standalone releases, allow `RELEASE_TOKEN` (or the fallback
+   `GITHUB_TOKEN`) to push the development commit to the release branch.
 
 ## Release
 
@@ -83,3 +97,10 @@ not confirm that the driver is authorized.
 In an integrated release, the Node workflow starts after the main release, so a
 Node build or publication failure may occur after Maven and Docker publication.
 Correct the failure and use the standalone Node workflow to retry.
+
+If npm succeeded but the branch moved or the push failed, do not republish.
+Compare the released commit with the branch tip before reconciling versions.
+From the repository root, `node ojp-node-driver/scripts/bump-release-versions.js main`
+(or substitute the `lts/*` branch name) updates both manifests, the driver lockfile
+and the contract hash version in place. Only run it on the original release
+versions; review and commit the changes separately.

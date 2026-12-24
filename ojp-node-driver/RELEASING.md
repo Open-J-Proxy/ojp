@@ -3,10 +3,11 @@
 The `Release Node client` workflow builds public npm packages for
 `@openjproxy/grpc-contract` and `@openjproxy/node-driver`. By default, driver and
 contract versions come from their respective `package.json` files, independently of Maven.
-Standalone runs can override both npm package versions without changing the source files.
+Standalone runs can override the driver version without changing the source files.
 The main release's **Include Node client release** option passes through an explicitly
-provided **Release version** override for both packages; if that input is blank, each
-package uses its `package.json` version.
+provided **Release version** override for the driver; if that input is blank, the driver
+uses its `package.json` version. The contract version always comes from its own
+`package.json`.
 
 The repository uses a local `file:` dependency during development. The
 workflow verifies the contract hash, builds the driver, and stages release
@@ -56,11 +57,10 @@ source directories. A dry run performs all these checks but never publishes.
 
 ## Release
 
-1. Choose an unpublished npm package version. Either update
+1. Choose an unpublished Node driver version. Either update
    `ojp-node-driver/package.json`, enter the version in the standalone workflow, or
-   provide the **Release version** override in the main release workflow. The override
-   sets the same version on both npm packages. If the contract changed, update its
-   version and hash as described in
+   provide the **Release version** override in the main release workflow.
+   If the contract changed, update its version and hash as described in
    [`ojp-grpc-contract/README.md`](../ojp-grpc-contract/README.md), then
    commit the changes and pass CI. npm versions are immutable.
 2. Run **Release Node client** from `main` or an `lts/*` branch with **Dry

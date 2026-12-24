@@ -1,0 +1,97 @@
+name: Build and verify Python release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Optional expected Python version; defaults to pyproject.toml
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        run: python -m pip install build twine
+      - name: Validate version
+        id: version
+        working-directory: ojp-client-python-dbapi
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import tomllib
+          from packaging.version import Version
+
+          expected = os.environ["RELEASE_VERSION"]
+          with open("pyproject.toml", "rb") as f:
+              actual = tomllib.load(f)["project"]["version"]
+          if str(Version(actual)) != actual:
+              raise SystemExit(f"Project version {actual!r} must be canonical PEP 440")
+          if expected and actual != expected:
+              raise SystemExit(f"Release version {expected!r} must exactly match the project version {actual!r}")
+          print(f"version={actual}")
+          PY
+      - name: Check generated bindings
+        working-directory: ojp-client-python-dbapi
+        run: |
+          python -m pip install -e '.[dev]'
+          ojp-generate-proto --check
+      - name: Build and check distributions
+        working-directory: ojp-client-python-dbapi
+        run: |
+          cmp LICENSE ../LICENSE
+          python -m build --outdir "$RUNNER_TEMP/python-dist"
+          python -m twine check --strict "$RUNNER_TEMP"/python-dist/*
+          python - <<'PY'
+          import glob
+          import os
+          import tarfile
+          import zipfile
+
+          dist = os.path.join(os.environ["RUNNER_TEMP"], "python-dist")
+          wheels = glob.glob(os.path.join(dist, "*.whl"))
+          sdists = glob.glob(os.path.join(dist, "*.tar.gz"))
+          assert len(wheels) == len(sdists) == 1
+          with zipfile.ZipFile(wheels[0]) as wheel, tarfile.open(sdists[0]) as sdist:
+              assert any(name.endswith(".dist-info/licenses/LICENSE") for name in wheel.namelist())
+              assert any(name.endswith("/LICENSE") for name in sdist.getnames())
+          PY
+      - name: Install and test each distribution outside the checkout
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/python-tests"
+          cp ojp-client-python-dbapi/tests/test_unit.py "$RUNNER_TEMP/python-tests/"
+          cd "$RUNNER_TEMP/python-tests"
+          shopt -s nullglob
+          wheels=("$RUNNER_TEMP"/python-dist/*.whl)
+          sdists=("$RUNNER_TEMP"/python-dist/*.tar.gz)
+          test "${#wheels[@]}" -eq 1 && test "${#sdists[@]}" -eq 1
+          for artifact in "${wheels[0]}" "${sdists[0]}"; do
+            python -m venv "$RUNNER_TEMP/python-verify"
+            "$RUNNER_TEMP/python-verify/bin/python" -m pip install "$artifact"
+            "$RUNNER_TEMP/python-verify/bin/python" -m pip check
+            "$RUNNER_TEMP/python-verify/bin/python" -c 'import importlib.metadata as m, os, ojp; assert m.version("ojp-client-python-dbapi") == os.environ["RELEASE_VERSION"]; assert os.path.realpath(ojp.__file__).startswith(os.path.realpath(os.environ["RUNNER_TEMP"]) + os.sep)'
+            "$RUNNER_TEMP/python-verify/bin/python" -m unittest -v test_unit
+            rm -rf "$RUNNER_TEMP/python-verify"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-release-dist
+          path: ${{ runner.temp }}/python-dist/
+          if-no-files-found: error
+          retention-days: 7

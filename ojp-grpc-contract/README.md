@@ -56,14 +56,11 @@ import * as path from 'path';
 const protoPath = require.resolve('@ojp/grpc-contract/proto/StatementService.proto');
 ```
 
-While this package isn't published to a registry yet, consumers in this workspace use a
-`file:` reference (`"@ojp/grpc-contract": "file:../ojp-grpc-contract"`). **Note this is
-not a true version pin**: npm's `file:` protocol always resolves to whatever is currently
-on disk at that path, regardless of the target's own `package.json` version field — unlike
-a registry dependency, it will silently pick up local changes on the next `npm install`.
-Until this package is published to a registry, the "pinning" is a matter of workflow
-discipline (only touch `ojp-grpc-contract/` deliberately, per the maintainer workflow
-below) rather than a mechanical guarantee enforced by npm itself.
+Consumers in this workspace use a `file:` reference
+(`"@ojp/grpc-contract": "file:../ojp-grpc-contract"`). This resolves to the local
+checkout, not a version pin. The Node release workflow stages a manifest with the
+exact contract version for npm consumers; see
+[`ojp-node-driver/RELEASING.md`](../ojp-node-driver/RELEASING.md).
 
 ## Maintainer workflow — updating the contract
 

@@ -5,6 +5,10 @@ gRPC, using the same contract (`StatementService.proto`) as the official JDBC dr
 
 > Status: **MVP under development**. API subject to change until stable v1.0.0.
 
+Install the published driver with `npm install @ojp/node-driver`. It brings in the
+matching `@ojp/grpc-contract` automatically. Release and registry configuration
+instructions are in [RELEASING.md](RELEASING.md).
+
 ## Current Implementation Level Assessment
 
 Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md).

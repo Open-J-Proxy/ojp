@@ -41,7 +41,7 @@ dependency on the adapter and install TypeORM and `reflect-metadata`:
 ```json
 {
   "dependencies": {
-    "@ojp/node-typeorm-adapter": "file:../ojp-node-typeorm-adapter",
+    "@openjproxy/node-typeorm-adapter": "file:../ojp-node-typeorm-adapter",
     "reflect-metadata": "^0.2.2",
     "typeorm": "^1.1.3"
   }
@@ -79,7 +79,7 @@ as usual, then pass the adapter as the TypeORM driver:
 ```ts
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import { createOjpPostgresDriver } from '@ojp/node-typeorm-adapter';
+import { createOjpPostgresDriver } from '@openjproxy/node-typeorm-adapter';
 import { MyEntity } from './MyEntity';
 
 const dataSource = new DataSource({
@@ -106,7 +106,7 @@ Use the SQL Server factory and a SQL Server JDBC URL instead:
 ```ts
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import { createOjpMssqlDriver } from '@ojp/node-typeorm-adapter';
+import { createOjpMssqlDriver } from '@openjproxy/node-typeorm-adapter';
 import { MyEntity } from './MyEntity';
 
 const dataSource = new DataSource({

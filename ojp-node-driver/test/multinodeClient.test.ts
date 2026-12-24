@@ -235,7 +235,7 @@ describe('OjpClient multinode pool cache', () => {
       await statement.executeUpdate(['value']);
       const property = mockRpcState.updateProperties[0]?.[0];
       expect(property?.key).toBe('STATEMENT_COLUMN_NAMES_KEY');
-      const container = loadSync(require.resolve('@ojp/grpc-contract/proto/containers.proto'))
+      const container = loadSync(require.resolve('@openjproxy/grpc-contract/proto/containers.proto'))
         .lookupType('ojp.transport.v1.Container');
       expect(container.toObject(container.decode(property!.bytesValue!))).toEqual({
         array: { values: [{ s: 'ID' }, { s: 'OTHER_ID' }] },

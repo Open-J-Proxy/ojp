@@ -1,5 +1,6 @@
 package org.openjproxy.grpc.server;
 
+import com.openjproxy.grpc.StatementServiceGrpc;
 import io.grpc.ForwardingServerCall;
 import io.grpc.ForwardingServerCallListener;
 import io.grpc.Metadata;
@@ -10,7 +11,6 @@ import io.grpc.Status;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Interceptor that limits concurrent in-flight gRPC requests and fast-fails when overloaded.
@@ -18,11 +18,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
 
-    private final AtomicInteger currentInFlightRequests = new AtomicInteger(0);
+    private static final String TERMINATE_SESSION = StatementServiceGrpc.getTerminateSessionMethod().getFullMethodName();
+
     private final int maxConcurrentRequests;
+    private final int maxNormalRequests;
+    private int currentInFlightRequests;
+    private int normalInFlightRequests;
 
     public ConcurrencyThrottleInterceptor(int maxConcurrentRequests) {
+        this(maxConcurrentRequests, Integer.MAX_VALUE);
+    }
+
+    ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads) {
         this.maxConcurrentRequests = maxConcurrentRequests;
+        int sharedCapacity = Math.min(maxConcurrentRequests, executorThreads);
+        this.maxNormalRequests = sharedCapacity > 1 ? sharedCapacity - 1 : sharedCapacity;
     }
 
     @Override
@@ -32,12 +42,11 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
             return next.startCall(call, headers);
         }
 
-        int currentInFlight = currentInFlightRequests.incrementAndGet();
-        if (currentInFlight > maxConcurrentRequests) {
-            currentInFlightRequests.decrementAndGet();
-            String methodName = call.getMethodDescriptor().getFullMethodName();
+        String methodName = call.getMethodDescriptor().getFullMethodName();
+        boolean cleanup = TERMINATE_SESSION.equals(methodName);
+        if (!tryAcquire(cleanup)) {
             log.warn("Request rejected due to concurrency limit: method={}, inFlight={}, maxConcurrentRequests={}",
-                    methodName, currentInFlight, maxConcurrentRequests);
+                    methodName, getCurrentInFlightRequests(), maxConcurrentRequests);
             call.close(Status.RESOURCE_EXHAUSTED.withDescription("Server overloaded: too many concurrent requests"),
                     new Metadata());
             return new ServerCall.Listener<>() { };
@@ -47,31 +56,53 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
         ServerCall<ReqT, RespT> trackingCall = new ForwardingServerCall.SimpleForwardingServerCall<>(call) {
             @Override
             public void close(Status status, Metadata trailers) {
-                releaseRequestCounter(requestReleased);
+                releaseRequestCounter(requestReleased, cleanup);
                 super.close(status, trailers);
             }
         };
 
-        ServerCall.Listener<ReqT> listener = next.startCall(trackingCall, headers);
+        ServerCall.Listener<ReqT> listener;
+        try {
+            listener = next.startCall(trackingCall, headers);
+        } catch (RuntimeException | Error failure) {
+            releaseRequestCounter(requestReleased, cleanup);
+            throw failure;
+        }
         return new ForwardingServerCallListener.SimpleForwardingServerCallListener<>(listener) {
             @Override
             public void onCancel() {
-                releaseRequestCounter(requestReleased);
+                releaseRequestCounter(requestReleased, cleanup);
                 super.onCancel();
             }
         };
     }
 
-    private void releaseRequestCounter(AtomicBoolean requestReleased) {
+    private synchronized boolean tryAcquire(boolean cleanup) {
+        // Normal calls can block on permits owned by sessions that only termination can release.
+        if (currentInFlightRequests >= maxConcurrentRequests
+                || (!cleanup && normalInFlightRequests >= maxNormalRequests)) {
+            return false;
+        }
+        currentInFlightRequests++;
+        if (!cleanup) {
+            normalInFlightRequests++;
+        }
+        return true;
+    }
+
+    private synchronized void releaseRequestCounter(AtomicBoolean requestReleased, boolean cleanup) {
         if (requestReleased.compareAndSet(false, true)) {
-            currentInFlightRequests.decrementAndGet();
+            currentInFlightRequests--;
+            if (!cleanup) {
+                normalInFlightRequests--;
+            }
         }
     }
 
     /**
      * Exposed for tests to validate in-flight accounting.
      */
-    int getCurrentInFlightRequests() {
-        return currentInFlightRequests.get();
+    synchronized int getCurrentInFlightRequests() {
+        return currentInFlightRequests;
     }
 }

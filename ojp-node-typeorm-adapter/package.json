@@ -1,5 +1,5 @@
 {
-  "name": "@ojp/node-typeorm-adapter",
+  "name": "@openjproxy/node-typeorm-adapter",
   "version": "0.1.0",
   "description": "TypeORM driver adapter for OJP (Open J Proxy), usable directly from NestJS.",
   "main": "dist/index.js",
@@ -15,7 +15,7 @@
     "test:integration:mssql": "jest --runInBand test/integration.mssql.test.ts"
   },
   "dependencies": {
-    "@ojp/node-driver": "file:../ojp-node-driver"
+    "@openjproxy/node-driver": "file:../ojp-node-driver"
   },
   "peerDependencies": {
     "typeorm": "^1.1.3"

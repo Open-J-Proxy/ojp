@@ -210,7 +210,7 @@ function generatedKeyProperties(generatedKeys: boolean | string[] | undefined): 
   if (!generatedKeys.length || generatedKeys.some((name) => typeof name !== 'string' || !name.trim())) {
     throw new TypeError('generatedKeys must contain at least one non-empty column name.');
   }
-  transportContainer ??= loadSync(require.resolve('@ojp/grpc-contract/proto/containers.proto'))
+  transportContainer ??= loadSync(require.resolve('@openjproxy/grpc-contract/proto/containers.proto'))
     .lookupType('ojp.transport.v1.Container');
   const bytesValue = Buffer.from(transportContainer.encode({
     array: { values: generatedKeys.map((name) => ({ s: name })) },
@@ -1894,7 +1894,7 @@ export class OjpClient {
    * `startTransaction()`/`commit()`/`rollback()` here is meant to be one self-contained
    * transaction, after which the session should behave like a fresh, autocommitting
    * connection again (matching real Postgres/MySQL session semantics, and what
-   * `@ojp/typeorm-driver` relies on for any plain statement issued after a
+   * `@openjproxy/node-typeorm-adapter` relies on for any plain statement issued after a
    * `dataSource.transaction()` block). Without this, such statements silently run inside an
    * unclosed transaction and are lost when the session is later closed.
    *

@@ -15,12 +15,10 @@
 #   6. Bumps all pom.xml versions to the release version
 #   7. Builds all Maven modules and the Docker image, then smoke-tests both
 #   8. Optionally deploys all modules to Maven Central after both startup gates pass
-#   9. Pushes the already-tested OJP Server Docker image to Docker Hub
-#  10. Updates all documentation to reference the new release version
-#  11. Creates a signed Git tag on the release commit
-#  12. Bumps all pom.xml versions to the next development version
-#  13. Commits and pushes all changes back to the current branch
-#  14. Creates a GitHub Release with auto-generated release notes
+#   9. Optionally pushes the already-tested OJP Server Docker image to Docker Hub
+#   10. Creates a Git tag and a GitHub Release
+#   11. Publishes any selected Node and ODBC releases
+#   12. Advances development versions only after all selected releases succeed
 #      (based on merged PRs since the previous tag, categorised by label
 #       as defined in .github/release.yml)
 #
@@ -39,14 +37,9 @@
 #     1.0.1-SNAPSHOT → release 1.0.1 → next dev 1.0.2-SNAPSHOT
 #     1.0.8-SNAPSHOT → release 1.0.8 → next dev 1.0.9-SNAPSHOT
 #
-# PRE-RELEASE VERSIONS (RC / SNAPSHOT-numbered):
-#   Release candidates and numbered snapshots are supported via release_version:
-#     release_version=1.0.0-RC1     → publish 1.0.0-RC1, no version bump, no 'latest' Docker tag
-#     release_version=1.0.0-RC2     → publish 1.0.0-RC2, no version bump, no 'latest' Docker tag
-#     release_version=1.0.0-SNAPSHOT1 → publish 1.0.0-SNAPSHOT1, no version bump
-#   After the pre-release validates, trigger the workflow again with no override to
-#   publish the final GA version and perform the normal SNAPSHOT → next-dev bump.
-#   Pre-releases are marked as GitHub pre-releases automatically.
+# PRE-RELEASE VERSIONS:
+#   Qualified versions are published as pre-releases without moving Docker latest.
+#   A manual override never changes committed versions, whether stable or qualified.
 #
 # LTS BRANCH VALIDATION:
 #   On lts/X.Y, only X.Y.z (and X.Y.z-qualifier) versions are allowed.
@@ -56,28 +49,31 @@
 #   Supply release_version to override the computed version.
 #   On main: any valid semver (plain or with qualifier) is accepted.
 #   On lts/X.Y: only X.Y.z or X.Y.z-qualifier is accepted.
-#   For plain GA versions the next development version is derived automatically.
-#   For pre-release versions no version bump is performed.
+#   Manual overrides never commit the override or advance development versions.
+#   The tag points to the original source tree; the override exists only in build artifacts.
 #
 # REQUIRED GITHUB SECRETS
 # -----------------------
+#   The following Sonatype and GPG secrets are required only for Maven Central:
 #   SONATYPE_USERNAME   Sonatype Central user-token username  (NOT your account username)
 #   SONATYPE_PASSWORD   Sonatype Central user-token password
 #   GPG_PRIVATE_KEY     ASCII-armored GPG private key (export: gpg --armor --export-secret-keys KEY_ID)
 #   GPG_PASSPHRASE      Passphrase for the GPG key
+#   The following Docker secrets are required only for Docker Hub:
 #   DOCKERHUB_USER      Docker Hub username (currently: rrobetti)
 #   DOCKERHUB_TOKEN     Docker Hub access token (Settings → Security → Access Tokens)
 #   RELEASE_TOKEN       PAT with repo+workflow scope (required to push workflow file changes)
-#   ODBC_RELEASES_TOKEN Fine-grained PAT with Contents:write on ojp-odbc-releases (only when Include ODBC release is selected)
+#   ODBC_RELEASES_TOKEN Fine-grained PAT with Contents:write on ojp-odbc-releases (only when ODBC is selected)
 #
 # HOW TO TRIGGER
 # --------------
 #   GitHub UI → Actions → "Release to Maven Central & Docker Hub" → Run workflow
 #   Check "Dry run" to validate the version calculation and build without publishing.
-#   Check "Skip Maven Central deployment" to continue the release without publishing
-#   to Maven Central; Docker Hub publishing and the remaining release steps still run.
-#   Check "Include ODBC release" to call the separate ODBC release workflow with
-#   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
+#   All external releases are disabled by default; select the desired destinations.
+#   ODBC uses the same release version and requires ODBC_RELEASES_TOKEN.
+#   Node uses package.json versions unless a Release version override is provided.
+#   A non-dry run still creates a GitHub Release and, without an override,
+#   advances development versions.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #
@@ -93,18 +89,28 @@ on:
         required: false
         default: 'false'
         type: boolean
-      skip_maven_central:
-        description: 'Skip Maven Central deployment and continue the remaining release steps'
+      release_maven_central:
+        description: 'Release JDBC to Maven Central'
+        required: false
+        default: 'false'
+        type: boolean
+      release_docker_hub:
+        description: 'Release images to Docker Hub'
+        required: false
+        default: 'false'
+        type: boolean
+      include_node:
+        description: 'Release OJP node client to NPM'
         required: false
         default: 'false'
         type: boolean
       include_odbc:
-        description: 'Also publish ODBC binaries for the same release version'
+        description: 'Release ODBC to ojp-odbc-releases'
         required: false
         default: 'false'
         type: boolean
       release_version:
-        description: 'Optional release version override (e.g. 1.2.0, 2.0.0). Leave blank to auto-derive from the current pom SNAPSHOT version.'
+        description: 'Optional temporary release version. Leave blank to release the committed POM version and advance it after success.'
         required: false
         default: ''
         type: string
@@ -145,7 +151,7 @@ jobs:
               sys.exit("ODBC archives are only available for major and feature releases (X.Y.0)")
           '
             if [[ "$DRY_RUN" != "true" && -z "$ODBC_RELEASES_TOKEN" ]]; then
-              echo "::error::Set ODBC_RELEASES_TOKEN before enabling Include ODBC release."
+              echo "::error::Set ODBC_RELEASES_TOKEN before enabling Release ODBC to ojp-odbc-releases."
               exit 1
             fi
           fi
@@ -157,6 +163,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.versions.outputs.release }}
+      next_version: ${{ steps.versions.outputs.next }}
+      release_sha: ${{ steps.tag.outputs.sha }}
+      base_sha: ${{ steps.preflight.outputs.sha }}
     # Requires manual approval by rrobetti before the job starts.
     # Configure the "release" environment in repository Settings → Environments
     # with rrobetti as a required reviewer.
@@ -198,7 +207,13 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+      - name: Verify release version and Git logic
+        run: |
+          bash scripts/test-release-logic.sh
+          python3 scripts/test-release-workflow.py
+
       - name: Verify Git push access
+        id: preflight
         if: ${{ inputs.dry_run == false }}
         run: |
           set -euo pipefail
@@ -224,6 +239,7 @@ jobs:
             exit 1
           fi
           git tag -d "${PREFLIGHT_TAG}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Branch and tag pushes verified successfully."
 
       # -----------------------------------------------------------------------
@@ -231,14 +247,27 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Validate required secrets
         if: ${{ inputs.dry_run == false }}
+        env:
+          RELEASE_MAVEN: ${{ inputs.release_maven_central }}
+          RELEASE_DOCKER: ${{ inputs.release_docker_hub }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           missing=()
-          [[ -z "${{ secrets.SONATYPE_USERNAME }}"  ]] && missing+=("SONATYPE_USERNAME")
-          [[ -z "${{ secrets.SONATYPE_PASSWORD }}"  ]] && missing+=("SONATYPE_PASSWORD")
-          [[ -z "${{ secrets.GPG_PRIVATE_KEY }}"    ]] && missing+=("GPG_PRIVATE_KEY")
-          [[ -z "${{ secrets.GPG_PASSPHRASE }}"     ]] && missing+=("GPG_PASSPHRASE")
-          [[ -z "${{ secrets.DOCKERHUB_USER }}"     ]] && missing+=("DOCKERHUB_USER")
-          [[ -z "${{ secrets.DOCKERHUB_TOKEN }}"    ]] && missing+=("DOCKERHUB_TOKEN")
+          if [[ "$RELEASE_MAVEN" == "true" ]]; then
+            [[ -z "$SONATYPE_USERNAME" ]] && missing+=("SONATYPE_USERNAME")
+            [[ -z "$SONATYPE_PASSWORD" ]] && missing+=("SONATYPE_PASSWORD")
+            [[ -z "$GPG_PRIVATE_KEY" ]] && missing+=("GPG_PRIVATE_KEY")
+            [[ -z "$GPG_PASSPHRASE" ]] && missing+=("GPG_PASSPHRASE")
+          fi
+          if [[ "$RELEASE_DOCKER" == "true" ]]; then
+            [[ -z "$DOCKERHUB_USER" ]] && missing+=("DOCKERHUB_USER")
+            [[ -z "$DOCKERHUB_TOKEN" ]] && missing+=("DOCKERHUB_TOKEN")
+          fi
           if [[ ${#missing[@]} -gt 0 ]]; then
             echo "ERROR: The following required secrets are not configured:" >&2
             printf '  - %s\n' "${missing[@]}" >&2
@@ -252,7 +281,7 @@ jobs:
       # 3. Validate Docker Hub credentials (fast-fail before any version changes)
       # -----------------------------------------------------------------------
       - name: Validate Docker Hub credentials
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: |
           echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login \
             --username "${{ secrets.DOCKERHUB_USER }}" \
@@ -274,7 +303,7 @@ jobs:
           server-id: central
           server-username: SONATYPE_USERNAME
           server-password: SONATYPE_PASSWORD
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-private-key: ${{ inputs.dry_run == false && inputs.release_maven_central && secrets.GPG_PRIVATE_KEY || '' }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
 
       - name: Show Maven version
@@ -285,102 +314,23 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Compute versions
         id: versions
+        env:
+          RELEASE_OVERRIDE: ${{ inputs.release_version }}
         run: |
-          # ── Determine current branch ────────────────────────────────────────
+          set -euo pipefail
           BRANCH="${GITHUB_REF_NAME}"
-          echo "Branch: ${BRANCH}"
-
-          # ── Detect if this is an LTS branch (lts/X.Y) ─────────────────────
-          LTS_BRANCH=false
-          LTS_MAJOR=""
-          LTS_MINOR=""
-          if echo "${BRANCH}" | grep -qE '^lts/[0-9]+\.[0-9]+$'; then
-            LTS_BRANCH=true
-            LTS_MAJOR=$(echo "${BRANCH}" | cut -d/ -f2 | cut -d. -f1)
-            LTS_MINOR=$(echo "${BRANCH}" | cut -d/ -f2 | cut -d. -f2)
-            echo "LTS branch detected: ${BRANCH} (allowed line: ${LTS_MAJOR}.${LTS_MINOR}.x)"
-          fi
-
-          # ── Read current pom version ────────────────────────────────────────
           CURRENT=$(./mvnw help:evaluate -Dexpression=project.version -q -DforceStdout)
-          echo "Current version: ${CURRENT}"
+          PLAN=$(bash scripts/release-version.sh "$BRANCH" "$CURRENT" "$RELEASE_OVERRIDE")
+          IFS='|' read -r RELEASE NEXT IS_PRERELEASE LTS_BRANCH <<< "$PLAN"
 
-          # ── Determine release version ───────────────────────────────────────
-          IS_PRERELEASE=false
-          if [[ -n "${{ inputs.release_version }}" ]]; then
-            RELEASE="${{ inputs.release_version }}"
-            echo "Using provided release version: ${RELEASE}"
-
-            # Validate format: plain X.Y.Z  OR  X.Y.Z-<qualifier>
-            # Qualifier must start with a letter (e.g. RC1, RC2, SNAPSHOT1, alpha1)
-            if ! echo "${RELEASE}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z][A-Za-z0-9]*)?$'; then
-              echo "ERROR: release_version '${RELEASE}' must be X.Y.Z or X.Y.Z-<qualifier> (e.g. 1.2.0, 1.0.0-RC1)." >&2
-              exit 1
-            fi
-
-            # Detect pre-release (qualifier present)
-            if echo "${RELEASE}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+-'; then
-              IS_PRERELEASE=true
-              echo "Pre-release version detected: ${RELEASE} (no version bump will be performed)"
-            fi
-          else
-            # Auto-derive from SNAPSHOT: only plain X.Y.Z-SNAPSHOT is allowed here
-            if [[ "${CURRENT}" != *"-SNAPSHOT" ]]; then
-              echo "ERROR: Current version '${CURRENT}' does not end in -SNAPSHOT." >&2
-              echo "Only SNAPSHOT versions can be released automatically, or provide a custom release version." >&2
-              exit 1
-            fi
-            RELEASE="${CURRENT%-SNAPSHOT}"
-
-            # Validate that the auto-derived release is a plain X.Y.Z
-            if ! echo "${RELEASE}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "ERROR: Auto-derived release version '${RELEASE}' is not a valid semver X.Y.Z." >&2
-              exit 1
-            fi
-          fi
-
-          # ── Extract numeric base (X.Y.Z) from release version ──────────────
-          # For pre-releases like 1.0.0-RC1, we need 1.0.0 for LTS validation
-          # and next-version logic (not used for pre-releases but extracted anyway)
-          BASE_RELEASE="${RELEASE%%-*}"
-          REL_MAJOR=$(echo "${BASE_RELEASE}" | cut -d. -f1)
-          REL_MINOR=$(echo "${BASE_RELEASE}" | cut -d. -f2)
-          REL_PATCH=$(echo "${BASE_RELEASE}" | cut -d. -f3)
-
-          # ── Validate release version against LTS branch constraint ──────────
-          if [[ "${LTS_BRANCH}" == "true" ]]; then
-            if [[ "${REL_MAJOR}" != "${LTS_MAJOR}" || "${REL_MINOR}" != "${LTS_MINOR}" ]]; then
-              echo "ERROR: Branch '${BRANCH}' only allows ${LTS_MAJOR}.${LTS_MINOR}.x releases." >&2
-              echo "       Attempted release version: ${RELEASE}" >&2
-              exit 1
-            fi
-          fi
-
-          # ── Check that the release tag does not already exist ───────────────
-          # RC and milestone versions may reuse a tag name as their release
-          # candidate/milestone is advanced.
-          if [[ ! "${RELEASE}" =~ -(RC|M)[0-9]+$ ]] \
-              && git ls-remote --tags origin "refs/tags/v${RELEASE}" | grep -q "refs/tags/v${RELEASE}"; then
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v${RELEASE}" >/dev/null || status=$?
+          if [[ "$status" == 0 ]]; then
             echo "ERROR: Tag v${RELEASE} already exists. Did you forget to bump the version?" >&2
             exit 1
-          fi
-
-          # ── Compute next development version ────────────────────────────────
-          # Pre-releases: no version bump — NEXT equals CURRENT (pom is reverted after publish)
-          # LTS branch: always increment patch only
-          # main branch after X.Y.0 release: bump minor (new feature cycle)
-          # main branch after X.Y.Z (Z > 0): increment patch
-          if [[ "${IS_PRERELEASE}" == "true" ]]; then
-            NEXT="${CURRENT}"
-          elif [[ "${LTS_BRANCH}" == "true" ]]; then
-            NEXT_PATCH=$((REL_PATCH + 1))
-            NEXT="${REL_MAJOR}.${REL_MINOR}.${NEXT_PATCH}-SNAPSHOT"
-          elif [[ "${BRANCH}" == "main" && "${REL_PATCH}" == "0" ]]; then
-            NEXT_MINOR=$((REL_MINOR + 1))
-            NEXT="${REL_MAJOR}.${NEXT_MINOR}.0-SNAPSHOT"
-          else
-            NEXT_PATCH=$((REL_PATCH + 1))
-            NEXT="${REL_MAJOR}.${REL_MINOR}.${NEXT_PATCH}-SNAPSHOT"
+          elif [[ "$status" != 2 ]]; then
+            echo "ERROR: Unable to check existing release tags." >&2
+            exit "$status"
           fi
 
           echo "Release version : ${RELEASE}"
@@ -464,7 +414,7 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Deploy to Maven Central
         id: central_deploy
-        if: ${{ inputs.dry_run == false && inputs.skip_maven_central == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_maven_central == true }}
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
@@ -492,11 +442,11 @@ jobs:
       #    Fat JAR is already built by step 7 (./mvnw clean package).
       # -----------------------------------------------------------------------
       - name: Log in to Docker Hub
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin
 
       - name: Push tested Docker image (${{ steps.versions.outputs.release }})
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ inputs.dry_run == false && inputs.release_docker_hub == true }}
         run: |
           IMAGE="rrobetti/ojp:${{ steps.versions.outputs.release }}"
           docker tag "$IMAGE" "$IMAGE-slim"
@@ -524,6 +474,7 @@ jobs:
       #                <version><old></version>  →  <version><new></version>
       # -----------------------------------------------------------------------
       - name: Update documentation to ${{ steps.versions.outputs.release }}
+        if: ${{ inputs.release_version == '' }}
         run: |
           NEW="${{ steps.versions.outputs.release }}"
           echo "Updating documentation references to ${NEW}"
@@ -539,53 +490,41 @@ jobs:
           git diff --name-only
 
       # -----------------------------------------------------------------------
-      # 11. Commit release (pom changes + docs update) and create tag
+      # 11. For automatic releases, tag the release-version source tree.
+      #     Manual versions exist only in the build; tag the original source.
       # -----------------------------------------------------------------------
       - name: Commit release pom changes and create tag
+        id: tag
         if: ${{ inputs.dry_run == false }}
+        env:
+          RELEASE_OVERRIDE: ${{ inputs.release_version }}
         run: |
-          git add -A -- ':!**/target/**'
-          git commit -m "chore(release): prepare release ${{ steps.versions.outputs.release }}"
+          set -euo pipefail
+          if [[ -z "$RELEASE_OVERRIDE" ]]; then
+            git add -A -- ':!**/target/**'
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(release): prepare release ${{ steps.versions.outputs.release }}"
+            fi
+          fi
           git tag -a "v${{ steps.versions.outputs.release }}" \
               -m "Release ${{ steps.versions.outputs.release }}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # -----------------------------------------------------------------------
-      # 12. Set next development (SNAPSHOT) version
-      #     Skipped for pre-releases (RC, SNAPSHOT-numbered, etc.) — the pom
-      #     stays at the current SNAPSHOT version so the repository state is
-      #     unchanged after a pre-release publication.
+      # 12. Push the release tag. The branch advances only after every release succeeds.
       # -----------------------------------------------------------------------
-      - name: Set next development version (${{ steps.versions.outputs.next }})
-        if: ${{ steps.versions.outputs.is_prerelease == 'false' }}
-        run: |
-          ./mvnw --batch-mode -Podbc-integration-tests,odbc-driver-versioning versions:set \
-              -DnewVersion=${{ steps.versions.outputs.next }} \
-              -DprocessAllModules=true \
-              -DgenerateBackupPoms=false \
-              --no-transfer-progress
-
-      - name: Commit next development version
-        if: ${{ inputs.dry_run == false && steps.versions.outputs.is_prerelease == 'false' }}
-        run: |
-          git add -A -- ':!**/target/**'
-          git commit -m "chore(release): prepare next development iteration ${{ steps.versions.outputs.next }}"
-
-      # -----------------------------------------------------------------------
-      # 13. Push commits and release tag to the current branch
-      # -----------------------------------------------------------------------
-      - name: Push commits and tag
+      - name: Push release tag
         if: ${{ inputs.dry_run == false }}
         run: |
           GIT_TRACE=1 GIT_TRACE_PACKET=1 \
-          git push --verbose --atomic origin \
-            "HEAD:refs/heads/${{ steps.versions.outputs.branch }}" \
+          git push --verbose origin \
             "refs/tags/v${{ steps.versions.outputs.release }}:refs/tags/v${{ steps.versions.outputs.release }}"
 
       # -----------------------------------------------------------------------
       # 14. Create GitHub Release from the new tag
       #     Release notes are generated automatically from merged pull requests
       #     since the previous release, categorised by label as defined in
-      #     .github/release.yml.  A fixed "Artifacts" footer is appended.
+      #     .github/release.yml. Links are appended for selected artifacts.
       # -----------------------------------------------------------------------
       - name: Create GitHub Release
         if: ${{ inputs.dry_run == false }}
@@ -607,15 +546,14 @@ jobs:
               target_commitish: '${{ steps.versions.outputs.branch }}',
             });
 
-            // Append a fixed artifacts footer to the auto-generated body.
-            const artifactsFooter = [
-              '',
-              '---',
-              '',
-              '### 📦 Artifacts',
-              `- **Maven Central:** [org.openjproxy](https://central.sonatype.com/search?q=org.openjproxy&smo=true)`,
-              `- **Docker Hub:** [rrobetti/ojp:${{ steps.versions.outputs.release }}](https://hub.docker.com/r/rrobetti/ojp)`,
-            ].join('\n');
+            const artifacts = [];
+            if (${{ inputs.release_maven_central }}) {
+              artifacts.push(`- **Maven Central:** [org.openjproxy](https://central.sonatype.com/search?q=org.openjproxy&smo=true)`);
+            }
+            if (${{ inputs.release_docker_hub }}) {
+              artifacts.push(`- **Docker Hub:** [rrobetti/ojp:${{ steps.versions.outputs.release }}](https://hub.docker.com/r/rrobetti/ojp)`);
+            }
+            const artifactsFooter = artifacts.length ? ['', '---', '', '### 📦 Artifacts', ...artifacts].join('\n') : '';
 
             const isPrerelease = '${{ steps.versions.outputs.is_prerelease }}' === 'true';
             // LTS maintenance releases must not become the "Latest" release,
@@ -650,11 +588,24 @@ jobs:
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           echo "| Previous version | \`${{ steps.versions.outputs.current }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Released version | \`${{ steps.versions.outputs.release }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Planned next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Maven Central release requested | \`${{ inputs.release_maven_central }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Docker Hub release requested | \`${{ inputs.release_docker_hub }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ODBC release requested | \`${{ inputs.include_odbc }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Node release requested | \`${{ inputs.include_node }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Maven Central:** https://central.sonatype.com/search?q=org.openjproxy" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Docker Hub:** https://hub.docker.com/r/rrobetti/ojp" >> "$GITHUB_STEP_SUMMARY"
+
+  release-node:
+    name: Release Node client
+    needs: release
+    if: ${{ inputs.include_node == true }}
+    uses: ./.github/workflows/release-node.yml
+    with:
+      version: ${{ inputs.release_version }}
+      dry_run: ${{ inputs.dry_run }}
+    permissions:
+      contents: write
+      id-token: write
 
   release-odbc:
     name: Release ODBC
@@ -666,4 +617,57 @@ jobs:
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
     permissions:
-      contents: read
+      contents: write
+
+  advance-development:
+    name: Advance development versions
+    needs: [release, release-node, release-odbc]
+    if: >-
+      ${{ !cancelled() && inputs.dry_run == false && inputs.release_version == '' &&
+          needs.release.result == 'success' &&
+          (inputs.include_node == false || needs.release-node.result == 'success') &&
+          (inputs.include_odbc == false || needs.release-odbc.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release.outputs.release_sha }}
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+      - name: Verify release branch has not advanced
+        env:
+          BASE_SHA: ${{ needs.release.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin "refs/heads/${GITHUB_REF_NAME}"
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$BASE_SHA" ]]; then
+            echo "::error::Release branch changed during publication. Advance development versions manually after reviewing the release."
+            exit 1
+          fi
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+      - name: Set next Maven development version
+        env:
+          NEXT_VERSION: ${{ needs.release.outputs.next_version }}
+        run: |
+          ./mvnw --batch-mode -Podbc-integration-tests,odbc-driver-versioning versions:set \
+            -DnewVersion="$NEXT_VERSION" -DprocessAllModules=true \
+            -DgenerateBackupPoms=false --no-transfer-progress
+      - name: Set next Node development versions
+        if: ${{ inputs.include_node == true }}
+        run: node ojp-node-driver/scripts/bump-release-versions.js "$GITHUB_REF_NAME"
+      - name: Commit and push development versions
+        env:
+          NEXT_VERSION: ${{ needs.release.outputs.next_version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A -- ':!**/target/**'
+          git commit -m "chore(release): prepare next development iteration ${NEXT_VERSION}"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"

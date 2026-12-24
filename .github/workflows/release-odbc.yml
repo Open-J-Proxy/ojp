@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: OJP release version (for example 1.2.0 or 1.2.0-RC1)
-        required: true
+        description: Optional release version; blank uses the root POM version
+        required: false
+        default: ''
         type: string
       dry_run:
         description: Build and verify archives without publishing
@@ -24,15 +25,15 @@ on:
         default: false
         type: boolean
 
-permissions:
-  contents: read
-
 jobs:
   authorize:
     name: Authorize ODBC release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       trusted_caller: ${{ steps.caller.outputs.trusted_caller }}
+      standalone: ${{ steps.caller.outputs.standalone }}
     steps:
       - name: Require authorized release user
         if: ${{ github.actor != 'rrobetti' }}
@@ -47,12 +48,19 @@ jobs:
           else
             echo "trusted_caller=false" >> "$GITHUB_OUTPUT"
           fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release-odbc.yml@$GITHUB_REF" ]]; then
+            echo "standalone=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "standalone=false" >> "$GITHUB_OUTPUT"
+          fi
 
   approval:
     name: Approve standalone ODBC release
     needs: authorize
     if: ${{ inputs.dry_run == false && needs.authorize.outputs.trusted_caller != 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     environment: release
     steps:
       - run: echo "ODBC release approved."
@@ -62,8 +70,11 @@ jobs:
     needs: [authorize, approval]
     if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      next_version: ${{ steps.plan.outputs.next_version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -74,9 +85,18 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
           ODBC_RELEASES_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
+          STANDALONE: ${{ needs.authorize.outputs.standalone }}
         run: |
           set -euo pipefail
-          python3 scripts/odbc-release-plan.py --version "$RELEASE_VERSION" > "$RUNNER_TEMP/odbc-plan.json"
+          args=(--version "$RELEASE_VERSION")
+          if [[ "$STANDALONE" == "true" && -z "$RELEASE_VERSION" ]]; then
+            if [[ "$GITHUB_REF_TYPE" != "branch" ]]; then
+              echo "::error::Automatic standalone releases must run from a branch."
+              exit 1
+            fi
+            args+=(--branch "$GITHUB_REF_NAME")
+          fi
+          python3 scripts/odbc-release-plan.py "${args[@]}" > "$RUNNER_TEMP/odbc-plan.json"
           python3 -c '
           import json, os, sys
           with open(os.path.join(os.environ["RUNNER_TEMP"], "odbc-plan.json"), encoding="utf-8") as plan_file:
@@ -87,11 +107,14 @@ jobs:
               sys.exit("Set ODBC_RELEASES_TOKEN before publishing ODBC archives")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
               output_file.write("version=" + plan["version"] + "\n")
+              output_file.write("next_version=" + plan.get("next_version", "") + "\n")
           '
 
   build:
     name: Build ODBC archives
     needs: plan
+    # Approval is intentionally skipped for integrated releases and dry runs.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     uses: ./.github/workflows/odbc-release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -101,7 +124,10 @@ jobs:
   verify:
     name: Verify ODBC archives
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -125,8 +151,10 @@ jobs:
   publish:
     name: Publish ODBC release
     needs: [plan, verify]
-    if: ${{ inputs.dry_run == false }}
+    if: ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -156,22 +184,71 @@ jobs:
           else
             args=(release create "$tag" "${archives[@]}" --repo "$repository"
               --title "OJP ODBC ${RELEASE_VERSION}"
-              --notes "ODBC driver binaries for OJP ${RELEASE_VERSION}. Built from https://github.com/Open-J-Proxy/ojp/tree/v${RELEASE_VERSION}.")
+              --notes "ODBC driver binaries for OJP ${RELEASE_VERSION}. Built from https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}.")
             if [[ "$RELEASE_VERSION" == *-* ]]; then args+=(--prerelease); fi
             gh "${args[@]}"
           fi
 
+  next-development:
+    name: Prepare next development version
+    needs: [authorize, plan, build, verify, publish]
+    if: ${{ !cancelled() && needs.authorize.outputs.standalone == 'true' && inputs.version == '' && inputs.dry_run == false && needs.authorize.result == 'success' && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: temurin
+          cache: maven
+      - name: Advance and push next development version
+        env:
+          NEXT_VERSION: ${{ needs.plan.outputs.next_version }}
+        run: |
+          set -euo pipefail
+          branch_ref="refs/heads/$GITHUB_REF_NAME"
+          check_branch() {
+            git fetch --no-tags origin "$branch_ref"
+            if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+              echo "::error::Branch changed since the release started; update the next version manually."
+              exit 1
+            fi
+          }
+          [[ "$GITHUB_REF_TYPE" == "branch" && -n "$NEXT_VERSION" ]]
+          check_branch
+          ./mvnw --batch-mode -Podbc-integration-tests,odbc-driver-versioning versions:set \
+            -DnewVersion="$NEXT_VERSION" -DprocessAllModules=true \
+            -DgenerateBackupPoms=false --no-transfer-progress
+          git add -u -- 'pom.xml' ':(glob)**/pom.xml'
+          git diff --exit-code
+          git diff --cached --quiet && { echo "::error::No version changes to commit."; exit 1; }
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(release): prepare next development iteration $NEXT_VERSION"
+          check_branch
+          git push origin "HEAD:$branch_ref"
+
   summary:
     name: ODBC release summary
-    needs: [plan, build, verify, publish]
+    needs: [plan, build, verify, publish, next-development]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Summarize run
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
+          NEXT_RESULT: ${{ needs.next-development.result }}
+          NEXT_VERSION: ${{ needs.plan.outputs.next_version }}
         run: |
           {
             echo "### ODBC Release Summary"
@@ -182,5 +259,8 @@ jobs:
             else
               echo "| Published to | [ojp-odbc-releases](https://github.com/Open-J-Proxy/ojp-odbc-releases/releases/tag/v${RELEASE_VERSION}) |"
               echo "| Publish job | \`${PUBLISH_RESULT}\` |"
+            fi
+            if [[ -n "$NEXT_VERSION" && "$DRY_RUN" != "true" ]]; then
+              echo "| Next development version | \`${NEXT_VERSION}\` (job: \`${NEXT_RESULT}\`) |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

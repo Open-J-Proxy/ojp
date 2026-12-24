@@ -65,13 +65,11 @@ source directories. A dry run performs all these checks but never publishes.
    commit the changes and pass CI. npm versions are immutable.
 2. Run **Release Node client** from `main` or an `lts/*` branch with **Dry
    run** selected. Alternatively select **Include Node client release** and
-   **Dry run** in the main release workflow. The standalone workflow requires
-   approval by `rrobetti` before building, including for dry runs. The main
-   release's approval covers the start of the integrated Node build.
-3. Once checks pass, run again without dry run and approve the `release`
-   environment for the publish job, including for integrated releases. This is
-   separate from the initial approval because npm trusted publishing uses that
-   environment. The contract is published first, followed by the driver.
+   **Dry run** in the main release workflow. The `release` environment requires
+   approval before the Node workflow starts building, including for dry runs.
+3. Once checks pass, run again without dry run. The same environment approval
+   happens before the build; the contract is published first, followed by the
+   driver after all checks pass.
    If the exact contract version already exists, its protocol files and
    recorded hash must match before it is reused. Prereleases use `next`;
    stable versions use `latest`.

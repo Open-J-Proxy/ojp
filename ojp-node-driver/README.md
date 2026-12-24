@@ -1,12 +1,12 @@
-# @ojp/node-driver
+# @openjproxy/node-driver
 
 Node.js/TypeScript driver for **OJP (Open J Proxy)**. Connects to `ojp-server` via
 gRPC, using the same contract (`StatementService.proto`) as the official JDBC driver.
 
 > Status: **MVP under development**. API subject to change until stable v1.0.0.
 
-Install the published driver with `npm install @ojp/node-driver`. It brings in the
-matching `@ojp/grpc-contract` automatically. Release and registry configuration
+Install the published driver with `npm install @openjproxy/node-driver`. It brings in the
+matching `@openjproxy/grpc-contract` automatically. Release and registry configuration
 instructions are in [RELEASING.md](RELEASING.md).
 
 ## Current Implementation Level Assessment
@@ -294,7 +294,7 @@ NestJS).
 ## Architecture
 
 ```
-[Node.js App] --> [@ojp/node-driver] --gRPC/HTTP2--> [ojp-server] --JDBC--> [Database]
+[Node.js App] --> [@openjproxy/node-driver] --gRPC/HTTP2--> [ojp-server] --JDBC--> [Database]
 ```
 
 - There is no connection pool on the Node client side — the real pool lives in `ojp-server`.
@@ -391,7 +391,7 @@ when duplicate effects would be unsafe.
 The client also shares a fail-fast admission limit across clients for the same pool.
 `clientThrottleMode` selects `reactive` (default), `proactive`, `combined`, or `off`.
 Active transactions bypass admission checks; callers do not manage permits.
-- The `.proto` contract is consumed from [`@ojp/grpc-contract`](../ojp-grpc-contract), a
+- The `.proto` contract is consumed from [`@openjproxy/grpc-contract`](../ojp-grpc-contract), a
   versioned, hash-pinned package distributing the same contract used by `ojp-jdbc-driver`
   and `ojp-server` (see that package's README for its versioning policy and how it's kept
   in sync with the centralized contract).
@@ -419,7 +419,7 @@ jdbc:ojp[host1:1059,host2:1059]_mysql://localhost:3306/mydb
 ## Basic usage
 
 ```ts
-import { OjpClient } from '@ojp/node-driver';
+import { OjpClient } from '@openjproxy/node-driver';
 
 const client = new OjpClient('jdbc:ojp[localhost:1059]_h2:mem:testdb', {
   user: 'sa',
@@ -786,7 +786,7 @@ dedicated XA RPCs (`xaStart`/`xaEnd`/`xaPrepare`/`xaCommit`/`xaRollback`/`xaReco
 manager (a hand-rolled 2PC coordinator, or a library that speaks this shape).
 
 ```ts
-import { OjpXADataSource, xaConstants } from '@ojp/node-driver';
+import { OjpXADataSource, xaConstants } from '@openjproxy/node-driver';
 
 const xaDs = new OjpXADataSource(
   'jdbc:ojp[localhost:1065]_postgresql://localhost:5442/ojptest',

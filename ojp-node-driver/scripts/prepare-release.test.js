@@ -16,7 +16,9 @@ test('stages publishable packages with an exact contract dependency', () => {
     assert.equal(result.status, 0, result.stderr);
     const contract = require(path.join(output, 'contract/package.json'));
     const driver = require(path.join(output, 'driver/package.json'));
-    assert.equal(driver.dependencies['@ojp/grpc-contract'], contract.version);
+    assert.equal(contract.name, '@openjproxy/grpc-contract');
+    assert.equal(driver.name, '@openjproxy/node-driver');
+    assert.equal(driver.dependencies['@openjproxy/grpc-contract'], contract.version);
     assert.equal(driver.private, undefined);
     assert.equal(contract.private, undefined);
     for (const file of ['contract/LICENSE', 'contract/proto/StatementService.proto',

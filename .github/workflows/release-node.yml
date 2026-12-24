@@ -62,12 +62,12 @@ jobs:
           mkdir "$RUNNER_TEMP/node-artifacts" "$RUNNER_TEMP/node-consumer"
           npm pack "$RUNNER_TEMP/node-staging/contract" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"
           npm pack "$RUNNER_TEMP/node-staging/driver" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"
-          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'ojp-grpc-contract-*.tgz' -print)
-          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'ojp-node-driver-*.tgz' -print)
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
+          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-node-driver-*.tgz' -print)
           test -f "$contract" && test -f "$driver"
           cd "$RUNNER_TEMP/node-consumer"
           npm install --ignore-scripts --no-save "$contract" "$driver"
-          node -e "require('@ojp/node-driver'); require.resolve('@ojp/grpc-contract/proto/StatementService.proto')"
+          node -e "require('@openjproxy/node-driver'); require.resolve('@openjproxy/grpc-contract/proto/StatementService.proto')"
       - name: Build and start OJP server
         run: |
           set -euo pipefail
@@ -118,15 +118,15 @@ jobs:
       - name: Publish contract if this version is new
         run: |
           set -euo pipefail
-          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'ojp-grpc-contract-*.tgz' -print)
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
           test -f "$contract"
           mkdir "$RUNNER_TEMP/local-contract" "$RUNNER_TEMP/registry-contract"
           tar -xzf "$contract" -C "$RUNNER_TEMP/local-contract"
           version=$(node -p "require(process.argv[1]).version" "$RUNNER_TEMP/local-contract/package/package.json")
           status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            "https://registry.npmjs.org/@ojp%2fgrpc-contract/$version")
+            "https://registry.npmjs.org/@openjproxy%2fgrpc-contract/$version")
           if [[ "$status" == 200 ]]; then
-            npm pack "@ojp/grpc-contract@$version" --ignore-scripts --pack-destination "$RUNNER_TEMP/registry-contract"
+            npm pack "@openjproxy/grpc-contract@$version" --ignore-scripts --pack-destination "$RUNNER_TEMP/registry-contract"
             remote=$(find "$RUNNER_TEMP/registry-contract" -maxdepth 1 -name '*.tgz' -print)
             tar -xzf "$remote" -C "$RUNNER_TEMP/registry-contract"
             diff -r "$RUNNER_TEMP/local-contract/package/proto" "$RUNNER_TEMP/registry-contract/package/proto"
@@ -143,7 +143,7 @@ jobs:
       - name: Publish driver
         run: |
           set -euo pipefail
-          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'ojp-node-driver-*.tgz' -print)
+          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-node-driver-*.tgz' -print)
           test -f "$driver"
           version=$(tar -xOzf "$driver" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
           tag=latest

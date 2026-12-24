@@ -1,7 +1,7 @@
-# @ojp/grpc-contract
+# @openjproxy/grpc-contract
 
 Versioned source of truth for the **OJP gRPC/Protobuf contract** (`.proto` files) used by
-Java and non-Java clients, including [`@ojp/node-driver`](../ojp-node-driver).
+Java and non-Java clients, including [`@openjproxy/node-driver`](../ojp-node-driver).
 
 > Status: **MVP under development**. API subject to change until stable v1.0.0 of the
 > OJP Node.js ecosystem as a whole.
@@ -45,7 +45,7 @@ merge unnoticed.
 ```json
 {
   "dependencies": {
-    "@ojp/grpc-contract": "1.0.0"
+    "@openjproxy/grpc-contract": "1.0.0"
   }
 }
 ```
@@ -53,11 +53,11 @@ merge unnoticed.
 ```ts
 import * as path from 'path';
 
-const protoPath = require.resolve('@ojp/grpc-contract/proto/StatementService.proto');
+const protoPath = require.resolve('@openjproxy/grpc-contract/proto/StatementService.proto');
 ```
 
 Consumers in this workspace use a `file:` reference
-(`"@ojp/grpc-contract": "file:../ojp-grpc-contract"`). This resolves to the local
+(`"@openjproxy/grpc-contract": "file:../ojp-grpc-contract"`). This resolves to the local
 checkout, not a version pin. The Node release workflow stages a manifest with the
 exact contract version for npm consumers; see
 [`ojp-node-driver/RELEASING.md`](../ojp-node-driver/RELEASING.md).

@@ -1,4 +1,4 @@
-import { ParameterType, TemporalType } from '@ojp/node-driver';
+import { ParameterType, TemporalType } from '@openjproxy/node-driver';
 
 /**
  * Stands in for the `mssql` package's type constructors (`mssql.Int`, `mssql.Decimal(p, s)`,

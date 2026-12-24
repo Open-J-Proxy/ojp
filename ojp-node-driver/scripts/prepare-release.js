@@ -35,7 +35,7 @@ if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(contr
 
 prepare('ojp-grpc-contract', 'contract', ['proto', 'CONTRACT_HASH.json', 'README.md'], () => {});
 prepare('ojp-node-driver', 'driver', ['dist', 'proto-includes', 'README.md', 'RELEASING.md'], (manifest) => {
-  manifest.dependencies['@ojp/grpc-contract'] = contract.version;
+  manifest.dependencies['@openjproxy/grpc-contract'] = contract.version;
   manifest.files.push('RELEASING.md');
   delete manifest.devDependencies;
   delete manifest.overrides;

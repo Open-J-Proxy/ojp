@@ -1,6 +1,6 @@
 'use strict';
 
-const { OjpClient } = require('@ojp/node-driver');
+const { OjpClient } = require('@openjproxy/node-driver');
 
 async function main() {
   const endpoint = process.env.OJP_TEST_H2_ADDR || 'localhost:1059';

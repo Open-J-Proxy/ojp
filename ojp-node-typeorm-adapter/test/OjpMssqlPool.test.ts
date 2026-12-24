@@ -1,4 +1,4 @@
-import { OjpTypedParam, ParameterType } from '@ojp/node-driver';
+import { OjpTypedParam, ParameterType } from '@openjproxy/node-driver';
 import { OjpMssqlPool } from '../src/mssql/OjpMssqlPool';
 import { OjpMssqlRequest } from '../src/mssql/OjpMssqlRequest';
 import { mssqlTypes } from '../src/mssql/mssqlTypes';
@@ -12,8 +12,8 @@ const mockCommit = jest.fn();
 const mockRollback = jest.fn();
 const mockClose = jest.fn();
 
-jest.mock('@ojp/node-driver', () => {
-  const actual = jest.requireActual('@ojp/node-driver');
+jest.mock('@openjproxy/node-driver', () => {
+  const actual = jest.requireActual('@openjproxy/node-driver');
   return {
     ...actual,
     OjpClient: jest.fn().mockImplementation(() => ({

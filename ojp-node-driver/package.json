@@ -1,5 +1,5 @@
 {
-  "name": "@ojp/node-driver",
+  "name": "@openjproxy/node-driver",
   "version": "1.0.0",
   "description": "Node.js/TypeScript driver for OJP (Open J Proxy) via gRPC.",
   "main": "dist/index.js",
@@ -70,7 +70,7 @@
   "dependencies": {
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
-    "@ojp/grpc-contract": "file:../ojp-grpc-contract",
+    "@openjproxy/grpc-contract": "file:../ojp-grpc-contract",
     "protobufjs": "7.6.6"
   },
   "devDependencies": {

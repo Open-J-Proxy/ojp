@@ -1,7 +1,7 @@
 # Releasing the Node client
 
 The `Release Node client` workflow builds public npm packages for
-`@ojp/grpc-contract` and `@ojp/node-driver`. Driver and contract versions come
+`@openjproxy/grpc-contract` and `@openjproxy/node-driver`. Driver and contract versions come
 from their respective `package.json` files, independently of Maven. The main
 release's **Include Node client release** option invokes the same workflow;
 it does not change those versions to the Java release version.
@@ -15,7 +15,7 @@ source directories. A dry run performs all these checks but never publishes.
 
 ## One-time registry setup
 
-1. Secure the `@openjproxy` npm organization. Confirm that the `@ojp` package
+1. Secure the `@openjproxy` npm organization. Confirm that the `@openjproxy` package
    names are available. An administrator must have publish permission to both
    names.
 2. npm configures trusted publishers from an existing package's settings. If
@@ -30,7 +30,7 @@ source directories. A dry run performs all these checks but never publishes.
    npm pkg set version=0.0.0-bootstrap --prefix /tmp/ojp-node-bootstrap/contract
    node -e "const fs=require('fs'); const p='/tmp/ojp-node-bootstrap/contract/CONTRACT_HASH.json'; const h=JSON.parse(fs.readFileSync(p)); h.version='0.0.0-bootstrap'; fs.writeFileSync(p, JSON.stringify(h, null, 2)+'\n')"
    npm pkg set version=0.0.0-bootstrap \
-     'dependencies.@ojp/grpc-contract=0.0.0-bootstrap' --prefix /tmp/ojp-node-bootstrap/driver
+     'dependencies.@openjproxy/grpc-contract=0.0.0-bootstrap' --prefix /tmp/ojp-node-bootstrap/driver
    npm publish /tmp/ojp-node-bootstrap/contract --access public --tag bootstrap
    npm publish /tmp/ojp-node-bootstrap/driver --access public --tag bootstrap
    ```

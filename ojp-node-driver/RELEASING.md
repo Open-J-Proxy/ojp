@@ -69,3 +69,6 @@ source directories. A dry run performs all these checks but never publishes.
 If publication of the driver fails after the contract succeeds, correct the
 failure and rerun. The verified contract can be reused. If a driver version
 has already been published, bump its version rather than trying to overwrite it.
+In an integrated release, the Node workflow starts after the main release, so a
+Node build or publication failure may occur after Maven and Docker publication.
+Correct the failure and use the standalone Node workflow to retry.

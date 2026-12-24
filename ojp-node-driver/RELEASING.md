@@ -15,8 +15,9 @@ source directories. A dry run performs all these checks but never publishes.
 
 ## One-time registry setup
 
-1. Secure the `@ojp` npm organization/scope and confirm that the package names
-   are available. An administrator must have publish permission to both names.
+1. Secure the `@openjproxy` npm organization. Confirm that the `@ojp` package
+   names are available. An administrator must have publish permission to both
+   names.
 2. npm configures trusted publishers from an existing package's settings. If
    either package does not exist yet, bootstrap it with a maintainer account
    using npm's interactive authentication and 2FA. Use a distinct prerelease

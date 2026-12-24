@@ -3,12 +3,19 @@ name: Release Node client
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: Optional Node driver version (leave blank to use package.json)
+        type: string
+        required: false
       dry_run:
         description: Build and verify packages without publishing
         type: boolean
         default: true
   workflow_call:
     inputs:
+      version:
+        type: string
+        required: false
       dry_run:
         type: boolean
         required: true
@@ -21,10 +28,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build and test npm packages
+  authorize:
+    name: Authorize Node release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    outputs:
+      trusted_caller: ${{ steps.caller.outputs.trusted_caller }}
     steps:
       - name: Restrict releases to the release owner and supported branches
         env:
@@ -35,6 +43,31 @@ jobs:
             echo "::error::Node releases must be run by the release owner from main or an lts branch."
             exit 1
           fi
+      - name: Identify main release workflow
+        id: caller
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "Open-J-Proxy/ojp/.github/workflows/release.yml@"* ]]; then
+            echo "trusted_caller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted_caller=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  approval:
+    name: Approve standalone Node release
+    needs: authorize
+    if: ${{ needs.authorize.outputs.trusted_caller != 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "Node release approved."
+
+  build:
+    name: Build and test npm packages
+    needs: [authorize, approval]
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -56,9 +89,11 @@ jobs:
           npm run build
           node --test scripts/prepare-release.test.js
       - name: Pack and install the release artifacts
+        env:
+          NODE_RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          node ojp-node-driver/scripts/prepare-release.js "$RUNNER_TEMP/node-staging"
+          node ojp-node-driver/scripts/prepare-release.js "$RUNNER_TEMP/node-staging" "$NODE_RELEASE_VERSION"
           mkdir "$RUNNER_TEMP/node-artifacts" "$RUNNER_TEMP/node-consumer"
           npm pack "$RUNNER_TEMP/node-staging/contract" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"
           npm pack "$RUNNER_TEMP/node-staging/driver" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"

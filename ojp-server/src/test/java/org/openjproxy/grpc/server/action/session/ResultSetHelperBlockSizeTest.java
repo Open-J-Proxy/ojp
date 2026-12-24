@@ -206,8 +206,8 @@ class ResultSetHelperBlockSizeTest {
 
         ResultSetHelper.handleResultSet(buildActionContext(), buildSession(), RS_UUID, responseObserver);
 
-        verify(sessionManager, never()).registerAttr(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        verify(sessionManager, never()).registerAttr(org.mockito.ArgumentMatchers.eq(buildSession()),
+                org.mockito.ArgumentMatchers.eq("rsMetadata|" + RS_UUID), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

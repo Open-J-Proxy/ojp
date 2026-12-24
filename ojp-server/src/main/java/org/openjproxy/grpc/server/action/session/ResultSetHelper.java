@@ -123,7 +123,7 @@ public class ResultSetHelper {
         }
         String metadataSentKey = RESULT_SET_METADATA_SENT_ATTR_PREFIX + resultSetUUID;
         List<ResultColumnMetadata> columnMetadata = sessionManager.getAttr(session, metadataSentKey) == null
-                ? collectColumnMetadata(rs.getMetaData(), columnCount) : null;
+                ? collectColumnMetadata(metadata, labels) : null;
 
         List<ResultRow> results = new ArrayList<>();
         int row = 0;
@@ -164,8 +164,11 @@ public class ResultSetHelper {
             ResultRow.Builder rowBuilder = ResultRow.newBuilder();
             for (int i = 0; i < columnCount; i++) {
                 if (row == 1) {
-                    columnTypes[i] = metadata.getColumnType(i + 1);
-                    columnTypeNames[i] = metadata.getColumnTypeName(i + 1);
+                    ResultColumnMetadata prefetched = columnMetadata == null ? null : columnMetadata.get(i);
+                    columnTypes[i] = prefetched != null && prefetched.hasJdbcType()
+                            ? prefetched.getJdbcType() : metadata.getColumnType(i + 1);
+                    columnTypeNames[i] = prefetched != null && prefetched.hasTypeName()
+                            ? prefetched.getTypeName() : metadata.getColumnTypeName(i + 1);
                 }
                 int colType = columnTypes[i];
                 String colTypeName = columnTypeNames[i];
@@ -331,12 +334,11 @@ public class ResultSetHelper {
 
     }
 
-    private static List<ResultColumnMetadata> collectColumnMetadata(ResultSetMetaData metadata, int columnCount) {
-        List<ResultColumnMetadata> columns = new ArrayList<>(columnCount);
-        for (int i = 1; i <= columnCount; i++) {
+    private static List<ResultColumnMetadata> collectColumnMetadata(ResultSetMetaData metadata, List<String> labels) {
+        List<ResultColumnMetadata> columns = new ArrayList<>(labels.size());
+        for (int i = 1; i <= labels.size(); i++) {
             final int column = i;
-            ResultColumnMetadata.Builder builder = ResultColumnMetadata.newBuilder();
-            readMetadataAttribute(() -> metadata.getColumnName(column), builder::setName, column, "name");
+            ResultColumnMetadata.Builder builder = ResultColumnMetadata.newBuilder().setName(labels.get(i - 1));
             readMetadataAttribute(() -> metadata.getColumnLabel(column), builder::setLabel, column, "label");
             readMetadataAttribute(() -> metadata.getColumnType(column), builder::setJdbcType, column, "type");
             readMetadataAttribute(() -> metadata.getColumnTypeName(column), builder::setTypeName, column, "type name");

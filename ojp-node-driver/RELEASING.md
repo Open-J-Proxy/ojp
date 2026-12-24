@@ -1,8 +1,9 @@
 # Releasing the Node client
 
 The `Release Node client` workflow builds public npm packages for
-`@openjproxy/grpc-contract` and `@openjproxy/node-driver`. Driver and contract versions come
-from their respective `package.json` files, independently of Maven. The main
+`@openjproxy/grpc-contract` and `@openjproxy/node-driver`. By default, driver and
+contract versions come from their respective `package.json` files, independently of Maven.
+Standalone runs can override the driver version without changing the source files. The main
 release's **Include Node client release** option invokes the same workflow;
 it does not change those versions to the Java release version.
 
@@ -54,14 +55,19 @@ source directories. A dry run performs all these checks but never publishes.
 
 ## Release
 
-1. Update `ojp-node-driver/package.json` to an unpublished version. If the
-   contract changed, update its version and hash as described in
+1. Choose an unpublished Node driver version. Either update
+   `ojp-node-driver/package.json` or enter the version in the standalone workflow.
+   If the contract changed, update its version and hash as described in
    [`ojp-grpc-contract/README.md`](../ojp-grpc-contract/README.md), then
    commit the changes and pass CI. npm versions are immutable.
 2. Run **Release Node client** from `main` or an `lts/*` branch with **Dry
    run** selected. Alternatively select **Include Node client release** and
-   **Dry run** in the main release workflow.
+   **Dry run** in the main release workflow. The standalone workflow requires
+   approval by `rrobetti` before building, including for dry runs. The main
+   release's approval covers the start of the integrated Node build.
 3. Once checks pass, run again without dry run and approve the `release`
+   environment for the publish job, including for integrated releases. This is
+   separate from the initial approval because npm trusted publishing uses that
    environment. The contract is published first, followed by the driver.
    If the exact contract version already exists, its protocol files and
    recorded hash must match before it is reused. Prereleases use `next`;

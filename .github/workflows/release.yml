@@ -78,6 +78,8 @@
 #   to Maven Central; Docker Hub publishing and the remaining release steps still run.
 #   Check "Include ODBC release" to call the separate ODBC release workflow with
 #   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
+#   Check "Include Node client" to publish package.json versions, unless a
+#   Release version override is provided, in which case both npm packages use that version.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #
@@ -95,6 +97,11 @@ on:
         type: boolean
       skip_maven_central:
         description: 'Skip Maven Central deployment and continue the remaining release steps'
+        required: false
+        default: 'false'
+        type: boolean
+      include_node:
+        description: 'Include Node client release (uses Release version override when provided)'
         required: false
         default: 'false'
         type: boolean
@@ -652,9 +659,22 @@ jobs:
           echo "| Released version | \`${{ steps.versions.outputs.release }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Next dev version | \`${{ steps.versions.outputs.next }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ODBC release requested | \`${{ inputs.include_odbc }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Node release requested | \`${{ inputs.include_node }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Maven Central:** https://central.sonatype.com/search?q=org.openjproxy" >> "$GITHUB_STEP_SUMMARY"
           echo "**Docker Hub:** https://hub.docker.com/r/rrobetti/ojp" >> "$GITHUB_STEP_SUMMARY"
+
+  release-node:
+    name: Release Node client
+    needs: release
+    if: ${{ inputs.include_node == true }}
+    uses: ./.github/workflows/release-node.yml
+    with:
+      version: ${{ inputs.release_version }}
+      dry_run: ${{ inputs.dry_run }}
+    permissions:
+      contents: read
+      id-token: write
 
   release-odbc:
     name: Release ODBC

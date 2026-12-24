@@ -4,6 +4,7 @@ import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ResultRow;
 import com.openjproxy.grpc.SessionInfo;
+import io.grpc.Context;
 import io.grpc.stub.StreamObserver;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -78,7 +79,7 @@ public class ResultSetHelper {
     public static void handleResultSet(ActionContext context, SessionInfo session, String resultSetUUID,
             StreamObserver<OpResult> responseObserver)
             throws SQLException {
-        handleResultSet(context, session, resultSetUUID, responseObserver, Integer.MAX_VALUE, false);
+        handleResultSet(context, session, resultSetUUID, responseObserver, Integer.MAX_VALUE, false, Context.current());
     }
 
     /**
@@ -95,12 +96,15 @@ public class ResultSetHelper {
     public static void handleResultSet(ActionContext context, SessionInfo session, String resultSetUUID,
             StreamObserver<OpResult> responseObserver, int maxRowsPerCall)
             throws SQLException {
-        handleResultSet(context, session, resultSetUUID, responseObserver, maxRowsPerCall, true);
+        handleResultSet(context, session, resultSetUUID, responseObserver, maxRowsPerCall, true, Context.ROOT);
     }
 
     private static void handleResultSet(ActionContext context, SessionInfo session, String resultSetUUID,
-            StreamObserver<OpResult> responseObserver, int maxRowsPerCall, boolean markLastBlock)
+            StreamObserver<OpResult> responseObserver, int maxRowsPerCall, boolean markLastBlock, Context rpcContext)
             throws SQLException {
+        if (rpcContext.isCancelled()) {
+            return;
+        }
         var sessionManager = context.getSessionManager();
 
         ResultSet rs = sessionManager.getResultSet(session, resultSetUUID);
@@ -136,7 +140,7 @@ public class ResultSetHelper {
 
         int[] columnTypes = null;
         String[] columnTypeNames = null;
-        while (true) {
+        while (!rpcContext.isCancelled()) {
             if (!rs.next()) {
                 resultSetExhausted = true;
                 break;
@@ -268,6 +272,9 @@ public class ResultSetHelper {
             }
 
             if (row % context.getServerConfiguration().getResultsetRowsPerBlock() == 0) {
+                if (rpcContext.isCancelled()) {
+                    return;
+                }
                 justSent = true;
                 // Enrich session with throttle data so the driver-side ClientThrottleManager
                 // can update its reactive limit from each block, not just the connect response.
@@ -284,6 +291,9 @@ public class ResultSetHelper {
             }
         }
 
+        if (rpcContext.isCancelled()) {
+            return;
+        }
         if (!justSent) {
             // Send a block of remaining records
             SessionInfo enrichedSession = org.openjproxy.grpc.server.utils.SessionInfoUtils
@@ -298,7 +308,9 @@ public class ResultSetHelper {
                     ResultSetWrapper.wrapResults(enrichedSession, results, labels, resultSetUUID, resultSetFlag));
         }
 
-        responseObserver.onCompleted();
+        if (!rpcContext.isCancelled()) {
+            responseObserver.onCompleted();
+        }
 
     }
 

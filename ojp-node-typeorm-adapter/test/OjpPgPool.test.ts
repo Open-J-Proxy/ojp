@@ -9,7 +9,7 @@ const mockCommit = jest.fn();
 const mockRollback = jest.fn();
 const mockClose = jest.fn();
 
-jest.mock('@ojp/node-driver', () => ({
+jest.mock('@openjproxy/node-driver', () => ({
   OjpClient: jest.fn().mockImplementation(() => ({
     connect: mockConnect,
     executeQuery: mockExecuteQuery,

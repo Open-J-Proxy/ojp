@@ -1,4 +1,4 @@
-import { OjpClient } from '@ojp/node-driver';
+import { OjpClient } from '@openjproxy/node-driver';
 import { EventEmitter } from 'events';
 import { Connections } from '../common/connections';
 import { OjpMssqlTransaction } from './OjpMssqlTransaction';
@@ -19,7 +19,7 @@ export class OjpMssqlPool extends EventEmitter {
   constructor(options: OjpMssqlPoolOptions) {
     super();
     if (!options.ojpUrl) {
-      throw new Error('@ojp/node-typeorm-adapter: missing "ojpUrl" in DataSourceOptions.extra.');
+      throw new Error('@openjproxy/node-typeorm-adapter: missing "ojpUrl" in DataSourceOptions.extra.');
     }
     this.connections = new Connections(options.ojpUrl, {
       user: options.user,

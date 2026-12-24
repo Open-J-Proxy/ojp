@@ -57,9 +57,9 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
-Approve the `release` environment once as `rrobetti`. Maven Central and Docker
-publish in that approved job; selected ODBC and Node child workflows run only
-after it succeeds and do not request another review. Standalone ODBC and Node
+Approve the `release` environment once as `rrobetti`. Selected Maven Central
+and Docker releases publish in that approved job; selected ODBC and Node child
+workflows run only after it succeeds and do not request another review. Standalone ODBC and Node
 releases retain their own approval gates. Integrated Node releases use the
 unprotected `release-publish` environment for npm OIDC; configure it and update
 both packages' main-release trusted publishers as described in
@@ -70,8 +70,9 @@ published to the separate
 [ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).
 Under the [versioning policy](../VERSIONING.md), major and feature releases
 have a zero patch number (for example `2.0.0` and `1.2.0`); patch releases such
-as `1.2.1` are bug-fix releases and are not eligible. Select **Include ODBC
-release** to call the separate ODBC workflow with the Java release version. See
+as `1.2.1` are bug-fix releases and are not eligible. Select **Release ODBC to
+ojp-odbc-releases** to call the separate ODBC workflow with the Java release
+version. See
 [Releasing ODBC](../../ojp-client-cpp-odbc/RELEASING.md) for authorization,
 credential setup, platforms, verification and installation details.
 
@@ -102,7 +103,7 @@ versions cannot be overwritten; the corrected main artifact requires a new relea
 
 ## Prerequisites & One-Time Setup
 
-All of the following need to be configured once, before the first automated release.
+Configure the credentials for each selected destination before its first automated release.
 
 ### 1. Sonatype Central Account
 
@@ -223,20 +224,27 @@ release workflow cannot directly push the version-bump commit to `main` using
 
 1. On GitHub, go to **Actions → Release to Maven Central & Docker Hub**.
 2. Click **Run workflow** (top-right of the workflow list).
-3. Leave **Dry run** unchecked for a real release, or check it for a test run.
-4. Click **Run workflow** to start.
+3. Check the destinations to publish: **Release JDBC to Maven Central**,
+   **Release images to Docker Hub**, **Release ODBC to ojp-odbc-releases**,
+   and/or **Release OJP node client to NPM**. All are unchecked by default.
+4. Leave **Dry run** unchecked for a real release, or check it for a test run.
+5. Click **Run workflow** to start.
 
-That's it — one click.
+Even with all destinations unchecked, a non-dry run creates a GitHub Release
+and tag and, without a version override, advances development versions.
+The Maven Central option publishes all Maven modules, including the JDBC driver
+and server. API callers must use `release_maven_central: true`; the old
+`skip_maven_central` input is no longer supported.
 
 ### What the Workflow Does
 
 ```
 checkout → configure Git identity → real branch/tag push preflight
-  → validate secrets and Docker credentials → set up Java
+  → validate selected destinations' secrets and Docker credentials → set up Java
   → compute versions → set release version in all poms
   → build JARs → download JDBC drivers → build Docker image locally
   → smoke-test both executable JARs and the Docker image
-  → deploy to Maven Central (-Prelease) → push the tested Docker image
+  → deploy to Maven Central and/or push the tested Docker image if selected
   → create and push the release tag → create GitHub Release
   → publish selected Node and ODBC releases
   → for an automatic release only, commit and push the next development versions
@@ -326,8 +334,8 @@ previous release tag. No manual editing of release notes is required.
 
 Pull requests are grouped into labelled sections (New Features, Bug Fixes,
 etc.) as defined in `.github/release.yml`. To get a PR into the right section,
-apply the appropriate label before merging it. A fixed **Artifacts** footer
-(Maven Central and Docker Hub links) is always appended by the workflow.
+apply the appropriate label before merging it. An **Artifacts** footer links
+to Maven Central and/or Docker Hub only when those destinations were selected.
 
 ### Version Scheme
 
@@ -612,7 +620,7 @@ that enables all three publishing requirements:
 
   The image does not declare `EXPOSE` — port mapping is the operator's responsibility via `-p`. The server defaults to port `1059` (gRPC) and `9159` (Prometheus) as defined in `ServerConfiguration`; override at runtime with `-e OJP_SERVER_PORT=<port>` and `-e OJP_PROMETHEUS_PORT=<port>`, with a matching `-p` on the `docker run` command.
 
-Both are published as part of the same release workflow run.
+Either or both can be published in the same release workflow run when selected.
 
 ---
 
@@ -620,8 +628,8 @@ Both are published as part of the same release workflow run.
 
 After the workflow completes:
 
-- [ ] Confirm Maven Central publication: <https://central.sonatype.com/search?q=org.openjproxy>
-- [ ] Verify the Docker image: `docker pull rrobetti/ojp:<version>`
+- [ ] If selected, confirm Maven Central publication: <https://central.sonatype.com/search?q=org.openjproxy>
+- [ ] If selected, verify the Docker image: `docker pull rrobetti/ojp:<version>`
 - [ ] Check the GitHub Release page for the new tag and release notes
 - [ ] Verify `main` branch now shows the next `SNAPSHOT` version
 - [ ] Update the website / documentation to reference the new version

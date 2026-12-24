@@ -18,7 +18,7 @@ OJP calls a feature release a *minor* version in
 [its version policy](../documents/VERSIONING.md). Patch versions are not
 eligible for ODBC archives.
 
-To publish ODBC with a Java/server release, select **Include ODBC release** in
+To publish ODBC with a Java/server release, select **Release ODBC to ojp-odbc-releases** in
 the main release workflow. It passes the exact version calculated for the Java
 artifacts. Select **Dry run** there to build and verify ODBC without publishing.
 The Java/server release completes first. If ODBC publishing then fails, rerun

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional Node driver version (leave blank to use package.json)
+        description: Optional version for both npm packages (leave blank to use package.json versions)
         type: string
         required: false
       dry_run:

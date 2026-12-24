@@ -7,11 +7,12 @@ const path = require('path');
 const root = path.resolve(__dirname, '../..');
 const output = process.argv[2];
 if (!output) throw new Error('Provide a new output directory');
-const driverVersion = process.argv[3] || JSON.parse(
+const releaseVersionOverride = process.argv[3];
+const driverVersion = releaseVersionOverride || JSON.parse(
   fs.readFileSync(path.join(root, 'ojp-node-driver/package.json'), 'utf8')
 ).version;
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
-if (!semver.test(driverVersion)) throw new Error(`Invalid driver version: ${driverVersion}`);
+if (!semver.test(driverVersion)) throw new Error(`Invalid release version: ${driverVersion}`);
 const target = path.resolve(output);
 fs.mkdirSync(target);
 
@@ -37,11 +38,18 @@ const contract = JSON.parse(fs.readFileSync(path.join(root, 'ojp-grpc-contract/p
 if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(contract.version)) {
   throw new Error(`Invalid contract version: ${contract.version}`);
 }
+const contractVersion = releaseVersionOverride || contract.version;
 
-prepare('ojp-grpc-contract', 'contract', ['proto', 'CONTRACT_HASH.json', 'README.md'], () => {});
+prepare('ojp-grpc-contract', 'contract', ['proto', 'CONTRACT_HASH.json', 'README.md'], (manifest) => {
+  manifest.version = contractVersion;
+  const hashPath = path.join(target, 'contract/CONTRACT_HASH.json');
+  const hash = JSON.parse(fs.readFileSync(hashPath, 'utf8'));
+  hash.version = contractVersion;
+  fs.writeFileSync(hashPath, `${JSON.stringify(hash, null, 2)}\n`);
+});
 prepare('ojp-node-driver', 'driver', ['dist', 'proto-includes', 'README.md', 'RELEASING.md'], (manifest) => {
   manifest.version = driverVersion;
-  manifest.dependencies['@openjproxy/grpc-contract'] = contract.version;
+  manifest.dependencies['@openjproxy/grpc-contract'] = contractVersion;
   manifest.files.push('RELEASING.md');
   delete manifest.devDependencies;
   delete manifest.overrides;

@@ -78,8 +78,8 @@
 #   to Maven Central; Docker Hub publishing and the remaining release steps still run.
 #   Check "Include ODBC release" to call the separate ODBC release workflow with
 #   the same version. Configure ODBC_RELEASES_TOKEN before selecting this option.
-#   Check "Include Node client" to publish its package.json version, unless a
-#   Release version override is provided, in which case the driver uses that version.
+#   Check "Include Node client" to publish package.json versions, unless a
+#   Release version override is provided, in which case both npm packages use that version.
 #   Optionally provide "Release version" to override the computed release version,
 #   e.g. "2.0.0" for a major version bump regardless of the current pom version.
 #

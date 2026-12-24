@@ -12,6 +12,29 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class ReleaseApprovalTest(unittest.TestCase):
+    def test_skipped_approval_does_not_skip_build_or_publication(self):
+        workflow = (ROOT / ".github/workflows/release-odbc.yml").read_text()
+        jobs = dict(re.findall(
+            r"(?ms)^  ([a-z][a-z-]*):\n(.*?)(?=^  [a-z][a-z-]*:|\Z)", workflow,
+        ))
+        dependencies = {
+            "build": ("plan",),
+            "verify": ("plan", "build"),
+            "publish": ("plan", "verify"),
+            "next-development": ("authorize", "plan", "build", "verify", "publish"),
+        }
+        for name, required in dependencies.items():
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if: (.*)$", jobs[name])
+                self.assertIsNotNone(condition)
+                condition = condition.group(1)
+                # A status function prevents GitHub adding implicit success(),
+                # which otherwise treats the skipped approval ancestor as a skip.
+                self.assertIn("!cancelled()", condition)
+                for dependency in required:
+                    self.assertIn(f"needs.{dependency}.result == 'success'", condition)
+        self.assertIn("inputs.dry_run == false", jobs["publish"])
+
     def test_only_main_release_workflow_is_trusted(self):
         workflow = (ROOT / ".github/workflows/release-odbc.yml").read_text()
         match = re.search(

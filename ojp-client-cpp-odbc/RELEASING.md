@@ -57,6 +57,11 @@ publication; there is no second approval after the archives are built.
 Dry runs do not require ODBC approval. A failed platform build, missing archive
 or mismatched version prevents publication.
 
+The standalone approval job is intentionally skipped for combined releases and
+dry runs. Build, verification and publishing use explicit dependency-result
+checks so this skip does not skip the rest of the release. Failed validation,
+failed builds or cancellation still block publication.
+
 The combined-release exception trusts the main release workflow to complete
 its protected `release` job before calling ODBC. Protect changes to that
 workflow and its release branches: changing its job dependencies could bypass

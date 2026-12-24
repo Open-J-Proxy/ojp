@@ -113,6 +113,8 @@ jobs:
   build:
     name: Build ODBC archives
     needs: plan
+    # Approval is intentionally skipped for integrated releases and dry runs.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     uses: ./.github/workflows/odbc-release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -122,6 +124,7 @@ jobs:
   verify:
     name: Verify ODBC archives
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,7 +151,7 @@ jobs:
   publish:
     name: Publish ODBC release
     needs: [plan, verify]
-    if: ${{ inputs.dry_run == false }}
+    if: ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,7 +192,7 @@ jobs:
   next-development:
     name: Prepare next development version
     needs: [authorize, plan, build, verify, publish]
-    if: ${{ needs.authorize.outputs.standalone == 'true' && inputs.version == '' && inputs.dry_run == false && needs.publish.result == 'success' }}
+    if: ${{ !cancelled() && needs.authorize.outputs.standalone == 'true' && inputs.version == '' && inputs.dry_run == false && needs.authorize.result == 'success' && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

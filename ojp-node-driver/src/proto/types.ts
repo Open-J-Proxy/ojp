@@ -209,6 +209,19 @@ export interface OpQueryResultProto {
   resultSetUUID: string;
   labels: string[];
   rows: ResultRow[];
+  columnMetadata?: ResultColumnMetadata[];
+}
+
+export interface ResultColumnMetadata {
+  name?: string;
+  label?: string;
+  jdbcType?: number;
+  typeName?: string;
+  precision?: number;
+  scale?: number;
+  displaySize?: number;
+  nullable?: number;
+  readOnly?: boolean;
 }
 
 export type ResultType = 'INTEGER' | 'RESULT_SET_DATA' | 'UUID_STRING';

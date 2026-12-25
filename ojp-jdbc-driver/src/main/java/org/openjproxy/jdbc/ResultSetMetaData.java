@@ -5,6 +5,7 @@ import com.openjproxy.grpc.CallResourceResponse;
 import com.openjproxy.grpc.CallType;
 import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.ResourceType;
+import com.openjproxy.grpc.ResultColumnMetadata;
 import com.openjproxy.grpc.TargetCall;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -39,6 +40,42 @@ public class ResultSetMetaData implements java.sql.ResultSetMetaData {
         this.resultSet = resultSet;
         this.statementService = statementService;
         this.ps = null;
+        if (resultSet instanceof org.openjproxy.jdbc.ResultSet) {
+            org.openjproxy.jdbc.ResultSet rs = (org.openjproxy.jdbc.ResultSet) resultSet;
+            if (rs.getColumnMetadata().size() == rs.getColumnCount()) {
+                for (int i = 0; i < rs.getColumnCount(); i++) {
+                    ResultColumnMetadata column = rs.getColumnMetadata().get(i);
+                    int index = i + 1;
+                    if (column.hasName()) {
+                        metadataCache.put("ColumnName|" + index, column.getName());
+                    }
+                    if (column.hasLabel()) {
+                        metadataCache.put("ColumnLabel|" + index, column.getLabel());
+                    }
+                    if (column.hasJdbcType()) {
+                        metadataCache.put("ColumnType|" + index, column.getJdbcType());
+                    }
+                    if (column.hasTypeName()) {
+                        metadataCache.put("ColumnTypeName|" + index, column.getTypeName());
+                    }
+                    if (column.hasPrecision()) {
+                        metadataCache.put("Precision|" + index, column.getPrecision());
+                    }
+                    if (column.hasScale()) {
+                        metadataCache.put("Scale|" + index, column.getScale());
+                    }
+                    if (column.hasDisplaySize()) {
+                        metadataCache.put("ColumnDisplaySize|" + index, column.getDisplaySize());
+                    }
+                    if (column.hasNullable()) {
+                        metadataCache.put("Nullable|" + index, column.getNullable());
+                    }
+                    if (column.hasReadOnly()) {
+                        metadataCache.put("ReadOnly|" + index, column.getReadOnly());
+                    }
+                }
+            }
+        }
     }
 
     public ResultSetMetaData(PreparedStatement ps, StatementService statementService) {
@@ -52,7 +89,7 @@ public class ResultSetMetaData implements java.sql.ResultSetMetaData {
         log.debug("getColumnCount called");
         if (resultSet instanceof org.openjproxy.jdbc.ResultSet) {
             org.openjproxy.jdbc.ResultSet rs = (org.openjproxy.jdbc.ResultSet) resultSet;
-            return rs.getLabelsMap().size();
+            return rs.getColumnCount();
         } else {
             return this.retrieveMetadataAttribute(CallType.CALL_GET, "ColumnCount", -1, Integer.class);
         }

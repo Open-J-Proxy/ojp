@@ -342,6 +342,12 @@ public class SessionManagerImpl implements SessionManager {
     }
 
     @Override
+    public void removeAttr(SessionInfo sessionInfo, String key) {
+        Session session = this.sessionMap.get(sessionInfo.getSessionUUID());
+        session.removeAttr(key);
+    }
+
+    @Override
     public void updateSessionActivity(SessionInfo sessionInfo) {
         if (sessionInfo != null && sessionInfo.getSessionUUID() != null && !sessionInfo.getSessionUUID().isEmpty()) {
             Session session = this.sessionMap.get(sessionInfo.getSessionUUID());

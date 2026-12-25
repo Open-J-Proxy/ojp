@@ -441,6 +441,10 @@ await client.commit();
 await client.close();
 ```
 
+Buffered query results also expose `metadata.columns`, with available JDBC column
+attributes from the first block. Older servers may omit these attributes; row keys
+continue to use the existing column names.
+
 ### Statements, prepared parameters, batches, and generated keys
 
 The statement wrappers reuse the owning `OjpClient`; callers do not pass or update
@@ -562,8 +566,8 @@ Recommendations:
 
 ## DECIMAL/NUMERIC/MONEY types (`java.math.BigDecimal`)
 
-The result set streaming protocol (`executeQuery`) doesn't carry each column's SQL
-type — only the raw value (`ParameterValue`). `DECIMAL`/`NUMERIC`/`MONEY` columns
+The value decoder uses the raw `ParameterValue` rather than relying on column
+types, which older servers may not send. `DECIMAL`/`NUMERIC`/`MONEY` columns
 arrive as `bytes_value`, encoded by `ojp-server` in a compact binary format
 (`BigDecimalWire`: presence + length + digits + scale). The driver automatically
 decodes this format and returns the value as a **decimal string** (e.g. `"1234.56"`),

@@ -94,7 +94,7 @@ const endpoint = process.env.OJP_TEST_SERVER_ENDPOINT ?? 'localhost:1059';
           'ID', 'LABEL', 'AMOUNT', 'FLAG', 'EVENT_DATE', 'EVENT_TIMESTAMP', 'SMALL_VALUE', 'INTEGER_VALUE',
           'FLOAT_VALUE', 'DOUBLE_VALUE', 'RAW_VALUE',
         ]);
-        expect(result.metadata).toEqual({
+        expect(result.metadata).toMatchObject({
           columnCount: 11,
           columns: result.columns.map((label, index) => ({ index: index + 1, label })),
         });

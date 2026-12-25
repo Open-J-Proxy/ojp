@@ -301,6 +301,7 @@ func newSQLRows(ctx context.Context, connection *rpcConnection, result *queryRes
 		metadata, err := connection.Metadata(ctx, &MetadataRequest{
 			ResultSetUUID: result.resultSetUUID,
 			Columns:       result.Columns,
+			prefetched:    result.columnMetadata,
 		})
 		if err != nil {
 			_ = rows.Close()
@@ -583,6 +584,7 @@ func (c *sqlConn) PrepareContext(_ context.Context, query string) (driver.Stmt, 
 type MetadataRequest struct {
 	ResultSetUUID string
 	Columns       []string
+	prefetched    []*pb.ResultColumnMetadata
 }
 
 type ColumnMetadata struct {
@@ -595,6 +597,24 @@ type ColumnMetadata struct {
 }
 
 func (c *rpcConnection) Metadata(ctx context.Context, req *MetadataRequest) ([]ColumnMetadata, error) {
+	if len(req.prefetched) > 0 && len(req.prefetched) == len(req.Columns) {
+		columns := make([]ColumnMetadata, 0, len(req.prefetched))
+		for _, column := range req.prefetched {
+			if column == nil || column.Label == nil || column.JdbcType == nil ||
+				column.TypeName == nil || column.Nullable == nil || column.ReadOnly == nil {
+				columns = nil
+				break
+			}
+			columns = append(columns, ColumnMetadata{
+				Name: column.GetLabel(), SQLType: column.GetJdbcType(), TypeName: column.GetTypeName(),
+				Nullable: column.GetNullable() == 1, NullableKnown: column.GetNullable() != 2,
+				ReadOnly: column.GetReadOnly(),
+			})
+		}
+		if columns != nil {
+			return columns, nil
+		}
+	}
 	countValue, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnCount", pb.CallType_CALL_GET, 0)
 	if err != nil {
 		return nil, err

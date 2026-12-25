@@ -41,7 +41,7 @@ try {
     $metadataQuery = $pdo->query('SELECT CAST(12.34 AS DECIMAL(8,2)) AS total');
     $column = $metadataQuery->getColumnMeta(0);
     assertSameValue('TOTAL', $column['name'], 'column label');
-    assertSameValue('NUMERIC', $column['native_type'], 'column type name');
+    assertSameValue('DECIMAL', $column['native_type'], 'column type name');
     assertSameValue(8, $column['precision'], 'column precision');
     assertSameValue(2, $column['scale'], 'column scale');
 

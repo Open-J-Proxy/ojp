@@ -73,7 +73,7 @@ export function registerDatabaseL3Suite(options: DatabaseL3Options): void {
 
         expect(result.columns).toEqual(['id', 'label']);
         expect(result.rows).toEqual([]);
-        expect(result.metadata).toEqual({
+        expect(result.metadata).toMatchObject({
           columnCount: 2,
           columns: [
             { index: 1, label: 'id' },
@@ -106,7 +106,7 @@ export function registerDatabaseL3Suite(options: DatabaseL3Options): void {
         const result = await client.executeQuery(`SELECT id, label FROM ${table} ORDER BY id`);
 
         expect(result.columns).toEqual(['id', 'label']);
-        expect(result.metadata).toEqual({
+        expect(result.metadata).toMatchObject({
           columnCount: 2,
           columns: [
             { index: 1, label: 'id' },

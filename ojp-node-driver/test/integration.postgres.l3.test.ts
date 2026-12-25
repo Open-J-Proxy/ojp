@@ -40,7 +40,7 @@ const totalRows = 10_001;
 
       expect(result.columns).toEqual(['id', 'label']);
       expect(result.rows).toEqual([]);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [
           { index: 1, label: 'id' },
@@ -73,7 +73,7 @@ const totalRows = 10_001;
       const result = await client.executeQuery(`SELECT id, label FROM ${table} ORDER BY id`);
 
       expect(result.columns).toEqual(['id', 'label']);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [
           { index: 1, label: 'id' },

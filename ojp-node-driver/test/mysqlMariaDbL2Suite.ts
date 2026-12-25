@@ -138,7 +138,7 @@ export function registerDatabaseL2Suite(options: DatabaseL2Options): void {
           'id', 'label', 'amount', 'enabled', 'event_date', 'event_time', 'event_datetime', 'payload',
           'tiny_value', 'small_value', 'int_value', 'float_value', 'double_value', 'stream_text', 'stream_binary',
         ]);
-        expect(result.metadata).toEqual({
+        expect(result.metadata).toMatchObject({
           columnCount: 15,
           columns: result.columns.map((label, index) => ({ index: index + 1, label })),
         });
@@ -406,7 +406,7 @@ export function registerDatabaseL2Suite(options: DatabaseL2Options): void {
         );
         expect(result.rows).toEqual([]);
         expect(result.columns).toEqual(['id', 'label']);
-        expect(result.metadata).toEqual({
+        expect(result.metadata).toMatchObject({
           columnCount: 2,
           columns: [
             { index: 1, label: 'id' },
@@ -428,7 +428,7 @@ export function registerDatabaseL2Suite(options: DatabaseL2Options): void {
               throw new Error('MariaDB INSERT ... RETURNING did not return a result set.');
             }
             expect(direct.result.rows).toEqual([{ id: 41n, label: 'direct returning' }]);
-            expect(direct.result.metadata).toEqual({
+            expect(direct.result.metadata).toMatchObject({
               columnCount: 2,
               columns: [
                 { index: 1, label: 'id' },

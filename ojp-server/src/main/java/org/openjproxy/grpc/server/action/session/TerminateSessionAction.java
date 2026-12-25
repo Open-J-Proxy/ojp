@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server.action.session;
 
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.SessionTerminationStatus;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.grpc.server.Session;
@@ -53,6 +54,12 @@ public class TerminateSessionAction implements Action<SessionInfo, SessionTermin
      */
     @Override
     public void execute(ActionContext context, SessionInfo sessionInfo, StreamObserver<SessionTerminationStatus> responseObserver) {
+        String expectedOwner = sessionInfo.getExpectedOwnerIncarnationId();
+        if (!expectedOwner.isEmpty() && !expectedOwner.equals(context.getSessionManager().getIncarnationId())) {
+            responseObserver.onError(Status.FAILED_PRECONDITION
+                    .withDescription("Session owner incarnation does not match this server").asRuntimeException());
+            return;
+        }
         try {
             log.info("Terminating session");
 
@@ -75,7 +82,10 @@ public class TerminateSessionAction implements Action<SessionInfo, SessionTermin
                 returnCompletedSessions(context, sessionInfo.getConnHash(), sessionInfo.getSessionUUID());
             }
 
-            responseObserver.onNext(SessionTerminationStatus.newBuilder().setTerminated(true).build());
+            responseObserver.onNext(SessionTerminationStatus.newBuilder()
+                    .setTerminated(true)
+                    .setValidatedOwnerIncarnationId(expectedOwner)
+                    .build());
             responseObserver.onCompleted();
         } catch (SQLException se) {
             log.error("SQLException during terminateSession", se);

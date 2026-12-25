@@ -66,6 +66,18 @@ class SessionInfo extends \Google\Protobuf\Internal\Message
      * Generated from protobuf field <code>int32 observedPeak = 11;</code>
      */
     protected $observedPeak = 0;
+    /**
+     * Identifies the session manager that established the ordinary session.
+     *
+     * Generated from protobuf field <code>string ownerIncarnationId = 12;</code>
+     */
+    protected $ownerIncarnationId = '';
+    /**
+     * Set by a client only on a protected terminateSession request.
+     *
+     * Generated from protobuf field <code>string expectedOwnerIncarnationId = 13;</code>
+     */
+    protected $expectedOwnerIncarnationId = '';
 
     /**
      * Constructor.
@@ -88,6 +100,10 @@ class SessionInfo extends \Google\Protobuf\Internal\Message
      *     @type int $clientCount
      *     @type int $maxAdmission
      *     @type int $observedPeak
+     *     @type string $ownerIncarnationId
+     *           Identifies the session manager that established the ordinary session.
+     *     @type string $expectedOwnerIncarnationId
+     *           Set by a client only on a protected terminateSession request.
      * }
      */
     public function __construct($data = NULL) {
@@ -357,6 +373,58 @@ class SessionInfo extends \Google\Protobuf\Internal\Message
     {
         GPBUtil::checkInt32($var);
         $this->observedPeak = $var;
+
+        return $this;
+    }
+
+    /**
+     * Identifies the session manager that established the ordinary session.
+     *
+     * Generated from protobuf field <code>string ownerIncarnationId = 12;</code>
+     * @return string
+     */
+    public function getOwnerIncarnationId()
+    {
+        return $this->ownerIncarnationId;
+    }
+
+    /**
+     * Identifies the session manager that established the ordinary session.
+     *
+     * Generated from protobuf field <code>string ownerIncarnationId = 12;</code>
+     * @param string $var
+     * @return $this
+     */
+    public function setOwnerIncarnationId(string $var)
+    {
+        GPBUtil::checkString($var, true);
+        $this->ownerIncarnationId = $var;
+
+        return $this;
+    }
+
+    /**
+     * Set by a client only on a protected terminateSession request.
+     *
+     * Generated from protobuf field <code>string expectedOwnerIncarnationId = 13;</code>
+     * @return string
+     */
+    public function getExpectedOwnerIncarnationId()
+    {
+        return $this->expectedOwnerIncarnationId;
+    }
+
+    /**
+     * Set by a client only on a protected terminateSession request.
+     *
+     * Generated from protobuf field <code>string expectedOwnerIncarnationId = 13;</code>
+     * @param string $var
+     * @return $this
+     */
+    public function setExpectedOwnerIncarnationId(string $var)
+    {
+        GPBUtil::checkString($var, true);
+        $this->expectedOwnerIncarnationId = $var;
 
         return $this;
     }

@@ -111,6 +111,7 @@ public class ResultSet extends RemoteProxyResultSet {
     @Override
     public boolean next() throws SQLException {
         log.debug("next called");
+        checkCursorOpen();
         if (this.inProxyMode) {
             return super.next();
         }
@@ -223,7 +224,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getString(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -244,7 +245,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBoolean(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return false;
         }
@@ -267,7 +268,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getByte(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0;
         } else if (lastValueRead instanceof byte[]) {
@@ -288,7 +289,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getShort(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0;
         } else if (lastValueRead instanceof Boolean) {
@@ -305,7 +306,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getInt(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0;
         }
@@ -342,7 +343,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getLong(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0;
         }
@@ -367,7 +368,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getFloat(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0;
         }
@@ -388,7 +389,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getDouble(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return 0d;
         }
@@ -409,7 +410,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBigDecimal(columnIndex, scale);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -423,7 +424,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBytes(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead instanceof String) { // Means the server is treating it as a binary stream
             InputStream is = this.getBinaryStream(columnIndex);
             return is.readAllBytes();
@@ -437,7 +438,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getDate(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -455,7 +456,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getTime(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -468,7 +469,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getTimestamp(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -504,7 +505,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBinaryStream(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         } else if (lastValueRead instanceof byte[]) { // Only used by SQL server
@@ -663,7 +664,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBigDecimal(columnLabel, scale);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[this.labelsMap.get(columnLabel.toUpperCase())];
+        lastValueRead = currentRow()[this.labelsMap.get(columnLabel.toUpperCase())];
         if (lastValueRead == null) {
             return null;
         }
@@ -697,7 +698,7 @@ public class ResultSet extends RemoteProxyResultSet {
             return super.getBinaryStream(columnLabel);
         }
         int colIdx = this.labelsMap.get(columnLabel.toUpperCase()) + 1;
-        lastValueRead = currentDataBlock.get(blockIdx.get())[colIdx - 1];
+        lastValueRead = currentRow()[colIdx - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -748,7 +749,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getObject(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         return this.resolveObjectValue(columnIndex, lastValueRead);
     }
 
@@ -790,7 +791,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBigDecimal(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1464,7 +1465,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBlob(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         } else if (lastValueRead instanceof byte[]) { //Only for SQL server
@@ -1493,7 +1494,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getClob(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1518,7 +1519,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getArray(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1552,7 +1553,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getBlob(columnLabel);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[this.labelsMap.get(columnLabel.toUpperCase())];
+        lastValueRead = currentRow()[this.labelsMap.get(columnLabel.toUpperCase())];
         //For databases where LOBs get invalidated once cursor moves (SQL Server and DB2) must eagerly hydrate LOBs.
         if (lastValueRead instanceof byte[]) {
             return new HydratedBlob((byte[]) lastValueRead);
@@ -1584,7 +1585,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getArray(columnLabel);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[this.labelsMap.get(columnLabel.toUpperCase())];
+        lastValueRead = currentRow()[this.labelsMap.get(columnLabel.toUpperCase())];
         if (lastValueRead == null) {
             return null;
         }
@@ -1598,7 +1599,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getDate(columnIndex, cal);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1629,7 +1630,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getTime(columnIndex, cal);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1657,7 +1658,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getTimestamp(columnIndex, cal);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1682,7 +1683,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getURL(columnIndex);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }
@@ -1695,7 +1696,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getURL(columnLabel);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[this.labelsMap.get(columnLabel.toUpperCase())];
+        lastValueRead = currentRow()[this.labelsMap.get(columnLabel.toUpperCase())];
         if (lastValueRead == null) {
             return null;
         }
@@ -1837,7 +1838,18 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.isClosed();
         }
-        return this.closed;
+        return this.closed || isConnectionDetached();
+    }
+
+    private void checkCursorOpen() throws SQLException {
+        if (closed || isConnectionDetached()) {
+            throw new SQLException("Result set is closed");
+        }
+    }
+
+    private Object[] currentRow() throws SQLException {
+        checkCursorOpen();
+        return currentDataBlock.get(blockIdx.get());
     }
 
     @Override
@@ -2267,7 +2279,7 @@ public class ResultSet extends RemoteProxyResultSet {
         if (this.inProxyMode) {
             return super.getObject(columnIndex, type);
         }
-        lastValueRead = currentDataBlock.get(blockIdx.get())[columnIndex - 1];
+        lastValueRead = currentRow()[columnIndex - 1];
         if (lastValueRead == null) {
             return null;
         }

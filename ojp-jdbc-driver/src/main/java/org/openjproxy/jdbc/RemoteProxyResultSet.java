@@ -89,7 +89,9 @@ public class RemoteProxyResultSet implements java.sql.ResultSet {
     @Override
     public void close() throws SQLException {
         log.debug("close called");
-        this.callProxy(CallType.CALL_CLOSE, "", Void.class);
+        if (!isConnectionDetached()) {
+            this.callProxy(CallType.CALL_CLOSE, "", Void.class);
+        }
     }
 
     @Override
@@ -955,7 +957,7 @@ public class RemoteProxyResultSet implements java.sql.ResultSet {
     @Override
     public boolean isClosed() throws SQLException {
         log.debug("isClosed called");
-        return this.callProxy(CallType.CALL_IS, "Closed", Boolean.class);
+        return isConnectionDetached() || this.<Boolean>callProxy(CallType.CALL_IS, "Closed", Boolean.class);
     }
 
     @Override
@@ -1246,10 +1248,24 @@ public class RemoteProxyResultSet implements java.sql.ResultSet {
         ResultSet.super.updateObject(columnLabel, x, targetSqlType);
     }
 
+    final boolean isConnectionDetached() {
+        return (connection != null && connection.isSessionDetached())
+                || (statement instanceof org.openjproxy.jdbc.Statement
+                    && ((org.openjproxy.jdbc.Statement) statement).isConnectionDetached());
+    }
+
     private CallResourceRequest.Builder newCallBuilder() throws SQLException {
         log.debug("newCallBuilder called");
+        if (isConnectionDetached()) {
+            throw new SQLException("Connection is closed");
+        }
+        Connection owner = getConnection();
+        var session = owner == null ? null : owner.getSession();
+        if (session == null) {
+            throw new SQLException("Result set has no active session");
+        }
         return CallResourceRequest.newBuilder()
-                .setSession(this.getConnection().getSession())
+                .setSession(session)
                 .setResourceType(ResourceType.RES_RESULT_SET)
                 .setResourceUUID(this.resultSetUUID);
     }

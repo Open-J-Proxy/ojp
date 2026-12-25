@@ -13,6 +13,8 @@ import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.SessionTerminationStatus;
 import com.openjproxy.grpc.StatementRequest;
 import com.openjproxy.grpc.StatementServiceGrpc;
+import io.grpc.Context;
+import io.grpc.Deadline;
 import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.ManagedChannel;
@@ -23,6 +25,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.dto.Parameter;
 import org.openjproxy.grpc.GrpcChannelFactory;
+import org.openjproxy.grpc.TerminationRejection;
 import org.openjproxy.jdbc.Connection;
 import org.openjproxy.jdbc.LobGrpcIterator;
 
@@ -30,6 +33,7 @@ import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
@@ -49,6 +53,9 @@ public class StatementServiceGrpcClient implements StatementService {
     private static final String DNS_PREFIX = "dns:///";
     private static final String COLON = ":";
     private static final int TERMINATE_SESSION_MAX_RETRIES = 3;
+    private static final int TERMINATION_RETRY_BUDGET_MS = 250;
+    private static final int TERMINATION_RETRY_BACKOFF_MS = 25;
+    private static final int TERMINATION_RETRY_MAX_JITTER_MS = 10;
     private final Pattern pattern = Pattern.compile(CommonConstants.OJP_REGEX_PATTERN);
 
     private StatementServiceGrpc.StatementServiceBlockingStub statemetServiceBlockingStub;
@@ -387,7 +394,16 @@ public class StatementServiceGrpcClient implements StatementService {
 
     @Override
     public void terminateSession(SessionInfo session) throws SQLException {
+        terminateSession(session, false);
+    }
+
+    void terminateSession(SessionInfo session, boolean allowRetry) throws SQLException {
         if (session == null) {
+            return;
+        }
+        if (!session.getIsXA() && !session.getSessionUUID().isEmpty()
+                && !session.getOwnerIncarnationId().isEmpty()) {
+            terminateProtectedSession(session, allowRetry);
             return;
         }
 
@@ -415,6 +431,68 @@ public class StatementServiceGrpcClient implements StatementService {
         }
 
         throw toTerminateSessionSQLException(lastFailure);
+    }
+
+    private void terminateProtectedSession(SessionInfo session, boolean allowRetry) throws SQLException {
+        var stub = statemetServiceBlockingStub;
+        String owner = session.getOwnerIncarnationId();
+        SessionInfo request = session.toBuilder().setExpectedOwnerIncarnationId(owner).build();
+        try {
+            requireOwnerAcknowledgement(stub.terminateSession(request), owner);
+        } catch (StatusRuntimeException failure) {
+            Deadline budget = Deadline.after(TERMINATION_RETRY_BUDGET_MS, TimeUnit.MILLISECONDS);
+            SQLException initialFailure = toTerminateSessionSQLException(normalizeTerminateSessionException(failure));
+            Metadata trailers = failure.getTrailers();
+            if (!allowRetry || failure.getStatus().getCode() != Status.Code.RESOURCE_EXHAUSTED
+                    || trailers == null
+                    || !TerminationRejection.GLOBAL_RPC_LIMIT.equals(trailers.get(TerminationRejection.REASON))) {
+                throw initialFailure;
+            }
+
+            Context context = Context.current();
+            Deadline deadline = earlierDeadline(budget, context.getDeadline());
+            deadline = earlierDeadline(deadline, stub.getCallOptions().getDeadline());
+            int backoffMs = TERMINATION_RETRY_BACKOFF_MS
+                    + ThreadLocalRandom.current().nextInt(TERMINATION_RETRY_MAX_JITTER_MS + 1);
+            if (context.isCancelled() || Thread.currentThread().isInterrupted()
+                    || deadline.timeRemaining(TimeUnit.MILLISECONDS) < backoffMs) {
+                throw initialFailure;
+            }
+            try {
+                waitForTerminationRetry(backoffMs);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                initialFailure.addSuppressed(interrupted);
+                throw initialFailure;
+            }
+            if (context.isCancelled() || Thread.currentThread().isInterrupted() || deadline.isExpired()) {
+                throw initialFailure;
+            }
+            try {
+                SessionTerminationStatus status = stub.withDeadline(deadline).withWaitForReady().terminateSession(request);
+                requireOwnerAcknowledgement(status, owner);
+                return;
+            } catch (StatusRuntimeException retryFailure) {
+                initialFailure.addSuppressed(toTerminateSessionSQLException(normalizeTerminateSessionException(retryFailure)));
+            } catch (SQLException retryFailure) {
+                initialFailure.addSuppressed(retryFailure);
+            }
+            throw initialFailure;
+        }
+    }
+
+    void waitForTerminationRetry(int backoffMs) throws InterruptedException {
+        Thread.sleep(backoffMs);
+    }
+
+    private static Deadline earlierDeadline(Deadline deadline, Deadline other) {
+        return other == null ? deadline : deadline.minimum(other);
+    }
+
+    private static void requireOwnerAcknowledgement(SessionTerminationStatus status, String owner) throws SQLException {
+        if (!status.getTerminated() || !owner.equals(status.getValidatedOwnerIncarnationId())) {
+            throw new SQLException("Session termination was not confirmed by the original owner", "08001");
+        }
     }
 
     SessionTerminationStatus terminateSessionRpc(SessionInfo session) throws Exception {

@@ -1,6 +1,7 @@
 package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.SessionInfo;
+import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.grpc.server.cache.CacheConfiguration;
@@ -22,6 +23,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 public class SessionManagerImpl implements SessionManager {
+
+    @Getter
+    private final String incarnationId = UUID.randomUUID().toString();
 
     private Map<String, String> connectionHashMap = new ConcurrentHashMap<>();
     private Map<String, Session> sessionMap = new ConcurrentHashMap<>();
@@ -91,7 +95,7 @@ public class SessionManagerImpl implements SessionManager {
         Session session = new Session(connection, connectionHash, clientUUID, false, null, cacheConfig);
         log.debug("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
         this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return session.getSessionInfo().toBuilder().setOwnerIncarnationId(incarnationId).build();
     }
 
     @Override
@@ -101,7 +105,7 @@ public class SessionManagerImpl implements SessionManager {
         Session session = new Session(connection, connHash, clientUUID, false, null, cacheConfig);
         log.info("Session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
         this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return session.getSessionInfo().toBuilder().setOwnerIncarnationId(incarnationId).build();
     }
 
     @Override
@@ -112,7 +116,7 @@ public class SessionManagerImpl implements SessionManager {
         Session session = new Session(primaryDataSource, replicaDataSource, connectionHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
         this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return session.getSessionInfo().toBuilder().setOwnerIncarnationId(incarnationId).build();
     }
 
     @Override
@@ -122,7 +126,7 @@ public class SessionManagerImpl implements SessionManager {
         Session session = new Session(primaryDataSource, replicaDataSource, connHash, clientUUID, cacheConfig);
         log.info("Lazy session {} created for client uuid {}", session.getSessionUUID(), clientUUID);
         this.sessionMap.put(session.getSessionUUID(), session);
-        return session.getSessionInfo();
+        return session.getSessionInfo().toBuilder().setOwnerIncarnationId(incarnationId).build();
     }
 
     @Override

@@ -197,6 +197,10 @@ message SessionInfo {
     int32 clientCount = 9;
     int32 maxAdmission = 10;
     int32 observedPeak = 11;
+    // Identifies the session manager that established the ordinary session.
+    string ownerIncarnationId = 12;
+    // Set by a client only on a protected terminateSession request.
+    string expectedOwnerIncarnationId = 13;
 }
 
 enum ResultType {
@@ -274,6 +278,7 @@ message LobDataBlock {
 
 message SessionTerminationStatus {
     bool terminated = 1;
+    string validatedOwnerIncarnationId = 2;
 }
 
 enum ResourceType {

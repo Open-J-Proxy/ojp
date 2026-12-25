@@ -24,7 +24,7 @@ top-level workflow, not in the reusable workflow.
    publisher to the project after its first successful upload.
 
 | Registry | Owner | Repository | Workflow filename | Environment |
-|---|---|---|---|
+|---|---|---|---|---|
 | PyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `pypi` |
 | PyPI | `Open-J-Proxy` | `ojp` | `release.yml` | `pypi` |
 | TestPyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `testpypi` |

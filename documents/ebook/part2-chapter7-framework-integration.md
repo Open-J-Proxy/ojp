@@ -758,7 +758,7 @@ graph TD
 
 ## 7.9 Non-Java APIs and ODBC Bridges
 
-For basic native examples and individual maturity assessments, start with [Chapter 3](part1-chapter3-quickstart.md#331-basic-non-java-clients). Native .NET ADO.NET, Python DB-API, Go `database/sql`, PHP's userland PDO-compatible API, Ruby DBI, and Dart Drift implementations send gRPC directly. They currently target H2 L1 and are not general ORM/framework replacements; only Python and Go additionally implement basic local transactions. Do not assume EF Core, SQLAlchemy, Active Record, or Drift migrations/transactions work just because the underlying API is familiar.
+For basic native examples and individual maturity assessments, start with [Chapter 3](part1-chapter3-quickstart.md#331-basic-non-java-clients). Native Node.js/TypeScript, .NET ADO.NET, Python DB-API, Go `database/sql`, PHP's userland PDO-compatible API, Ruby DBI, and Dart Drift implementations send gRPC directly. The Node.js and Python implementations provide substantially broader database coverage, including transactions and XA on supported databases, while the other native clients remain narrower. Do not assume an ORM or framework integration works just because the underlying API is familiar.
 
 An ODBC bridge is a **different route**: an existing language wrapper loads the C++ OJP driver through the platform's ODBC Driver Manager. It can potentially expose more of the C++ driver's implemented capabilities, but must first be compatible with the driver's actual API surface.
 

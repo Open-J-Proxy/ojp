@@ -1,5 +1,12 @@
 # SQL Enhancer Configuration Examples
 
+> The enhancer is an optional plugin loaded from `ojp-libs`, not part of server core. Its
+> default is disabled; explicitly enabling it without installing the plugin fails startup.
+> Examples below use JVM property names (or their uppercase environment-variable equivalents),
+> not entries in an `ojp.properties` file. See [the plugin guide](PLUGIN_DEVELOPER_GUIDE.md)
+> for implemented settings and interception limitations. Examples below are historical and may
+> include settings not yet supported by the plugin. Unsupported syntax passes through by default unless
+> `ojp.sql.enhancer.failOnValidationError=true` is explicitly set.
 > **⚠️ EXPERIMENTAL FEATURE - NOT RECOMMENDED FOR PRODUCTION**
 >
 > The SQL Enhancer with Apache Calcite is **EXPERIMENTAL** and **NOT YET SUPPORTED** for production use.
@@ -71,9 +78,9 @@ ojp.sql.enhancer.mode=VALIDATE
 **Behavior:**
 - Validates SQL syntax
 - No query modifications
-- Minimal performance overhead (<5ms per unique query)
+- Performance depends on workload; no migrated-plugin benchmark is available.
 
-### OPTIMIZE Mode (Recommended for Production)
+### OPTIMIZE Mode (Experimental Only)
 
 Validates and optimizes queries using safe transformation rules.
 
@@ -83,13 +90,12 @@ ojp.sql.enhancer.mode=OPTIMIZE
 ojp.sql.enhancer.dialect=POSTGRESQL
 ```
 
-**Use Case:** Production environments where query optimization is desired.
+**Use Case:** Testing query optimization outside production.
 
 **Behavior:**
 - Validates SQL syntax
 - Applies safe optimization rules
-- Moderate performance overhead (20-50ms per unique query, then cached)
-- Can improve query performance by 10-30%
+- Performance must be measured for the target workload.
 
 ### TRANSLATE Mode (For Database Migrations)
 
@@ -110,7 +116,7 @@ ojp.sql.enhancer.targetDialect=POSTGRESQL # Target dialect
 - Applied after optimization
 - Translation results are cached
 - Falls back to original SQL if translation fails
-- Moderate to high performance overhead (20-100ms first execution, <1ms cached)
+- Performance must be measured for the target workload.
 
 **Example:** Migrate from Oracle to PostgreSQL
 ```properties
@@ -365,17 +371,7 @@ PostgreSQL: SELECT * FROM "USERS" WHERE "ID" IN
 
 ### Performance Considerations
 
-**First Execution:**
-- Parse + Optimize + Translate: 20-100ms
-- Depends on query complexity
-
-**Cached Execution:**
-- Cache lookup: <1ms
-- Same performance as non-translated queries
-
-**Cache Hit Rate:**
-- Typical: 70-90%
-- Higher in production with repeated queries
+No migrated-plugin performance or cache-hit-rate results are available.
 
 ### Error Handling
 
@@ -492,7 +488,7 @@ ojp.sql.enhancer.mode=OPTIMIZE
 ojp.sql.enhancer.cacheEnabled=false
 ```
 
-**Note:** Disabling caching will significantly increase overhead (100-200ms per query).
+Disabling caching can increase overhead; measure the effect for your workload.
 
 ### Custom Cache Size
 
@@ -581,12 +577,11 @@ export OJP_SQL_ENHANCER_CACHE_SIZE=5000
 
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.sql.enhancer.enabled=true \
   -Dojp.sql.enhancer.mode=OPTIMIZE \
   -Dojp.sql.enhancer.dialect=POSTGRESQL \
-  -Dojp.sql.enhancer.optimizationTimeout=150 \
-  -Dojp.sql.enhancer.cacheSize=5000
+  -Dojp.sql.enhancer.cacheSize=5000 \
+  -jar ojp-server.jar
 ```
 
 ---
@@ -597,8 +592,7 @@ Configuration values are loaded in the following order (highest to lowest priori
 
 1. **JVM System Properties** (`-Dojp.sql.enhancer.mode=OPTIMIZE`)
 2. **Environment Variables** (`OJP_SQL_ENHANCER_MODE=OPTIMIZE`)
-3. **ojp.properties file** (`ojp.sql.enhancer.mode=OPTIMIZE`)
-4. **Default values** (hardcoded in ServerConfiguration)
+3. **Default values** (hardcoded in ServerConfiguration)
 
 ---
 
@@ -713,14 +707,8 @@ ojp.sql.enhancer.dialect=POSTGRESQL
 # Only used when mode=TRANSLATE
 ojp.sql.enhancer.targetDialect=MYSQL
 
-# Log enhanced queries (default: true)
-ojp.sql.enhancer.logOptimizations=true
-
 # Comma-separated optimization rules (default: empty = safe rules)
 ojp.sql.enhancer.rules=FILTER_REDUCE,PROJECT_REDUCE,FILTER_MERGE,PROJECT_MERGE,PROJECT_REMOVE
-
-# Maximum time to spend on optimization per query in milliseconds (default: 100)
-ojp.sql.enhancer.optimizationTimeout=100
 
 # Enable query caching (default: true)
 ojp.sql.enhancer.cacheEnabled=true
@@ -728,8 +716,8 @@ ojp.sql.enhancer.cacheEnabled=true
 # Cache size limit (default: 1000)
 ojp.sql.enhancer.cacheSize=1000
 
-# Fail on validation errors (default: true)
-ojp.sql.enhancer.failOnValidationError=true
+# Reject validation failures (default for plugin: false)
+ojp.sql.enhancer.failOnValidationError=false
 ```
 
 ---

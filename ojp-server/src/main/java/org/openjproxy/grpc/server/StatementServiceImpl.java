@@ -2,13 +2,16 @@ package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.CallResourceRequest;
 import com.openjproxy.grpc.CallResourceResponse;
+import com.openjproxy.grpc.CallType;
 import com.openjproxy.grpc.ConnectionDetails;
 import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.LobDataBlock;
 import com.openjproxy.grpc.LobReference;
+import com.openjproxy.grpc.LobType;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ReadLobRequest;
 import com.openjproxy.grpc.ResultSetFetchRequest;
+import com.openjproxy.grpc.ResourceType;
 import com.openjproxy.grpc.SessionInfo;
 import com.openjproxy.grpc.SessionTerminationStatus;
 import com.openjproxy.grpc.StatementRequest;
@@ -30,12 +33,21 @@ import org.openjproxy.grpc.server.action.xa.XaPrepareAction;
 import org.openjproxy.grpc.server.action.xa.XaRecoverAction;
 import org.openjproxy.grpc.server.action.xa.XaRollbackAction;
 import org.openjproxy.grpc.server.action.xa.XaStartAction;
+import org.openjproxy.grpc.server.extension.PluginConfiguration;
+import org.openjproxy.grpc.server.extension.PluginConfigurationLoader;
+import org.openjproxy.grpc.server.extension.PluginManager;
+import org.openjproxy.grpc.server.extension.SqlRequestProcessor;
+import org.openjproxy.grpc.server.extension.TransactionEventObserver;
+import org.openjproxy.grpc.server.utils.ConnectionHashGenerator;
+import org.openjproxy.extension.TransactionLifecycleEvent.Operation;
 import org.openjproxy.xa.pool.XATransactionRegistry;
 import org.openjproxy.xa.pool.spi.XAConnectionPoolProvider;
 
 import javax.sql.DataSource;
 import javax.sql.XADataSource;
 import java.io.InputStream;
+import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
@@ -48,21 +60,21 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     // XA Pool Provider for pooling XAConnections (loaded via SPI)
     private XAConnectionPoolProvider xaPoolProvider;
 
-    // SQL Enhancer Engine for query optimization
-    private final org.openjproxy.grpc.server.sql.SqlEnhancerEngine sqlEnhancerEngine;
-
     // Multinode XA coordinator for distributing transaction limits
     private static final MultinodeXaCoordinator XA_COORDINATOR = new MultinodeXaCoordinator();
 
     // ActionContext for refactored actions
     private final org.openjproxy.grpc.server.action.ActionContext actionContext;
+    private PluginManager pluginManager = PluginManager.empty();
+    private boolean pluginsInitialized;
+    private boolean requireSqlInterception;
+    private final ThreadLocal<ConnectingDatasource> connectingDatasource = new ThreadLocal<>();
+
+    private record ConnectingDatasource(String hash, String name) { }
 
     public StatementServiceImpl(SessionManager sessionManager, CircuitBreakerRegistry circuitBreakerRegistry,
             ServerConfiguration serverConfiguration,
             Map<String, org.openjproxy.grpc.server.cache.CacheConfiguration> cacheConfigurationMap) {
-        // Server configuration for creating segregation managers
-        this.sqlEnhancerEngine = new org.openjproxy.grpc.server.sql.SqlEnhancerEngine(
-                serverConfiguration.isSqlEnhancerEnabled());
         initializeXAPoolProvider();
 
         // Create SQL statement metrics from the registered OpenTelemetry instance (if available)
@@ -108,8 +120,7 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                 sessionManager,
                 circuitBreakerRegistry,
                 serverConfiguration,
-                sqlStatementMetrics,
-                sqlEnhancerEngine);
+                sqlStatementMetrics);
     }
 
     /**
@@ -175,21 +186,50 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public void connect(ConnectionDetails connectionDetails, StreamObserver<SessionInfo> responseObserver) {
-        org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
-                .execute(actionContext, connectionDetails, responseObserver);
+        if (!pluginManager.hasSessionListeners() || (connectionDetails.getUrl().isBlank()
+                && connectionDetails.getUser().isBlank() && connectionDetails.getPassword().isBlank())) {
+            org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
+                    .execute(actionContext, connectionDetails, responseObserver);
+            return;
+        }
+        ConnectingDatasource previous = connectingDatasource.get();
+        connectingDatasource.set(new ConnectingDatasource(ConnectionHashGenerator.hashConnectionDetails(connectionDetails),
+                ConnectionHashGenerator.extractDataSourceName(connectionDetails)));
+        try {
+            org.openjproxy.grpc.server.action.connection.ConnectAction.getInstance()
+                    .execute(actionContext, connectionDetails, responseObserver);
+        } finally {
+            if (previous == null) {
+                connectingDatasource.remove();
+            } else {
+                connectingDatasource.set(previous);
+            }
+        }
     }
 
     @SneakyThrows
     @Override
     public void executeUpdate(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+        if (!requireSqlInterception && !pluginManager.hasExtensions()) {
+            org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
+                    .execute(actionContext, request, responseObserver);
+            return;
+        }
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "UPDATE", responseObserver, requireSqlInterception,
+                (effective, observer, constraint) -> org.openjproxy.grpc.server.action.transaction.ExecuteUpdateAction.getInstance()
+                        .execute(actionContext, effective, observer, constraint));
     }
 
     @Override
     public void executeQuery(StatementRequest request, StreamObserver<OpResult> responseObserver) {
-        org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+        if (!requireSqlInterception && !pluginManager.hasExtensions()) {
+            org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
+                    .execute(actionContext, request, responseObserver);
+            return;
+        }
+        SqlRequestProcessor.execute(pluginManager, actionContext, request, "QUERY", responseObserver, requireSqlInterception,
+                (effective, observer, constraint) -> org.openjproxy.grpc.server.action.transaction.ExecuteQueryAction.getInstance()
+                        .execute(actionContext, effective, observer, constraint));
     }
 
     @Override
@@ -200,8 +240,53 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public StreamObserver<LobDataBlock> createLob(StreamObserver<LobReference> responseObserver) {
-        return org.openjproxy.grpc.server.action.streaming.CreateLobAction.getInstance()
+        StreamObserver<LobDataBlock> delegate = org.openjproxy.grpc.server.action.streaming.CreateLobAction.getInstance()
                 .execute(actionContext, responseObserver);
+        if (!requireSqlInterception) {
+            return delegate;
+        }
+        return new StreamObserver<>() {
+            private boolean forwarded;
+            private boolean terminated;
+
+            @Override
+            public void onNext(LobDataBlock block) {
+                if (terminated) {
+                    return;
+                }
+                if (block.getLobType() == LobType.LT_BINARY_STREAM) {
+                    terminated = true;
+                    SQLException failure = new SQLException(
+                            "Binary stream preparation is disabled when SQL interception is required", "0A000");
+                    try {
+                        if (forwarded) {
+                            delegate.onError(failure);
+                        }
+                    } finally {
+                        GrpcExceptionHandler.sendSQLExceptionMetadata(failure, responseObserver);
+                    }
+                    return;
+                }
+                forwarded = true;
+                delegate.onNext(block);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                if (!terminated) {
+                    terminated = true;
+                    delegate.onError(error);
+                }
+            }
+
+            @Override
+            public void onCompleted() {
+                if (!terminated) {
+                    terminated = true;
+                    delegate.onCompleted();
+                }
+            }
+        };
     }
 
     @Override
@@ -229,23 +314,51 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @Override
     public void startTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
         StartTransactionAction.getInstance()
-                .execute(actionContext, sessionInfo, responseObserver);
+                .execute(actionContext, sessionInfo, TransactionEventObserver.observe(pluginManager, actionContext,
+                        sessionInfo, Operation.BEGIN, responseObserver,
+                        response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
     public void commitTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
-        CommitTransactionAction.getInstance().execute(actionContext, sessionInfo, responseObserver);
+        CommitTransactionAction.getInstance().execute(actionContext, sessionInfo,
+                TransactionEventObserver.observe(pluginManager, actionContext, sessionInfo, Operation.COMMIT,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
     public void rollbackTransaction(SessionInfo sessionInfo, StreamObserver<SessionInfo> responseObserver) {
         RollbackTransactionAction.getInstance()
-                .execute(actionContext, sessionInfo, responseObserver);
+                .execute(actionContext, sessionInfo, TransactionEventObserver.observe(pluginManager, actionContext,
+                        sessionInfo, Operation.ROLLBACK, responseObserver,
+                        response -> new TransactionEventObserver.Outcome(response, true, null)));
     }
 
     @Override
     public void callResource(CallResourceRequest request, StreamObserver<CallResourceResponse> responseObserver) {
+        if (requireSqlInterception && !isResourceCleanup(request)) {
+            GrpcExceptionHandler.sendSQLExceptionMetadata(
+                    new SQLException("Reflective resource calls are disabled when SQL interception is required", "0A000"),
+                    responseObserver);
+            return;
+        }
         CallResourceAction.getInstance().execute(actionContext, request, responseObserver);
+    }
+
+    private static boolean isResourceCleanup(CallResourceRequest request) {
+        if (request.getResourceUUID().isBlank() || request.getTarget().hasNextCall()
+                || request.getTarget().getParamsCount() != 0) {
+            return false;
+        }
+        ResourceType type = request.getResourceType();
+        boolean statement = type == ResourceType.RES_STATEMENT || type == ResourceType.RES_PREPARED_STATEMENT
+                || type == ResourceType.RES_CALLABLE_STATEMENT;
+        CallType call = request.getTarget().getCallType();
+        String name = request.getTarget().getResourceName();
+        return (call == CallType.CALL_CLOSE && name.isBlank()
+                && (statement || type == ResourceType.RES_RESULT_SET || type == ResourceType.RES_LOB))
+                || (statement && call == CallType.CALL_CANCEL && name.isBlank())
+                || (statement && call == CallType.CALL_CLEAR && "Batch".equals(name));
     }
 
     // ===== XA Transaction Operations =====
@@ -253,32 +366,48 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     @Override
     public void xaStart(com.openjproxy.grpc.XaStartRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaStartAction.getInstance().execute(actionContext, request, responseObserver);
+        XaStartAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_START,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaEnd(com.openjproxy.grpc.XaEndRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaEndAction.getInstance().execute(actionContext, request, responseObserver);
+        XaEndAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_END,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaPrepare(com.openjproxy.grpc.XaPrepareRequest request,
             StreamObserver<com.openjproxy.grpc.XaPrepareResponse> responseObserver) {
-        XaPrepareAction.getInstance().execute(actionContext, request, responseObserver);
+        XaPrepareAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                        Operation.XA_PREPARE, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getResult() == javax.transaction.xa.XAResource.XA_OK
+                                || response.getResult() == javax.transaction.xa.XAResource.XA_RDONLY, response.getResult())));
     }
 
     @Override
     public void xaCommit(com.openjproxy.grpc.XaCommitRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
-        XaCommitAction.getInstance().execute(actionContext, request, responseObserver);
+        XaCommitAction.getInstance().execute(actionContext, request,
+                TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(), Operation.XA_COMMIT,
+                        responseObserver, response -> new TransactionEventObserver.Outcome(
+                                response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
     public void xaRollback(com.openjproxy.grpc.XaRollbackRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
         XaRollbackAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+                .execute(actionContext, request,
+                        TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                                Operation.XA_ROLLBACK, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                        response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
@@ -291,7 +420,10 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
     public void xaForget(com.openjproxy.grpc.XaForgetRequest request,
             StreamObserver<com.openjproxy.grpc.XaResponse> responseObserver) {
         org.openjproxy.grpc.server.action.transaction.XaForgetAction.getInstance()
-                .execute(actionContext, request, responseObserver);
+                .execute(actionContext, request,
+                        TransactionEventObserver.observe(pluginManager, actionContext, request.getSession(),
+                                Operation.XA_FORGET, responseObserver, response -> new TransactionEventObserver.Outcome(
+                                        response.getSession(), response.getSuccess(), null)));
     }
 
     @Override
@@ -316,14 +448,70 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
                 .execute(actionContext, request, responseObserver);
     }
 
-    /**
-     * Shuts down the SQL enhancer engine and releases associated resources.
-     * This method should be called during server shutdown to ensure proper cleanup.
-     */
+    public synchronized void initializePlugins() throws Exception {
+        if (pluginsInitialized) {
+            throw new IllegalStateException("Plugins are already initialized");
+        }
+        boolean required = PluginConfigurationLoader.requireSqlInterception();
+        List<PluginConfiguration> configurations =
+                PluginConfigurationLoader.load(actionContext.getServerConfiguration());
+        if (required && configurations.stream()
+                .anyMatch(configuration -> configuration.enabled() && configuration.disableOnInitializationFailure())) {
+            throw new IllegalArgumentException("Required SQL interception cannot disable plugins on initialization failure");
+        }
+        if (required && configurations.stream()
+                .anyMatch(configuration -> configuration.enabled() && configuration.continueOnRequestFailure())) {
+            throw new IllegalArgumentException("Required SQL interception cannot continue after plugin failure");
+        }
+        pluginManager = PluginManager.discover(configurations, Thread.currentThread().getContextClassLoader());
+        if (required && !pluginManager.hasInterceptors()) {
+            pluginManager.close();
+            throw new IllegalArgumentException("Required SQL interception needs at least one active interceptor");
+        }
+        requireSqlInterception = required;
+        if (required) {
+            log.info("Required SQL interception enabled; reflective resource calls are restricted");
+        }
+        actionContext.getSessionManager().setPreparedStatementSqlTracking(pluginManager.hasInterceptors());
+        if (pluginManager.hasSessionListeners()) {
+            actionContext.getSessionManager().setSessionLifecycleObserver((session, created) ->
+                    pluginManager.notifySessionLifecycle(
+                            sessionDatasourceName(session.getConnHash()),
+                            session.getConnHash(), session.getSessionUUID(), session.getIsXA(), created));
+        }
+        if (pluginManager.hasResultSetListeners()) {
+            actionContext.getSessionManager().setResultSetLifecycleObserver((session, resultSetId, kind) ->
+                    pluginManager.notifyResultSetLifecycle(sessionDatasourceName(session.getConnHash()),
+                            session.getConnHash(), session.getSessionUUID(), resultSetId, kind));
+        }
+        pluginsInitialized = true;
+    }
+
+    private String sessionDatasourceName(String hash) {
+        ConnectingDatasource current = connectingDatasource.get();
+        return current != null && current.hash().equals(hash)
+                ? current.name() : SqlRequestProcessor.datasourceName(actionContext, hash);
+    }
+
     public void shutdown() {
-        if (sqlEnhancerEngine != null) {
-            log.info("Shutting down SQL enhancer engine");
-            sqlEnhancerEngine.shutdown();
+        if (pluginManager.hasResultSetListeners()) {
+            try {
+                actionContext.getSessionManager().setResultSetLifecycleObserver(null);
+            } catch (RuntimeException exception) {
+                log.error("Failed to remove result-set lifecycle observer", exception);
+            }
+        }
+        if (pluginManager.hasSessionListeners()) {
+            try {
+                actionContext.getSessionManager().setSessionLifecycleObserver(null);
+            } catch (RuntimeException exception) {
+                log.error("Failed to remove session lifecycle observer", exception);
+            }
+        }
+        try {
+            pluginManager.close();
+        } catch (Exception exception) {
+            log.error("Failed to shut down plugins", exception);
         }
     }
 }

@@ -1,6 +1,7 @@
 package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.SessionInfo;
+import org.openjproxy.extension.ResultSetLifecycleEvent;
 
 import javax.sql.DataSource;
 import javax.sql.XAConnection;
@@ -11,11 +12,23 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.function.BiConsumer;
 
 /**
  * Manages sessions established with clients
  */
 public interface SessionManager {
+    /** Installs an internal observer; true means created, false means removed. Null disables it. */
+    void setSessionLifecycleObserver(BiConsumer<SessionInfo, Boolean> observer);
+    void setResultSetLifecycleObserver(ResultSetLifecycleObserver observer);
+    void resultSetExhausted(SessionInfo session, String resultSetId);
+    void resultSetExplicitlyClosed(SessionInfo session, String resultSetId);
+
+    @FunctionalInterface
+    interface ResultSetLifecycleObserver {
+        void onEvent(SessionInfo session, String resultSetId, ResultSetLifecycleEvent.Kind kind);
+    }
+
     void registerClientUUID(String connectionHash, String clientUUID);
     void deregisterClientUUID(String connectionHash, String clientUUID);
     int getClientCount(String connectionHash);
@@ -55,7 +68,10 @@ public interface SessionManager {
     String registerStatement(SessionInfo sessionInfo, Statement stmt);
     Statement getStatement(SessionInfo sessionInfo, String uuid);
     String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps);
+    String registerPreparedStatement(SessionInfo sessionInfo, PreparedStatement ps, String sql);
     PreparedStatement getPreparedStatement(SessionInfo sessionInfo, String uuid);
+    void setPreparedStatementSqlTracking(boolean enabled);
+    String getPreparedStatementSql(SessionInfo sessionInfo, String uuid);
     String registerCallableStatement(SessionInfo sessionInfo, CallableStatement cs);
     CallableStatement getCallableStatement(SessionInfo sessionInfo, String uuid);
     void registerLob(SessionInfo sessionInfo, Object o, String lobUuid);

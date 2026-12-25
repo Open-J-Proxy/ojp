@@ -15,7 +15,7 @@ graph TB
     subgraph "Client Side"
     APP[Java Application]
     DRIVER[ojp-jdbc-driver<br/>JDBC Implementation]
-    OTHER[Go / Dart / .NET / PHP / Python / Ruby / C++ Client APIs]
+    OTHER[Node.js / Go / Dart / .NET / PHP / Python / Ruby / C++ Client APIs]
     end
     
     subgraph "Shared Contract"
@@ -59,9 +59,9 @@ Language API → ODBC wrapper → Driver Manager → OJP C++ ODBC driver
                                                        → gRPC/HTTP2 → ojp-server → JDBC → Database
 ```
 
-Native clients expose .NET ADO.NET, Python DB-API 2.0, Go `database/sql`, PHP's PDO-compatible API, Ruby DBI, and Dart's Drift executor. Each currently targets single-server L1 connectivity and CRUD, with its own limits and test evidence. Python and Go also implement basic local transactions; this does not establish full L4 conformance. The Java JDBC client has broader, database-specific coverage. See the [quick-start client matrix](part1-chapter3-quickstart.md#native-client-maturity) rather than assuming protocol sharing means feature parity.
+Native clients expose Node.js/TypeScript, .NET ADO.NET, Python DB-API 2.0, Go `database/sql`, PHP's PDO-compatible API, Ruby DBI, and Dart's Drift executor. They communicate directly with the shared gRPC contract, but their capabilities and test evidence differ. Node.js reaches L10 on several databases and L9 for H2, while Python reaches L10 on PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, and DB2 and L9 on H2. The remaining native clients have narrower or earlier implementations. The Java JDBC client remains the broadest reference implementation. See the [quick-start client matrix](part1-chapter3-quickstart.md#native-client-maturity) rather than assuming protocol sharing means feature parity.
 
-The C++ driver exposes ANSI ODBC to C++ and potentially to other languages through an ODBC wrapper. It supports H2 through L9 and PostgreSQL, SQL Server, MariaDB and MySQL through L10. The combined L10 suites verify certificate authentication and rejection on both mTLS endpoints alongside XA affinity, multinode failover and recovered-node reuse. XA uses the OJP-specific C API in `ojp_odbc_xa.h`, not transparent enlistment through ordinary ODBC wrappers.
+The C++ driver exposes ANSI ODBC to C++ and potentially to other languages through an ODBC wrapper. It supports H2 through L9, PostgreSQL, SQL Server, MariaDB, MySQL, Oracle and DB2 through L10, and CockroachDB through L8. The combined L10 suites verify certificate authentication and rejection on both mTLS endpoints alongside XA affinity, multinode failover and recovered-node reuse. XA uses the OJP-specific C API in `ojp_odbc_xa.h`, not transparent enlistment through ordinary ODBC wrappers.
 
 An ODBC wrapper adds its own compatibility requirements. The driver has no wide-character (`W`) exports, incomplete metadata/capability discovery, and no DSN-only `SQLConnect` support. A wrapper can fail during connection setup before any SQL reaches the server. [Chapter 7](part2-chapter7-framework-integration.md#79-non-java-apis-and-odbc-bridges) explains candidate bridges.
 
@@ -207,9 +207,9 @@ The driver implements the JDBC API interfaces to ensure compliance with the stan
 
 ### Early Non-Java Client Implementations
 
-The gRPC contract is language-neutral, and OJP now includes early client modules that expose language-native database APIs: Go `database/sql`, Dart Drift, .NET ADO.NET, PHP PDO-compatible, Python DB-API 2.0, Ruby DBI, and C++ ODBC. Each is a separate client implementation that communicates with the same OJP server; these are not wrappers around the Java driver.
+The gRPC contract is language-neutral, and OJP now includes client modules that expose language-native database APIs: Node.js/TypeScript, Go `database/sql`, Dart Drift, .NET ADO.NET, PHP PDO-compatible, Python DB-API 2.0, Ruby DBI, and C++ ODBC. Each is a separate client implementation that communicates with the same OJP server; these are not wrappers around the Java driver.
 
-The six native language clients target single-endpoint H2 L1 (basic connectivity and CRUD), with different test evidence. C++ ODBC is more advanced: H2 supports L9, while PostgreSQL, SQL Server, MariaDB and MySQL have combined XA/multinode L10 suites requiring mTLS. Neither protocol sharing nor these levels establishes parity with the JDBC driver's full database/operational coverage or production readiness. See the [client implementation levels](../multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) and the individual [Go](../../ojp-client-go-database-sql/README.md), [Dart](../../ojp-client-dart-drift/README.md), [.NET](../../ojp-client-dotnet-ado-net/README.md), [PHP](../../ojp-client-php-pdo/README.md), [Python](../../ojp-client-python-dbapi/README.rst), [Ruby](../../ojp-client-ruby-dbi/README.md), and [C++ ODBC](../../ojp-client-cpp-odbc/README.md) guides.
+The native clients have uneven maturity. Node.js reaches L10 on DB2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server, with H2 at L9 and CockroachDB at L8. Python reaches L10 on PostgreSQL, MySQL, MariaDB, Oracle, SQL Server and DB2, with H2 at L9 and CockroachDB at L8. C++ ODBC uses the same database level scale and has L9 H2 coverage plus L10 coverage for PostgreSQL, SQL Server, MariaDB, MySQL, Oracle and DB2. Some other native clients still establish only basic L1 behavior. Neither protocol sharing nor these levels establishes parity with the JDBC driver's full database/operational coverage or production readiness. See the [client implementation levels](../multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) and the individual [Node.js](../../ojp-node-driver/README.md), [Go](../../ojp-client-go-database-sql/README.md), [Dart](../../ojp-client-dart-drift/README.md), [.NET](../../ojp-client-dotnet-ado-net/README.md), [PHP](../../ojp-client-php-pdo/README.md), [Python](../../ojp-client-python-dbapi/README.rst), [Ruby](../../ojp-client-ruby-dbi/README.md), and [C++ ODBC](../../ojp-client-cpp-odbc/README.md) guides.
 
 **JDBC Implementation Mapping**:
 
@@ -1311,7 +1311,7 @@ OJP's architecture is built on three core components working in harmony:
 3. **ojp-grpc-contract**: Canonical Protocol Buffer contracts ensuring type-safe communication
 4. **ojp-grpc-commons**: Java stubs and shared Java converters generated from the contract
 
-The client role also includes native .NET, Python, Go, PHP, Ruby, and Dart L1 APIs and the C++ ANSI ODBC driver. All reach the same server-side JDBC pools, but capability/test coverage differs. Language ODBC wrappers add another compatibility boundary and remain experimental, unvalidated routes.
+The client role also includes native Node.js, .NET, Python, Go, PHP, Ruby, and Dart APIs and the C++ ANSI ODBC driver. All reach the same server-side JDBC pools, but capability/test coverage differs. Node.js and Python provide broad DB-API or Node-style coverage beyond basic CRUD, while other native APIs are less mature. Language ODBC wrappers add another compatibility boundary and remain experimental, unvalidated routes.
 
 The use of **gRPC** enables high-performance, low-latency communication with HTTP/2 multiplexing, while **HikariCP** provides industry-leading connection pool performance. The modular architecture with the **Connection Pool Provider SPI** ensures flexibility and extensibility.
 

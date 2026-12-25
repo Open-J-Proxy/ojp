@@ -31,6 +31,22 @@ if ($parsedSqlError !== ['23505', 23505, 'duplicate key']) {
     throw new RuntimeException('OJP SQL error trailer was not decoded: ' . var_export($parsedSqlError, true));
 }
 
+$decodeValue = new ReflectionMethod(OpenJProxy\PDO\OjpConnection::class, 'decodeValue');
+$decodeValue->setAccessible(true);
+$typedText = new Com\Openjproxy\Grpc\TypedValue();
+$typedText->setTypeName('jsonb');
+$typedText->setText('{"a":1}');
+$typedBytes = new Com\Openjproxy\Grpc\TypedValue();
+$typedBytes->setTypeName('vector');
+$typedBytes->setData("\x01\x02");
+foreach ([[$typedText, '{"a":1}'], [$typedBytes, "\x01\x02"]] as [$typed, $expected]) {
+    $parameterValue = new Com\Openjproxy\Grpc\ParameterValue();
+    $parameterValue->setTypedValue($typed);
+    if ($decodeValue->invoke(null, $parameterValue) !== $expected) {
+        throw new RuntimeException('typed_value was not decoded');
+    }
+}
+
 foreach ([
     'not-an-ojp-dsn',
     'ojp:host=localhost;port=0;url=jdbc:h2:mem:test',

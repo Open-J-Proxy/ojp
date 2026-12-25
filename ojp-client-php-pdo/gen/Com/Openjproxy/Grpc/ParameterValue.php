@@ -59,6 +59,8 @@ class ParameterValue extends \Google\Protobuf\Internal\Message
      *     @type \Google\Protobuf\StringValue $rowidlifetime_value
      *           RowIdLifetime encoded as enum name string (e.g., "ROWID_VALID_FOREVER")
      *           Presence-aware: unset means null
+     *     @type \Com\Openjproxy\Grpc\TypedValue $typed_value
+     *           Vendor/non-basic database value carried with its explicit type name
      * }
      */
     public function __construct($data = NULL) {
@@ -762,6 +764,36 @@ class ParameterValue extends \Google\Protobuf\Internal\Message
     {
         $this->writeWrapperValue("rowidlifetime_value", $var);
         return $this;}
+
+    /**
+     * Vendor/non-basic database value carried with its explicit type name
+     *
+     * Generated from protobuf field <code>.com.openjproxy.grpc.TypedValue typed_value = 20;</code>
+     * @return \Com\Openjproxy\Grpc\TypedValue|null
+     */
+    public function getTypedValue()
+    {
+        return $this->readOneof(20);
+    }
+
+    public function hasTypedValue()
+    {
+        return $this->hasOneof(20);
+    }
+
+    /**
+     * Vendor/non-basic database value carried with its explicit type name
+     *
+     * Generated from protobuf field <code>.com.openjproxy.grpc.TypedValue typed_value = 20;</code>
+     * @param \Com\Openjproxy\Grpc\TypedValue $var
+     * @return $this
+     */
+    public function setTypedValue(\Com\Openjproxy\Grpc\TypedValue|null $var)
+    {
+        $this->writeOneof(20, $var);
+
+        return $this;
+    }
 
     /**
      * @return string

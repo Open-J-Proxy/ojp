@@ -234,6 +234,9 @@ internal static class OjpValues
             ParameterValue.ValueOneofCase.StringValue => value.StringValue,
             ParameterValue.ValueOneofCase.BytesValue => value.BytesValue.ToByteArray(),
             ParameterValue.ValueOneofCase.IsNull => null,
+            ParameterValue.ValueOneofCase.TypedValue => value.TypedValue.PayloadCase == TypedValue.PayloadOneofCase.Data
+                ? value.TypedValue.Data.ToByteArray()
+                : value.TypedValue.Text,
             ParameterValue.ValueOneofCase.TimestampValue => value.TimestampValue.Instant?.ToDateTime(),
             ParameterValue.ValueOneofCase.DateValue => new DateTime(
                 value.DateValue.Year, value.DateValue.Month, value.DateValue.Day, 0, 0, 0, DateTimeKind.Unspecified),

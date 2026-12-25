@@ -39,6 +39,64 @@ class H2MultipleTypesIntegrationTest {
     }
 
     /**
+     * Typed envelope round trip: the client states the type explicitly and H2 parses it as real JSON.
+     */
+    @ParameterizedTest
+    @CsvFileSource(resources = "/h2_connection.csv")
+    void typedJsonValueRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        Assumptions.assumeTrue(isH2TestEnabled, "Skipping H2 tests - not enabled");
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("drop table if exists h2_typed_json");
+                st.execute("create table h2_typed_json (id int primary key, doc json)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("insert into h2_typed_json values (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("json", "{\"a\":1,\"b\":[true]}"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "select doc, doc is json object as is_obj from h2_typed_json where id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertTrue(rs.getBoolean("is_obj"));
+                org.openjproxy.grpc.dto.TypedValue typed = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("json", typed.getTypeName());
+                assertTrue(typed.getText().contains("\"b\""));
+                assertEquals(typed.getText(), rs.getString(1));
+            }
+        }
+    }
+
+    /**
+     * H2 returns JTS, Interval and binary objects for these columns; they must come back as typed text.
+     */
+    @ParameterizedTest
+    @CsvFileSource(resources = "/h2_connection.csv")
+    void geometryIntervalAndUuidReadAsTypedText(String driverClass, String url, String user, String pwd)
+            throws SQLException {
+        Assumptions.assumeTrue(isH2TestEnabled, "Skipping H2 tests - not enabled");
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("drop table if exists h2_typed_misc");
+                st.execute("create table h2_typed_misc (id int primary key, g geometry, i interval day to second, "
+                        + "u uuid)");
+                st.execute("insert into h2_typed_misc values (1, 'POINT (1 2)', INTERVAL '2 03:00:00' DAY TO SECOND, "
+                        + "'123e4567-e89b-12d3-a456-426614174000')");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("select g, i, u from h2_typed_misc");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("POINT (1 2)", rs.getString(1));
+                assertEquals("geometry", rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class).getTypeName());
+                assertTrue(rs.getString(2).contains("2 03:00:00"));
+                assertEquals("interval", rs.getObject(2, org.openjproxy.grpc.dto.TypedValue.class).getTypeName());
+                assertEquals("123e4567-e89b-12d3-a456-426614174000", rs.getString(3));
+            }
+        }
+    }
+
+    /**
      * Tests java.time types that H2 natively supports via JDBC 4.2.
      * H2 database supports LocalDate, LocalTime, LocalDateTime natively,
      * and OffsetDateTime/OffsetTime via TIMESTAMP WITH TIME ZONE / TIME WITH TIME ZONE.

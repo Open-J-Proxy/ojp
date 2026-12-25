@@ -92,6 +92,9 @@ def decode(value):
             return base64.b64decode(value.rowid_value.value, validate=True)
         except (binascii.Error, ValueError) as error:
             raise OperationalError("invalid ROWID wire value") from error
+    if field == "typed_value":
+        item = value.typed_value
+        return item.data if item.WhichOneof("payload") == "data" else item.text
     if field in ("bool_value", "int_value", "long_value", "float_value", "double_value", "string_value", "bytes_value"):
         return getattr(value, field)
     raise NotSupportedError(f"unsupported result wire type: {field}")

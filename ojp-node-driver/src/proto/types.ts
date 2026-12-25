@@ -140,6 +140,14 @@ export interface ParameterValue {
   bigintegerValue?: StringValue;
   stringArrayValue?: StringArray;
   rowidlifetimeValue?: StringValue;
+  typedValue?: TypedValue;
+}
+
+export interface TypedValue {
+  typeName: string;
+  text?: string;
+  data?: Buffer;
+  sqlType?: number;
 }
 
 export interface ParameterProto {

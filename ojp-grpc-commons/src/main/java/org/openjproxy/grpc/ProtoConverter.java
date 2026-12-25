@@ -12,10 +12,10 @@ import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.PropertyEntry;
 import com.openjproxy.grpc.ResultRow;
 import com.openjproxy.grpc.TimestampWithZone;
-import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.dto.OpQueryResult;
 import org.openjproxy.grpc.dto.Parameter;
 import org.openjproxy.grpc.dto.ParameterType;
+import org.openjproxy.grpc.dto.TypedValue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -47,7 +47,7 @@ import java.util.UUID;
  */
 public class ProtoConverter {
 
-    private static final Optional<Class<?>> POSTGRES_PGOBJECT_CLASS = loadOptionalClass("org.postgresql.util.PGobject");
+    private static final String PGOBJECT_CLASS_NAME = "org.postgresql.util.PGobject";
 
     /**
      * Convert a Parameter DTO to ParameterProto message.
@@ -96,9 +96,6 @@ public class ProtoConverter {
                 // TIME: convert using typed proto field
                 Object firstValue = parameter.getValues().get(0);
                 builder.addValues(toParameterValueTime(firstValue));
-            } else if (parameter.getType() == ParameterType.OBJECT && !parameter.getValues().isEmpty()
-                    && isPostgresPgObject(parameter.getValues().get(0))) {
-                addPostgresPgObjectValues(builder, parameter.getValues());
             } else if (parameter.getType() == ParameterType.OBJECT && parameter.getValues().size() == 2
                     && parameter.getValues().get(1) instanceof Integer) {
                 // OBJECT with targetSqlType: first value is the object, second value is java.sql.Types constant
@@ -419,13 +416,9 @@ public class ProtoConverter {
             } catch (org.openjproxy.grpc.transport.ProtoSerialization.SerializationException e) {
                 throw new RuntimeException("Failed to serialize Map/List/Properties to protobuf", e);
             }
-        } else if (isJsonWrapperObject(value)) {
-            // Database-specific JSON wrapper types (e.g., org.postgresql.util.PGobject,
-            // oracle.sql.json.OracleJsonValue and its subclasses). These objects are not
-            // in the standard Java API, so we detect them by class name to avoid compile-time
-            // dependencies on vendor JDBC libraries. Calling toString() on them returns the
-            // JSON text, which is the correct value to transport.
-            builder.setStringValue(value.toString());
+        } else if (value instanceof TypedValue || toTypedValue(value) != null) {
+            // Vendor wrapper objects travel as an explicit (type name, text) envelope
+            return typedValueToProto(toTypedValue(value));
         } else {
             // For all other complex types, throw an exception as they are not supported
             // Only primitives, Maps, Lists, Properties, and null are supported for transport
@@ -438,61 +431,79 @@ public class ProtoConverter {
     }
 
     /**
-     * Returns true if {@code value} is a vendor-specific JSON wrapper object that can be
-     * safely serialised by calling {@link Object#toString()}, which returns the JSON text.
-     * <p>
-     * Detected types (by class name, to avoid compile-time vendor JDBC dependencies):
-     * <ul>
-     *   <li>{@code org.postgresql.util.PGobject} — PostgreSQL JSON / JSONB / other custom types</li>
-     *   <li>{@code oracle.sql.json.OracleJsonValue} and its subclasses — Oracle 21c+ native JSON</li>
-     * </ul>
-     * </p>
+     * Converts a vendor wrapper object (PostgreSQL {@code PGobject} and subclasses, Oracle native JSON) into a
+     * {@link TypedValue}. The type is read from the object itself, never guessed from its content.
      */
-    private static boolean isJsonWrapperObject(Object value) {
-        if (value == null) {
-            return false;
+    private static TypedValue toTypedValue(Object value) {
+        if (value instanceof TypedValue) {
+            return (TypedValue) value;
         }
-        return isPostgresPgObject(value)
-                || value.getClass().getName().startsWith("oracle.sql.json.Oracle");
-    }
-
-    private static boolean isPostgresPgObject(Object value) {
-        return value != null
-                && POSTGRES_PGOBJECT_CLASS.map(pgObjectClass -> pgObjectClass.isInstance(value)).orElse(false);
-    }
-
-    private static Optional<Class<?>> loadOptionalClass(String className) {
+        String className = value.getClass().getName();
+        if (className.startsWith("oracle.sql.json.Oracle")) {
+            return TypedValue.ofText("json", value.toString());
+        }
+        if ("oracle.sql.INTERVALDS".equals(className)) {
+            return TypedValue.ofText("interval day to second", value.toString());
+        }
+        if ("oracle.sql.INTERVALYM".equals(className)) {
+            return TypedValue.ofText("interval year to month", value.toString());
+        }
+        if (!isPgObject(value.getClass())) {
+            return null;
+        }
         try {
-            return Optional.of(Class.forName(className));
-        } catch (ClassNotFoundException e) {
-            return Optional.empty();
+            return PgObjectAccessor.toTypedValue(value);
+        } catch (LinkageError e) {
+            // The server loads JDBC drivers from ojp-libs in a separate class loader, so the class is not visible here
+            return pgObjectByReflection(value);
         }
     }
 
-    private static void addPostgresPgObjectValues(ParameterProto.Builder builder, List<Object> values) {
-        Object pgObject = values.get(0);
-        builder.addValues(toParameterValue(extractPgObjectValue(pgObject)));
-        builder.addValues(toParameterValue(CommonConstants.OJP_RELAYED_PGOBJECT_MARKER));
-        builder.addValues(toParameterValue(extractPgObjectType(pgObject)));
-        for (int i = 1; i < values.size(); i++) {
-            builder.addValues(toParameterValue(values.get(i)));
-        }
-    }
-
-    private static String extractPgObjectValue(Object pgObject) {
+    private static TypedValue pgObjectByReflection(Object value) {
         try {
-            return (String) pgObject.getClass().getMethod("getValue").invoke(pgObject);
-        } catch (ReflectiveOperationException e) {
-            return pgObject.toString();
-        }
-    }
-
-    private static String extractPgObjectType(Object pgObject) {
-        try {
-            return (String) pgObject.getClass().getMethod("getType").invoke(pgObject);
+            Class<?> pgObjectClass = value.getClass();
+            while (!PGOBJECT_CLASS_NAME.equals(pgObjectClass.getName())) {
+                pgObjectClass = pgObjectClass.getSuperclass();
+            }
+            String typeName = (String) pgObjectClass.getMethod("getType").invoke(value);
+            String text = (String) pgObjectClass.getMethod("getValue").invoke(value);
+            return TypedValue.ofText(typeName, text);
         } catch (ReflectiveOperationException e) {
             throw new IllegalArgumentException("Unsupported PostgreSQL PGobject without accessible getType()", e);
         }
+    }
+
+    private static boolean isPgObject(Class<?> clazz) {
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            if (PGOBJECT_CLASS_NAME.equals(c.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ParameterValue typedValueToProto(TypedValue typedValue) {
+        com.openjproxy.grpc.TypedValue.Builder tv = com.openjproxy.grpc.TypedValue.newBuilder()
+                .setTypeName(typedValue.getTypeName() == null ? "" : typedValue.getTypeName())
+                .setSqlType(typedValue.getSqlType());
+        if (typedValue.getData() != null) {
+            tv.setData(ByteString.copyFrom(typedValue.getData()));
+        } else if (typedValue.getText() != null) {
+            tv.setText(typedValue.getText());
+        }
+        return ParameterValue.newBuilder().setTypedValue(tv).build();
+    }
+
+    private static TypedValue typedValueFromProto(com.openjproxy.grpc.TypedValue proto) {
+        TypedValue.TypedValueBuilder builder = TypedValue.builder()
+                .typeName(proto.getTypeName())
+                .sqlType(proto.getSqlType());
+        if (proto.getPayloadCase() == com.openjproxy.grpc.TypedValue.PayloadCase.DATA) {
+            builder.data(proto.getData().toByteArray());
+        } else if (proto.getPayloadCase() == com.openjproxy.grpc.TypedValue.PayloadCase.TEXT) {
+            builder.text(proto.getText());
+        }
+        return builder.build();
     }
 
     private static void addObjectValueForTargetSqlType(ParameterProto.Builder builder, Object value, int targetSqlType) {
@@ -758,6 +769,8 @@ public class ProtoConverter {
                     strArr[i] = s.isEmpty() ? null : s;  // Treat empty string as null
                 }
                 return strArr;
+            case TYPED_VALUE:
+                return typedValueFromProto(value.getTypedValue());
             case VALUE_NOT_SET:
             default:
                 return null;

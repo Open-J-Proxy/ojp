@@ -4,7 +4,6 @@ import com.openjproxy.grpc.ParameterProto;
 import com.openjproxy.grpc.ParameterValue;
 import com.openjproxy.grpc.TimestampWithZone;
 import org.junit.jupiter.api.Test;
-import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.dto.Parameter;
 import org.openjproxy.grpc.dto.ParameterType;
 import org.postgresql.util.PGobject;
@@ -276,7 +275,7 @@ class ProtoConverterTemporalTest {
     }
 
     @Test
-    void testPgObjectRelayPreservesTypeMetadata() {
+    void testPgObjectRelayPreservesTypeMetadata() throws java.sql.SQLException {
         PGobject pgObject = new PGobject();
         pgObject.setType("jsonb");
         pgObject.setValue("{\"active\":true}");
@@ -290,9 +289,9 @@ class ProtoConverterTemporalTest {
         Parameter result = ProtoConverter.fromProto(ProtoConverter.toProto(param));
 
         assertEquals(ParameterType.OBJECT, result.getType());
-        assertEquals(3, result.getValues().size());
-        assertEquals("{\"active\":true}", result.getValues().get(0));
-        assertEquals(CommonConstants.OJP_RELAYED_PGOBJECT_MARKER, result.getValues().get(1));
-        assertEquals("jsonb", result.getValues().get(2));
+        assertEquals(1, result.getValues().size());
+        org.openjproxy.grpc.dto.TypedValue typed = (org.openjproxy.grpc.dto.TypedValue) result.getValues().get(0);
+        assertEquals("jsonb", typed.getTypeName());
+        assertEquals("{\"active\":true}", typed.getText());
     }
 }

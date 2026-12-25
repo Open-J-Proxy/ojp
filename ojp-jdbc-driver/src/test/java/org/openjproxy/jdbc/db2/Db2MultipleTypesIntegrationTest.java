@@ -522,4 +522,62 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
             }
         }
     }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/db2_connection.csv")
+    void typedXmlRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "DB2 tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                try {
+                    st.execute("DROP TABLE db2_typed_xml");
+                } catch (SQLException e) {
+                    // table does not exist yet
+                }
+                st.execute("CREATE TABLE db2_typed_xml (id INT NOT NULL PRIMARY KEY, doc XML)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO db2_typed_xml VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("xml", "<root><a>1</a></root>"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT doc FROM db2_typed_xml WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                org.openjproxy.grpc.dto.TypedValue doc = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("xml", doc.getTypeName());
+                assertTrue(doc.getText().contains("<a>1</a>"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/db2_connection.csv")
+    void decfloatRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeFalse(isTestDisabled, "DB2 tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                try {
+                    st.execute("DROP TABLE db2_typed_decfloat");
+                } catch (SQLException e) {
+                    // table does not exist yet
+                }
+                st.execute("CREATE TABLE db2_typed_decfloat (id INT NOT NULL PRIMARY KEY, v DECFLOAT(34))");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO db2_typed_decfloat VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("decfloat", "123.456"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT v FROM db2_typed_decfloat WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(0, new BigDecimal("123.456").compareTo(rs.getBigDecimal(1)));
+            }
+        }
+    }
 }

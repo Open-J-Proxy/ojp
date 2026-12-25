@@ -541,6 +541,103 @@ public class PostgresMultipleTypesIntegrationTest {
         conn.close();
     }
 
+    @ParameterizedTest
+    @CsvFileSource(resources = "/postgres_connection.csv")
+    void testPostgresTypedValueEnvelope(String driverClass, String url, String user, String pwd) throws Exception {
+        assumeFalse(!isTestEnabled, "Postgres tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TABLE IF EXISTS test_postgres_typed");
+                st.execute("CREATE TABLE test_postgres_typed (id INT PRIMARY KEY, doc JSONB, ip INET, span INTERVAL)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO test_postgres_typed VALUES (?, ?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("jsonb", "{\"k\": [1, 2]}"));
+                ps.setObject(3, org.openjproxy.grpc.dto.TypedValue.ofText("inet", "10.1.2.3"));
+                ps.setObject(4, org.openjproxy.grpc.dto.TypedValue.ofText("interval", "2 days 03:00:00"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT doc, ip, span FROM test_postgres_typed WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                org.openjproxy.grpc.dto.TypedValue doc = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("jsonb", doc.getTypeName());
+                assertTrue(doc.getText().contains("\"k\""));
+                org.openjproxy.grpc.dto.TypedValue ip = rs.getObject(2, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("inet", ip.getTypeName());
+                assertEquals("10.1.2.3", ip.getText());
+                assertEquals("interval", rs.getObject(3, org.openjproxy.grpc.dto.TypedValue.class).getTypeName());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/postgres_connection.csv")
+    void testPostgisTypedGeometry(String driverClass, String url, String user, String pwd) throws Exception {
+        assumeFalse(!isTestEnabled, "Postgres tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("CREATE EXTENSION IF NOT EXISTS postgis");
+                st.execute("DROP TABLE IF EXISTS test_postgis_typed");
+                st.execute("CREATE TABLE test_postgis_typed (id INT PRIMARY KEY, geo geometry(Point, 4326))");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO test_postgis_typed VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("geometry", "SRID=4326;POINT(1 2)"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            String ewkt;
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT geo, ST_AsEWKT(geo) AS ewkt FROM test_postgis_typed WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("SRID=4326;POINT(1 2)", rs.getString("ewkt"));
+                org.openjproxy.grpc.dto.TypedValue geo = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("geometry", geo.getTypeName());
+                assertEquals("SRID=4326;POINT (1 2)", geo.getText());
+                ewkt = geo.getText();
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE test_postgis_typed SET geo = ? WHERE id = 1")) {
+                ps.setObject(1, org.openjproxy.grpc.dto.TypedValue.ofText("geometry", ewkt));
+                assertEquals(1, ps.executeUpdate());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/postgres_connection.csv")
+    void testPgvectorTypedValue(String driverClass, String url, String user, String pwd) throws Exception {
+        assumeFalse(!isTestEnabled, "Postgres tests are disabled");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("CREATE EXTENSION IF NOT EXISTS vector");
+                st.execute("DROP TABLE IF EXISTS test_pgvector_typed");
+                st.execute("CREATE TABLE test_pgvector_typed (id INT PRIMARY KEY, emb vector(3))");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO test_pgvector_typed VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("vector", "[1,2,3]"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT emb FROM test_pgvector_typed WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                org.openjproxy.grpc.dto.TypedValue emb = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("vector", emb.getTypeName());
+                assertEquals("[1,2,3]", emb.getText());
+            }
+        }
+    }
+
     /**
      * Helper method to convert hex string to byte array
      */

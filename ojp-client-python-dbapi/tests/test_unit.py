@@ -69,6 +69,8 @@ class UnitTests(unittest.TestCase):
         self.assertIn(-8, dbapi_module._SCALAR_TYPES)
         self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": "AP8="})), b"\x00\xff")
         self.assertEqual(decode(pb.ParameterValue(rowid_value={"value": ""})), b"")
+        self.assertEqual(decode(pb.ParameterValue(typed_value={"type_name": "jsonb", "text": "{}"})), "{}")
+        self.assertEqual(decode(pb.ParameterValue(typed_value={"type_name": "vector", "data": b"\x01"})), b"\x01")
         with self.assertRaisesRegex(ojp.OperationalError, "invalid ROWID"):
             decode(pb.ParameterValue(rowid_value={"value": "!!!"}))
 

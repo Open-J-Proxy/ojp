@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
  class MySQLMultipleTypesIntegrationTest {
 
@@ -492,6 +493,99 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
             SQLFeatureNotSupportedException ex = assertThrows(SQLFeatureNotSupportedException.class,
                     () -> conn.createArrayOf("INTEGER", new Object[]{1, 2, 3}));
             assertNotNull(ex.getMessage(), "Unsupported array operations should explain the failure");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    void typedJsonAndEnumRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        if (url.toLowerCase().contains("mysql") && !isMySQLTestEnabled) {
+            assumeFalse(true, "Skipping MySQL tests");
+        }
+
+        if (url.toLowerCase().contains("mariadb") && !isMariaDBTestEnabled) {
+            assumeFalse(true, "Skipping MariaDB tests");
+        }
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TABLE IF EXISTS mysql_typed_values");
+                st.execute("CREATE TABLE mysql_typed_values (id INT PRIMARY KEY, doc JSON, color ENUM('red','green'))");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO mysql_typed_values VALUES (?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("json", "{\"k\": [1, 2]}"));
+                ps.setObject(3, org.openjproxy.grpc.dto.TypedValue.ofText("enum", "green"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("SELECT doc, color FROM mysql_typed_values WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                org.openjproxy.grpc.dto.TypedValue doc = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("json", doc.getTypeName());
+                assertTrue(doc.getText().replace(" ", "").contains("\"k\":[1,2]"));
+                assertEquals("green", rs.getString(2));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    void typedVectorRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        assumeTrue(url.toLowerCase().contains("mysql") && isMySQLTestEnabled, "Only MySQL 9+ has a binary VECTOR type");
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TABLE IF EXISTS mysql_typed_vector");
+                try {
+                    st.execute("CREATE TABLE mysql_typed_vector (id INT PRIMARY KEY, v VECTOR(3))");
+                } catch (SQLException e) {
+                    assumeTrue(false, "VECTOR not supported by this MySQL version");
+                }
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO mysql_typed_vector VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("vector", "[1,2,3]"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("SELECT VECTOR_TO_STRING(v) FROM mysql_typed_vector");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertTrue(rs.getString(1).replace(" ", "").startsWith("[1"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvFileSource(resources = "/mysql_mariadb_connection.csv")
+    void typedSpatialRoundTrip(String driverClass, String url, String user, String pwd) throws SQLException {
+        if (url.toLowerCase().contains("mysql") && !isMySQLTestEnabled) {
+            assumeFalse(true, "Skipping MySQL tests");
+        }
+
+        if (url.toLowerCase().contains("mariadb") && !isMariaDBTestEnabled) {
+            assumeFalse(true, "Skipping MariaDB tests");
+        }
+
+        try (Connection conn = DriverManager.getConnection(url, user, pwd)) {
+            try (java.sql.Statement st = conn.createStatement()) {
+                st.execute("DROP TABLE IF EXISTS mysql_typed_spatial");
+                st.execute("CREATE TABLE mysql_typed_spatial (id INT PRIMARY KEY, geo GEOMETRY)");
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement("INSERT INTO mysql_typed_spatial VALUES (?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, org.openjproxy.grpc.dto.TypedValue.ofText("geometry", "POINT(1 2)"));
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT geo, ST_AsText(geo) AS wkt FROM mysql_typed_spatial WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals("POINT(1 2)", rs.getString("wkt"));
+                org.openjproxy.grpc.dto.TypedValue geo = rs.getObject(1, org.openjproxy.grpc.dto.TypedValue.class);
+                assertEquals("geometry", geo.getTypeName());
+                assertEquals("POINT (1 2)", geo.getText());
+            }
         }
     }
 }

@@ -56,6 +56,7 @@ using com::openjproxy::grpc::ConnectionDetails;
 using com::openjproxy::grpc::LobDataBlock;
 using com::openjproxy::grpc::LobReference;
 using com::openjproxy::grpc::LobType;
+using com::openjproxy::grpc::TypedValue;
 using com::openjproxy::grpc::OpQueryResultProto;
 using com::openjproxy::grpc::OpResult;
 using com::openjproxy::grpc::ParameterProto;
@@ -1776,6 +1777,16 @@ bool decode_value(const ParameterValue& value, Cell* output) {
         case ParameterValue::kRowidValue:
             *output = value.rowid_value().value();
             return true;
+        case ParameterValue::kTypedValue: {
+            const auto& typed = value.typed_value();
+            if (typed.payload_case() == TypedValue::kData) {
+                const std::string& data = typed.data();
+                *output = std::vector<std::uint8_t>(data.begin(), data.end());
+            } else {
+                *output = typed.text();
+            }
+            return true;
+        }
         case ParameterValue::kUuidValue:
             *output = UuidCell{value.uuid_value().value()};
             return true;

@@ -968,6 +968,7 @@ type ParameterValue struct {
 	//	*ParameterValue_BigintegerValue
 	//	*ParameterValue_StringArrayValue
 	//	*ParameterValue_RowidlifetimeValue
+	//	*ParameterValue_TypedValue
 	Value         isParameterValue_Value `protobuf_oneof:"value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1181,6 +1182,15 @@ func (x *ParameterValue) GetRowidlifetimeValue() *wrapperspb.StringValue {
 	return nil
 }
 
+func (x *ParameterValue) GetTypedValue() *TypedValue {
+	if x != nil {
+		if x, ok := x.Value.(*ParameterValue_TypedValue); ok {
+			return x.TypedValue
+		}
+	}
+	return nil
+}
+
 type isParameterValue_Value interface {
 	isParameterValue_Value()
 }
@@ -1273,6 +1283,11 @@ type ParameterValue_RowidlifetimeValue struct {
 	RowidlifetimeValue *wrapperspb.StringValue `protobuf:"bytes,19,opt,name=rowidlifetime_value,json=rowidlifetimeValue,proto3,oneof"`
 }
 
+type ParameterValue_TypedValue struct {
+	// Vendor/non-basic database value carried with its explicit type name
+	TypedValue *TypedValue `protobuf:"bytes,20,opt,name=typed_value,json=typedValue,proto3,oneof"`
+}
+
 func (*ParameterValue_BoolValue) isParameterValue_Value() {}
 
 func (*ParameterValue_IntValue) isParameterValue_Value() {}
@@ -1311,6 +1326,110 @@ func (*ParameterValue_StringArrayValue) isParameterValue_Value() {}
 
 func (*ParameterValue_RowidlifetimeValue) isParameterValue_Value() {}
 
+func (*ParameterValue_TypedValue) isParameterValue_Value() {}
+
+// Envelope for database-specific values (json, jsonb, xml, inet, interval, geometry, vector, enums...).
+// The sender states the type explicitly; the receiver rebuilds the vendor object from type_name + payload.
+type TypedValue struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Database type name as reported by the database/driver (e.g. "jsonb", "inet", "xml")
+	TypeName string `protobuf:"bytes,1,opt,name=type_name,json=typeName,proto3" json:"type_name,omitempty"`
+	// Types that are valid to be assigned to Payload:
+	//
+	//	*TypedValue_Text
+	//	*TypedValue_Data
+	Payload isTypedValue_Payload `protobuf_oneof:"payload"`
+	// Optional java.sql.Types constant when the sender knows it; 0 means unspecified
+	SqlType       int32 `protobuf:"varint,4,opt,name=sql_type,json=sqlType,proto3" json:"sql_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TypedValue) Reset() {
+	*x = TypedValue{}
+	mi := &file_StatementService_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TypedValue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TypedValue) ProtoMessage() {}
+
+func (x *TypedValue) ProtoReflect() protoreflect.Message {
+	mi := &file_StatementService_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TypedValue.ProtoReflect.Descriptor instead.
+func (*TypedValue) Descriptor() ([]byte, []int) {
+	return file_StatementService_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *TypedValue) GetTypeName() string {
+	if x != nil {
+		return x.TypeName
+	}
+	return ""
+}
+
+func (x *TypedValue) GetPayload() isTypedValue_Payload {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *TypedValue) GetText() string {
+	if x != nil {
+		if x, ok := x.Payload.(*TypedValue_Text); ok {
+			return x.Text
+		}
+	}
+	return ""
+}
+
+func (x *TypedValue) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Payload.(*TypedValue_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+func (x *TypedValue) GetSqlType() int32 {
+	if x != nil {
+		return x.SqlType
+	}
+	return 0
+}
+
+type isTypedValue_Payload interface {
+	isTypedValue_Payload()
+}
+
+type TypedValue_Text struct {
+	Text string `protobuf:"bytes,2,opt,name=text,proto3,oneof"` // textual representation (JSON, XML, inet, interval literal, WKT...)
+}
+
+type TypedValue_Data struct {
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3,oneof"` // binary representation (e.g. WKB, vector binary)
+}
+
+func (*TypedValue_Text) isTypedValue_Payload() {}
+
+func (*TypedValue_Data) isTypedValue_Payload() {}
+
 // Message for int array
 type IntArray struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1321,7 +1440,7 @@ type IntArray struct {
 
 func (x *IntArray) Reset() {
 	*x = IntArray{}
-	mi := &file_StatementService_proto_msgTypes[3]
+	mi := &file_StatementService_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1452,7 @@ func (x *IntArray) String() string {
 func (*IntArray) ProtoMessage() {}
 
 func (x *IntArray) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[3]
+	mi := &file_StatementService_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1465,7 @@ func (x *IntArray) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntArray.ProtoReflect.Descriptor instead.
 func (*IntArray) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{3}
+	return file_StatementService_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *IntArray) GetValues() []int32 {
@@ -1366,7 +1485,7 @@ type LongArray struct {
 
 func (x *LongArray) Reset() {
 	*x = LongArray{}
-	mi := &file_StatementService_proto_msgTypes[4]
+	mi := &file_StatementService_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1378,7 +1497,7 @@ func (x *LongArray) String() string {
 func (*LongArray) ProtoMessage() {}
 
 func (x *LongArray) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[4]
+	mi := &file_StatementService_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1391,7 +1510,7 @@ func (x *LongArray) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LongArray.ProtoReflect.Descriptor instead.
 func (*LongArray) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{4}
+	return file_StatementService_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *LongArray) GetValues() []int64 {
@@ -1411,7 +1530,7 @@ type StringArray struct {
 
 func (x *StringArray) Reset() {
 	*x = StringArray{}
-	mi := &file_StatementService_proto_msgTypes[5]
+	mi := &file_StatementService_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1423,7 +1542,7 @@ func (x *StringArray) String() string {
 func (*StringArray) ProtoMessage() {}
 
 func (x *StringArray) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[5]
+	mi := &file_StatementService_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1436,7 +1555,7 @@ func (x *StringArray) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StringArray.ProtoReflect.Descriptor instead.
 func (*StringArray) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{5}
+	return file_StatementService_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StringArray) GetValues() []string {
@@ -1458,7 +1577,7 @@ type ParameterProto struct {
 
 func (x *ParameterProto) Reset() {
 	*x = ParameterProto{}
-	mi := &file_StatementService_proto_msgTypes[6]
+	mi := &file_StatementService_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1470,7 +1589,7 @@ func (x *ParameterProto) String() string {
 func (*ParameterProto) ProtoMessage() {}
 
 func (x *ParameterProto) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[6]
+	mi := &file_StatementService_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1483,7 +1602,7 @@ func (x *ParameterProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParameterProto.ProtoReflect.Descriptor instead.
 func (*ParameterProto) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{6}
+	return file_StatementService_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ParameterProto) GetIndex() int32 {
@@ -1527,7 +1646,7 @@ type PropertyEntry struct {
 
 func (x *PropertyEntry) Reset() {
 	*x = PropertyEntry{}
-	mi := &file_StatementService_proto_msgTypes[7]
+	mi := &file_StatementService_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1539,7 +1658,7 @@ func (x *PropertyEntry) String() string {
 func (*PropertyEntry) ProtoMessage() {}
 
 func (x *PropertyEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[7]
+	mi := &file_StatementService_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1552,7 +1671,7 @@ func (x *PropertyEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PropertyEntry.ProtoReflect.Descriptor instead.
 func (*PropertyEntry) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{7}
+	return file_StatementService_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PropertyEntry) GetKey() string {
@@ -1688,7 +1807,7 @@ type ResultRow struct {
 
 func (x *ResultRow) Reset() {
 	*x = ResultRow{}
-	mi := &file_StatementService_proto_msgTypes[8]
+	mi := &file_StatementService_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1700,7 +1819,7 @@ func (x *ResultRow) String() string {
 func (*ResultRow) ProtoMessage() {}
 
 func (x *ResultRow) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[8]
+	mi := &file_StatementService_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +1832,7 @@ func (x *ResultRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResultRow.ProtoReflect.Descriptor instead.
 func (*ResultRow) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{8}
+	return file_StatementService_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ResultRow) GetColumns() []*ParameterValue {
@@ -1735,7 +1854,7 @@ type OpQueryResultProto struct {
 
 func (x *OpQueryResultProto) Reset() {
 	*x = OpQueryResultProto{}
-	mi := &file_StatementService_proto_msgTypes[9]
+	mi := &file_StatementService_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1747,7 +1866,7 @@ func (x *OpQueryResultProto) String() string {
 func (*OpQueryResultProto) ProtoMessage() {}
 
 func (x *OpQueryResultProto) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[9]
+	mi := &file_StatementService_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1760,7 +1879,7 @@ func (x *OpQueryResultProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpQueryResultProto.ProtoReflect.Descriptor instead.
 func (*OpQueryResultProto) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{9}
+	return file_StatementService_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *OpQueryResultProto) GetResultSetUUID() string {
@@ -1794,7 +1913,7 @@ type TransactionInfo struct {
 
 func (x *TransactionInfo) Reset() {
 	*x = TransactionInfo{}
-	mi := &file_StatementService_proto_msgTypes[10]
+	mi := &file_StatementService_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1806,7 +1925,7 @@ func (x *TransactionInfo) String() string {
 func (*TransactionInfo) ProtoMessage() {}
 
 func (x *TransactionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[10]
+	mi := &file_StatementService_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1819,7 +1938,7 @@ func (x *TransactionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionInfo.ProtoReflect.Descriptor instead.
 func (*TransactionInfo) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{10}
+	return file_StatementService_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TransactionInfo) GetTransactionUUID() string {
@@ -1856,7 +1975,7 @@ type SessionInfo struct {
 
 func (x *SessionInfo) Reset() {
 	*x = SessionInfo{}
-	mi := &file_StatementService_proto_msgTypes[11]
+	mi := &file_StatementService_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1868,7 +1987,7 @@ func (x *SessionInfo) String() string {
 func (*SessionInfo) ProtoMessage() {}
 
 func (x *SessionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[11]
+	mi := &file_StatementService_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1881,7 +2000,7 @@ func (x *SessionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionInfo.ProtoReflect.Descriptor instead.
 func (*SessionInfo) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{11}
+	return file_StatementService_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SessionInfo) GetConnHash() string {
@@ -1979,7 +2098,7 @@ type OpResult struct {
 
 func (x *OpResult) Reset() {
 	*x = OpResult{}
-	mi := &file_StatementService_proto_msgTypes[12]
+	mi := &file_StatementService_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1991,7 +2110,7 @@ func (x *OpResult) String() string {
 func (*OpResult) ProtoMessage() {}
 
 func (x *OpResult) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[12]
+	mi := &file_StatementService_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2004,7 +2123,7 @@ func (x *OpResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpResult.ProtoReflect.Descriptor instead.
 func (*OpResult) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{12}
+	return file_StatementService_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *OpResult) GetSession() *SessionInfo {
@@ -2104,7 +2223,7 @@ type StatementRequest struct {
 
 func (x *StatementRequest) Reset() {
 	*x = StatementRequest{}
-	mi := &file_StatementService_proto_msgTypes[13]
+	mi := &file_StatementService_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2116,7 +2235,7 @@ func (x *StatementRequest) String() string {
 func (*StatementRequest) ProtoMessage() {}
 
 func (x *StatementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[13]
+	mi := &file_StatementService_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2129,7 +2248,7 @@ func (x *StatementRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatementRequest.ProtoReflect.Descriptor instead.
 func (*StatementRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{13}
+	return file_StatementService_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StatementRequest) GetSession() *SessionInfo {
@@ -2179,7 +2298,7 @@ type SqlErrorResponse struct {
 
 func (x *SqlErrorResponse) Reset() {
 	*x = SqlErrorResponse{}
-	mi := &file_StatementService_proto_msgTypes[14]
+	mi := &file_StatementService_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +2310,7 @@ func (x *SqlErrorResponse) String() string {
 func (*SqlErrorResponse) ProtoMessage() {}
 
 func (x *SqlErrorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[14]
+	mi := &file_StatementService_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +2323,7 @@ func (x *SqlErrorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SqlErrorResponse.ProtoReflect.Descriptor instead.
 func (*SqlErrorResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{14}
+	return file_StatementService_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SqlErrorResponse) GetReason() string {
@@ -2250,7 +2369,7 @@ type LobReference struct {
 
 func (x *LobReference) Reset() {
 	*x = LobReference{}
-	mi := &file_StatementService_proto_msgTypes[15]
+	mi := &file_StatementService_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2262,7 +2381,7 @@ func (x *LobReference) String() string {
 func (*LobReference) ProtoMessage() {}
 
 func (x *LobReference) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[15]
+	mi := &file_StatementService_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2275,7 +2394,7 @@ func (x *LobReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LobReference.ProtoReflect.Descriptor instead.
 func (*LobReference) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{15}
+	return file_StatementService_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *LobReference) GetSession() *SessionInfo {
@@ -2331,7 +2450,7 @@ type ReadLobRequest struct {
 
 func (x *ReadLobRequest) Reset() {
 	*x = ReadLobRequest{}
-	mi := &file_StatementService_proto_msgTypes[16]
+	mi := &file_StatementService_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2343,7 +2462,7 @@ func (x *ReadLobRequest) String() string {
 func (*ReadLobRequest) ProtoMessage() {}
 
 func (x *ReadLobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[16]
+	mi := &file_StatementService_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2356,7 +2475,7 @@ func (x *ReadLobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLobRequest.ProtoReflect.Descriptor instead.
 func (*ReadLobRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{16}
+	return file_StatementService_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReadLobRequest) GetLobReference() *LobReference {
@@ -2393,7 +2512,7 @@ type LobDataBlock struct {
 
 func (x *LobDataBlock) Reset() {
 	*x = LobDataBlock{}
-	mi := &file_StatementService_proto_msgTypes[17]
+	mi := &file_StatementService_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2405,7 +2524,7 @@ func (x *LobDataBlock) String() string {
 func (*LobDataBlock) ProtoMessage() {}
 
 func (x *LobDataBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[17]
+	mi := &file_StatementService_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2418,7 +2537,7 @@ func (x *LobDataBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LobDataBlock.ProtoReflect.Descriptor instead.
 func (*LobDataBlock) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{17}
+	return file_StatementService_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *LobDataBlock) GetSession() *SessionInfo {
@@ -2465,7 +2584,7 @@ type SessionTerminationStatus struct {
 
 func (x *SessionTerminationStatus) Reset() {
 	*x = SessionTerminationStatus{}
-	mi := &file_StatementService_proto_msgTypes[18]
+	mi := &file_StatementService_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2477,7 +2596,7 @@ func (x *SessionTerminationStatus) String() string {
 func (*SessionTerminationStatus) ProtoMessage() {}
 
 func (x *SessionTerminationStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[18]
+	mi := &file_StatementService_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2490,7 +2609,7 @@ func (x *SessionTerminationStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTerminationStatus.ProtoReflect.Descriptor instead.
 func (*SessionTerminationStatus) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{18}
+	return file_StatementService_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SessionTerminationStatus) GetTerminated() bool {
@@ -2512,7 +2631,7 @@ type TargetCall struct {
 
 func (x *TargetCall) Reset() {
 	*x = TargetCall{}
-	mi := &file_StatementService_proto_msgTypes[19]
+	mi := &file_StatementService_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2524,7 +2643,7 @@ func (x *TargetCall) String() string {
 func (*TargetCall) ProtoMessage() {}
 
 func (x *TargetCall) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[19]
+	mi := &file_StatementService_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2537,7 +2656,7 @@ func (x *TargetCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetCall.ProtoReflect.Descriptor instead.
 func (*TargetCall) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{19}
+	return file_StatementService_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TargetCall) GetCallType() CallType {
@@ -2581,7 +2700,7 @@ type CallResourceRequest struct {
 
 func (x *CallResourceRequest) Reset() {
 	*x = CallResourceRequest{}
-	mi := &file_StatementService_proto_msgTypes[20]
+	mi := &file_StatementService_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2593,7 +2712,7 @@ func (x *CallResourceRequest) String() string {
 func (*CallResourceRequest) ProtoMessage() {}
 
 func (x *CallResourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[20]
+	mi := &file_StatementService_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2606,7 +2725,7 @@ func (x *CallResourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallResourceRequest.ProtoReflect.Descriptor instead.
 func (*CallResourceRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{20}
+	return file_StatementService_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CallResourceRequest) GetSession() *SessionInfo {
@@ -2655,7 +2774,7 @@ type CallResourceResponse struct {
 
 func (x *CallResourceResponse) Reset() {
 	*x = CallResourceResponse{}
-	mi := &file_StatementService_proto_msgTypes[21]
+	mi := &file_StatementService_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2667,7 +2786,7 @@ func (x *CallResourceResponse) String() string {
 func (*CallResourceResponse) ProtoMessage() {}
 
 func (x *CallResourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[21]
+	mi := &file_StatementService_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2680,7 +2799,7 @@ func (x *CallResourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallResourceResponse.ProtoReflect.Descriptor instead.
 func (*CallResourceResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{21}
+	return file_StatementService_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CallResourceResponse) GetSession() *SessionInfo {
@@ -2715,7 +2834,7 @@ type ResultSetFetchRequest struct {
 
 func (x *ResultSetFetchRequest) Reset() {
 	*x = ResultSetFetchRequest{}
-	mi := &file_StatementService_proto_msgTypes[22]
+	mi := &file_StatementService_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2727,7 +2846,7 @@ func (x *ResultSetFetchRequest) String() string {
 func (*ResultSetFetchRequest) ProtoMessage() {}
 
 func (x *ResultSetFetchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[22]
+	mi := &file_StatementService_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2740,7 +2859,7 @@ func (x *ResultSetFetchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResultSetFetchRequest.ProtoReflect.Descriptor instead.
 func (*ResultSetFetchRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{22}
+	return file_StatementService_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ResultSetFetchRequest) GetSession() *SessionInfo {
@@ -2776,7 +2895,7 @@ type XidProto struct {
 
 func (x *XidProto) Reset() {
 	*x = XidProto{}
-	mi := &file_StatementService_proto_msgTypes[23]
+	mi := &file_StatementService_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2788,7 +2907,7 @@ func (x *XidProto) String() string {
 func (*XidProto) ProtoMessage() {}
 
 func (x *XidProto) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[23]
+	mi := &file_StatementService_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2801,7 +2920,7 @@ func (x *XidProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XidProto.ProtoReflect.Descriptor instead.
 func (*XidProto) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{23}
+	return file_StatementService_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *XidProto) GetFormatId() int32 {
@@ -2837,7 +2956,7 @@ type XaStartRequest struct {
 
 func (x *XaStartRequest) Reset() {
 	*x = XaStartRequest{}
-	mi := &file_StatementService_proto_msgTypes[24]
+	mi := &file_StatementService_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2849,7 +2968,7 @@ func (x *XaStartRequest) String() string {
 func (*XaStartRequest) ProtoMessage() {}
 
 func (x *XaStartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[24]
+	mi := &file_StatementService_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2862,7 +2981,7 @@ func (x *XaStartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaStartRequest.ProtoReflect.Descriptor instead.
 func (*XaStartRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{24}
+	return file_StatementService_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *XaStartRequest) GetSession() *SessionInfo {
@@ -2898,7 +3017,7 @@ type XaEndRequest struct {
 
 func (x *XaEndRequest) Reset() {
 	*x = XaEndRequest{}
-	mi := &file_StatementService_proto_msgTypes[25]
+	mi := &file_StatementService_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2910,7 +3029,7 @@ func (x *XaEndRequest) String() string {
 func (*XaEndRequest) ProtoMessage() {}
 
 func (x *XaEndRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[25]
+	mi := &file_StatementService_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2923,7 +3042,7 @@ func (x *XaEndRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaEndRequest.ProtoReflect.Descriptor instead.
 func (*XaEndRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{25}
+	return file_StatementService_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *XaEndRequest) GetSession() *SessionInfo {
@@ -2958,7 +3077,7 @@ type XaPrepareRequest struct {
 
 func (x *XaPrepareRequest) Reset() {
 	*x = XaPrepareRequest{}
-	mi := &file_StatementService_proto_msgTypes[26]
+	mi := &file_StatementService_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2970,7 +3089,7 @@ func (x *XaPrepareRequest) String() string {
 func (*XaPrepareRequest) ProtoMessage() {}
 
 func (x *XaPrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[26]
+	mi := &file_StatementService_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2983,7 +3102,7 @@ func (x *XaPrepareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaPrepareRequest.ProtoReflect.Descriptor instead.
 func (*XaPrepareRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{26}
+	return file_StatementService_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *XaPrepareRequest) GetSession() *SessionInfo {
@@ -3011,7 +3130,7 @@ type XaPrepareResponse struct {
 
 func (x *XaPrepareResponse) Reset() {
 	*x = XaPrepareResponse{}
-	mi := &file_StatementService_proto_msgTypes[27]
+	mi := &file_StatementService_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3023,7 +3142,7 @@ func (x *XaPrepareResponse) String() string {
 func (*XaPrepareResponse) ProtoMessage() {}
 
 func (x *XaPrepareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[27]
+	mi := &file_StatementService_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3036,7 +3155,7 @@ func (x *XaPrepareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaPrepareResponse.ProtoReflect.Descriptor instead.
 func (*XaPrepareResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{27}
+	return file_StatementService_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *XaPrepareResponse) GetSession() *SessionInfo {
@@ -3065,7 +3184,7 @@ type XaCommitRequest struct {
 
 func (x *XaCommitRequest) Reset() {
 	*x = XaCommitRequest{}
-	mi := &file_StatementService_proto_msgTypes[28]
+	mi := &file_StatementService_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3077,7 +3196,7 @@ func (x *XaCommitRequest) String() string {
 func (*XaCommitRequest) ProtoMessage() {}
 
 func (x *XaCommitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[28]
+	mi := &file_StatementService_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3090,7 +3209,7 @@ func (x *XaCommitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaCommitRequest.ProtoReflect.Descriptor instead.
 func (*XaCommitRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{28}
+	return file_StatementService_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *XaCommitRequest) GetSession() *SessionInfo {
@@ -3125,7 +3244,7 @@ type XaRollbackRequest struct {
 
 func (x *XaRollbackRequest) Reset() {
 	*x = XaRollbackRequest{}
-	mi := &file_StatementService_proto_msgTypes[29]
+	mi := &file_StatementService_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3137,7 +3256,7 @@ func (x *XaRollbackRequest) String() string {
 func (*XaRollbackRequest) ProtoMessage() {}
 
 func (x *XaRollbackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[29]
+	mi := &file_StatementService_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3150,7 +3269,7 @@ func (x *XaRollbackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaRollbackRequest.ProtoReflect.Descriptor instead.
 func (*XaRollbackRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{29}
+	return file_StatementService_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *XaRollbackRequest) GetSession() *SessionInfo {
@@ -3178,7 +3297,7 @@ type XaRecoverRequest struct {
 
 func (x *XaRecoverRequest) Reset() {
 	*x = XaRecoverRequest{}
-	mi := &file_StatementService_proto_msgTypes[30]
+	mi := &file_StatementService_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3190,7 +3309,7 @@ func (x *XaRecoverRequest) String() string {
 func (*XaRecoverRequest) ProtoMessage() {}
 
 func (x *XaRecoverRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[30]
+	mi := &file_StatementService_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3203,7 +3322,7 @@ func (x *XaRecoverRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaRecoverRequest.ProtoReflect.Descriptor instead.
 func (*XaRecoverRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{30}
+	return file_StatementService_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *XaRecoverRequest) GetSession() *SessionInfo {
@@ -3231,7 +3350,7 @@ type XaRecoverResponse struct {
 
 func (x *XaRecoverResponse) Reset() {
 	*x = XaRecoverResponse{}
-	mi := &file_StatementService_proto_msgTypes[31]
+	mi := &file_StatementService_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3243,7 +3362,7 @@ func (x *XaRecoverResponse) String() string {
 func (*XaRecoverResponse) ProtoMessage() {}
 
 func (x *XaRecoverResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[31]
+	mi := &file_StatementService_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3256,7 +3375,7 @@ func (x *XaRecoverResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaRecoverResponse.ProtoReflect.Descriptor instead.
 func (*XaRecoverResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{31}
+	return file_StatementService_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *XaRecoverResponse) GetSession() *SessionInfo {
@@ -3284,7 +3403,7 @@ type XaForgetRequest struct {
 
 func (x *XaForgetRequest) Reset() {
 	*x = XaForgetRequest{}
-	mi := &file_StatementService_proto_msgTypes[32]
+	mi := &file_StatementService_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3296,7 +3415,7 @@ func (x *XaForgetRequest) String() string {
 func (*XaForgetRequest) ProtoMessage() {}
 
 func (x *XaForgetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[32]
+	mi := &file_StatementService_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3309,7 +3428,7 @@ func (x *XaForgetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaForgetRequest.ProtoReflect.Descriptor instead.
 func (*XaForgetRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{32}
+	return file_StatementService_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *XaForgetRequest) GetSession() *SessionInfo {
@@ -3337,7 +3456,7 @@ type XaSetTransactionTimeoutRequest struct {
 
 func (x *XaSetTransactionTimeoutRequest) Reset() {
 	*x = XaSetTransactionTimeoutRequest{}
-	mi := &file_StatementService_proto_msgTypes[33]
+	mi := &file_StatementService_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3349,7 +3468,7 @@ func (x *XaSetTransactionTimeoutRequest) String() string {
 func (*XaSetTransactionTimeoutRequest) ProtoMessage() {}
 
 func (x *XaSetTransactionTimeoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[33]
+	mi := &file_StatementService_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3362,7 +3481,7 @@ func (x *XaSetTransactionTimeoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaSetTransactionTimeoutRequest.ProtoReflect.Descriptor instead.
 func (*XaSetTransactionTimeoutRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{33}
+	return file_StatementService_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *XaSetTransactionTimeoutRequest) GetSession() *SessionInfo {
@@ -3390,7 +3509,7 @@ type XaSetTransactionTimeoutResponse struct {
 
 func (x *XaSetTransactionTimeoutResponse) Reset() {
 	*x = XaSetTransactionTimeoutResponse{}
-	mi := &file_StatementService_proto_msgTypes[34]
+	mi := &file_StatementService_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3402,7 +3521,7 @@ func (x *XaSetTransactionTimeoutResponse) String() string {
 func (*XaSetTransactionTimeoutResponse) ProtoMessage() {}
 
 func (x *XaSetTransactionTimeoutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[34]
+	mi := &file_StatementService_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3415,7 +3534,7 @@ func (x *XaSetTransactionTimeoutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaSetTransactionTimeoutResponse.ProtoReflect.Descriptor instead.
 func (*XaSetTransactionTimeoutResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{34}
+	return file_StatementService_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *XaSetTransactionTimeoutResponse) GetSession() *SessionInfo {
@@ -3442,7 +3561,7 @@ type XaGetTransactionTimeoutRequest struct {
 
 func (x *XaGetTransactionTimeoutRequest) Reset() {
 	*x = XaGetTransactionTimeoutRequest{}
-	mi := &file_StatementService_proto_msgTypes[35]
+	mi := &file_StatementService_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3454,7 +3573,7 @@ func (x *XaGetTransactionTimeoutRequest) String() string {
 func (*XaGetTransactionTimeoutRequest) ProtoMessage() {}
 
 func (x *XaGetTransactionTimeoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[35]
+	mi := &file_StatementService_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3467,7 +3586,7 @@ func (x *XaGetTransactionTimeoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaGetTransactionTimeoutRequest.ProtoReflect.Descriptor instead.
 func (*XaGetTransactionTimeoutRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{35}
+	return file_StatementService_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *XaGetTransactionTimeoutRequest) GetSession() *SessionInfo {
@@ -3488,7 +3607,7 @@ type XaGetTransactionTimeoutResponse struct {
 
 func (x *XaGetTransactionTimeoutResponse) Reset() {
 	*x = XaGetTransactionTimeoutResponse{}
-	mi := &file_StatementService_proto_msgTypes[36]
+	mi := &file_StatementService_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3500,7 +3619,7 @@ func (x *XaGetTransactionTimeoutResponse) String() string {
 func (*XaGetTransactionTimeoutResponse) ProtoMessage() {}
 
 func (x *XaGetTransactionTimeoutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[36]
+	mi := &file_StatementService_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3513,7 +3632,7 @@ func (x *XaGetTransactionTimeoutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaGetTransactionTimeoutResponse.ProtoReflect.Descriptor instead.
 func (*XaGetTransactionTimeoutResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{36}
+	return file_StatementService_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *XaGetTransactionTimeoutResponse) GetSession() *SessionInfo {
@@ -3541,7 +3660,7 @@ type XaIsSameRMRequest struct {
 
 func (x *XaIsSameRMRequest) Reset() {
 	*x = XaIsSameRMRequest{}
-	mi := &file_StatementService_proto_msgTypes[37]
+	mi := &file_StatementService_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3553,7 +3672,7 @@ func (x *XaIsSameRMRequest) String() string {
 func (*XaIsSameRMRequest) ProtoMessage() {}
 
 func (x *XaIsSameRMRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[37]
+	mi := &file_StatementService_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3566,7 +3685,7 @@ func (x *XaIsSameRMRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaIsSameRMRequest.ProtoReflect.Descriptor instead.
 func (*XaIsSameRMRequest) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{37}
+	return file_StatementService_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *XaIsSameRMRequest) GetSession1() *SessionInfo {
@@ -3593,7 +3712,7 @@ type XaIsSameRMResponse struct {
 
 func (x *XaIsSameRMResponse) Reset() {
 	*x = XaIsSameRMResponse{}
-	mi := &file_StatementService_proto_msgTypes[38]
+	mi := &file_StatementService_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3605,7 +3724,7 @@ func (x *XaIsSameRMResponse) String() string {
 func (*XaIsSameRMResponse) ProtoMessage() {}
 
 func (x *XaIsSameRMResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[38]
+	mi := &file_StatementService_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3618,7 +3737,7 @@ func (x *XaIsSameRMResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaIsSameRMResponse.ProtoReflect.Descriptor instead.
 func (*XaIsSameRMResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{38}
+	return file_StatementService_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *XaIsSameRMResponse) GetIsSame() bool {
@@ -3640,7 +3759,7 @@ type XaResponse struct {
 
 func (x *XaResponse) Reset() {
 	*x = XaResponse{}
-	mi := &file_StatementService_proto_msgTypes[39]
+	mi := &file_StatementService_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3652,7 +3771,7 @@ func (x *XaResponse) String() string {
 func (*XaResponse) ProtoMessage() {}
 
 func (x *XaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_StatementService_proto_msgTypes[39]
+	mi := &file_StatementService_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3665,7 +3784,7 @@ func (x *XaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use XaResponse.ProtoReflect.Descriptor instead.
 func (*XaResponse) Descriptor() ([]byte, []int) {
-	return file_StatementService_proto_rawDescGZIP(), []int{39}
+	return file_StatementService_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *XaResponse) GetSession() *SessionInfo {
@@ -3710,7 +3829,7 @@ const file_StatementService_proto_rawDesc = "" +
 	"\x11TimestampWithZone\x124\n" +
 	"\ainstant\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ainstant\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12F\n" +
-	"\roriginal_type\x18\x03 \x01(\x0e2!.com.openjproxy.grpc.TemporalTypeR\foriginalType\"\xa5\b\n" +
+	"\roriginal_type\x18\x03 \x01(\x0e2!.com.openjproxy.grpc.TemporalTypeR\foriginalType\"\xe9\b\n" +
 	"\x0eParameterValue\x12\x1f\n" +
 	"\n" +
 	"bool_value\x18\x01 \x01(\bH\x00R\tboolValue\x12\x1d\n" +
@@ -3739,8 +3858,17 @@ const file_StatementService_proto_rawDesc = "" +
 	"uuid_value\x18\x10 \x01(\v2\x1c.google.protobuf.StringValueH\x00R\tuuidValue\x12I\n" +
 	"\x10biginteger_value\x18\x11 \x01(\v2\x1c.google.protobuf.StringValueH\x00R\x0fbigintegerValue\x12P\n" +
 	"\x12string_array_value\x18\x12 \x01(\v2 .com.openjproxy.grpc.StringArrayH\x00R\x10stringArrayValue\x12O\n" +
-	"\x13rowidlifetime_value\x18\x13 \x01(\v2\x1c.google.protobuf.StringValueH\x00R\x12rowidlifetimeValueB\a\n" +
-	"\x05value\"\"\n" +
+	"\x13rowidlifetime_value\x18\x13 \x01(\v2\x1c.google.protobuf.StringValueH\x00R\x12rowidlifetimeValue\x12B\n" +
+	"\vtyped_value\x18\x14 \x01(\v2\x1f.com.openjproxy.grpc.TypedValueH\x00R\n" +
+	"typedValueB\a\n" +
+	"\x05value\"{\n" +
+	"\n" +
+	"TypedValue\x12\x1b\n" +
+	"\ttype_name\x18\x01 \x01(\tR\btypeName\x12\x14\n" +
+	"\x04text\x18\x02 \x01(\tH\x00R\x04text\x12\x14\n" +
+	"\x04data\x18\x03 \x01(\fH\x00R\x04data\x12\x19\n" +
+	"\bsql_type\x18\x04 \x01(\x05R\asqlTypeB\t\n" +
+	"\apayload\"\"\n" +
 	"\bIntArray\x12\x16\n" +
 	"\x06values\x18\x01 \x03(\x05R\x06values\"#\n" +
 	"\tLongArray\x12\x16\n" +
@@ -4097,7 +4225,7 @@ func file_StatementService_proto_rawDescGZIP() []byte {
 }
 
 var file_StatementService_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_StatementService_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_StatementService_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_StatementService_proto_goTypes = []any{
 	(ParameterTypeProto)(0),                 // 0: com.openjproxy.grpc.ParameterTypeProto
 	(TemporalType)(0),                       // 1: com.openjproxy.grpc.TemporalType
@@ -4112,163 +4240,165 @@ var file_StatementService_proto_goTypes = []any{
 	(*ConnectionDetails)(nil),               // 10: com.openjproxy.grpc.ConnectionDetails
 	(*TimestampWithZone)(nil),               // 11: com.openjproxy.grpc.TimestampWithZone
 	(*ParameterValue)(nil),                  // 12: com.openjproxy.grpc.ParameterValue
-	(*IntArray)(nil),                        // 13: com.openjproxy.grpc.IntArray
-	(*LongArray)(nil),                       // 14: com.openjproxy.grpc.LongArray
-	(*StringArray)(nil),                     // 15: com.openjproxy.grpc.StringArray
-	(*ParameterProto)(nil),                  // 16: com.openjproxy.grpc.ParameterProto
-	(*PropertyEntry)(nil),                   // 17: com.openjproxy.grpc.PropertyEntry
-	(*ResultRow)(nil),                       // 18: com.openjproxy.grpc.ResultRow
-	(*OpQueryResultProto)(nil),              // 19: com.openjproxy.grpc.OpQueryResultProto
-	(*TransactionInfo)(nil),                 // 20: com.openjproxy.grpc.TransactionInfo
-	(*SessionInfo)(nil),                     // 21: com.openjproxy.grpc.SessionInfo
-	(*OpResult)(nil),                        // 22: com.openjproxy.grpc.OpResult
-	(*StatementRequest)(nil),                // 23: com.openjproxy.grpc.StatementRequest
-	(*SqlErrorResponse)(nil),                // 24: com.openjproxy.grpc.SqlErrorResponse
-	(*LobReference)(nil),                    // 25: com.openjproxy.grpc.LobReference
-	(*ReadLobRequest)(nil),                  // 26: com.openjproxy.grpc.ReadLobRequest
-	(*LobDataBlock)(nil),                    // 27: com.openjproxy.grpc.LobDataBlock
-	(*SessionTerminationStatus)(nil),        // 28: com.openjproxy.grpc.SessionTerminationStatus
-	(*TargetCall)(nil),                      // 29: com.openjproxy.grpc.TargetCall
-	(*CallResourceRequest)(nil),             // 30: com.openjproxy.grpc.CallResourceRequest
-	(*CallResourceResponse)(nil),            // 31: com.openjproxy.grpc.CallResourceResponse
-	(*ResultSetFetchRequest)(nil),           // 32: com.openjproxy.grpc.ResultSetFetchRequest
-	(*XidProto)(nil),                        // 33: com.openjproxy.grpc.XidProto
-	(*XaStartRequest)(nil),                  // 34: com.openjproxy.grpc.XaStartRequest
-	(*XaEndRequest)(nil),                    // 35: com.openjproxy.grpc.XaEndRequest
-	(*XaPrepareRequest)(nil),                // 36: com.openjproxy.grpc.XaPrepareRequest
-	(*XaPrepareResponse)(nil),               // 37: com.openjproxy.grpc.XaPrepareResponse
-	(*XaCommitRequest)(nil),                 // 38: com.openjproxy.grpc.XaCommitRequest
-	(*XaRollbackRequest)(nil),               // 39: com.openjproxy.grpc.XaRollbackRequest
-	(*XaRecoverRequest)(nil),                // 40: com.openjproxy.grpc.XaRecoverRequest
-	(*XaRecoverResponse)(nil),               // 41: com.openjproxy.grpc.XaRecoverResponse
-	(*XaForgetRequest)(nil),                 // 42: com.openjproxy.grpc.XaForgetRequest
-	(*XaSetTransactionTimeoutRequest)(nil),  // 43: com.openjproxy.grpc.XaSetTransactionTimeoutRequest
-	(*XaSetTransactionTimeoutResponse)(nil), // 44: com.openjproxy.grpc.XaSetTransactionTimeoutResponse
-	(*XaGetTransactionTimeoutRequest)(nil),  // 45: com.openjproxy.grpc.XaGetTransactionTimeoutRequest
-	(*XaGetTransactionTimeoutResponse)(nil), // 46: com.openjproxy.grpc.XaGetTransactionTimeoutResponse
-	(*XaIsSameRMRequest)(nil),               // 47: com.openjproxy.grpc.XaIsSameRMRequest
-	(*XaIsSameRMResponse)(nil),              // 48: com.openjproxy.grpc.XaIsSameRMResponse
-	(*XaResponse)(nil),                      // 49: com.openjproxy.grpc.XaResponse
-	(*timestamppb.Timestamp)(nil),           // 50: google.protobuf.Timestamp
-	(*date.Date)(nil),                       // 51: google.type.Date
-	(*timeofday.TimeOfDay)(nil),             // 52: google.type.TimeOfDay
-	(*wrapperspb.StringValue)(nil),          // 53: google.protobuf.StringValue
+	(*TypedValue)(nil),                      // 13: com.openjproxy.grpc.TypedValue
+	(*IntArray)(nil),                        // 14: com.openjproxy.grpc.IntArray
+	(*LongArray)(nil),                       // 15: com.openjproxy.grpc.LongArray
+	(*StringArray)(nil),                     // 16: com.openjproxy.grpc.StringArray
+	(*ParameterProto)(nil),                  // 17: com.openjproxy.grpc.ParameterProto
+	(*PropertyEntry)(nil),                   // 18: com.openjproxy.grpc.PropertyEntry
+	(*ResultRow)(nil),                       // 19: com.openjproxy.grpc.ResultRow
+	(*OpQueryResultProto)(nil),              // 20: com.openjproxy.grpc.OpQueryResultProto
+	(*TransactionInfo)(nil),                 // 21: com.openjproxy.grpc.TransactionInfo
+	(*SessionInfo)(nil),                     // 22: com.openjproxy.grpc.SessionInfo
+	(*OpResult)(nil),                        // 23: com.openjproxy.grpc.OpResult
+	(*StatementRequest)(nil),                // 24: com.openjproxy.grpc.StatementRequest
+	(*SqlErrorResponse)(nil),                // 25: com.openjproxy.grpc.SqlErrorResponse
+	(*LobReference)(nil),                    // 26: com.openjproxy.grpc.LobReference
+	(*ReadLobRequest)(nil),                  // 27: com.openjproxy.grpc.ReadLobRequest
+	(*LobDataBlock)(nil),                    // 28: com.openjproxy.grpc.LobDataBlock
+	(*SessionTerminationStatus)(nil),        // 29: com.openjproxy.grpc.SessionTerminationStatus
+	(*TargetCall)(nil),                      // 30: com.openjproxy.grpc.TargetCall
+	(*CallResourceRequest)(nil),             // 31: com.openjproxy.grpc.CallResourceRequest
+	(*CallResourceResponse)(nil),            // 32: com.openjproxy.grpc.CallResourceResponse
+	(*ResultSetFetchRequest)(nil),           // 33: com.openjproxy.grpc.ResultSetFetchRequest
+	(*XidProto)(nil),                        // 34: com.openjproxy.grpc.XidProto
+	(*XaStartRequest)(nil),                  // 35: com.openjproxy.grpc.XaStartRequest
+	(*XaEndRequest)(nil),                    // 36: com.openjproxy.grpc.XaEndRequest
+	(*XaPrepareRequest)(nil),                // 37: com.openjproxy.grpc.XaPrepareRequest
+	(*XaPrepareResponse)(nil),               // 38: com.openjproxy.grpc.XaPrepareResponse
+	(*XaCommitRequest)(nil),                 // 39: com.openjproxy.grpc.XaCommitRequest
+	(*XaRollbackRequest)(nil),               // 40: com.openjproxy.grpc.XaRollbackRequest
+	(*XaRecoverRequest)(nil),                // 41: com.openjproxy.grpc.XaRecoverRequest
+	(*XaRecoverResponse)(nil),               // 42: com.openjproxy.grpc.XaRecoverResponse
+	(*XaForgetRequest)(nil),                 // 43: com.openjproxy.grpc.XaForgetRequest
+	(*XaSetTransactionTimeoutRequest)(nil),  // 44: com.openjproxy.grpc.XaSetTransactionTimeoutRequest
+	(*XaSetTransactionTimeoutResponse)(nil), // 45: com.openjproxy.grpc.XaSetTransactionTimeoutResponse
+	(*XaGetTransactionTimeoutRequest)(nil),  // 46: com.openjproxy.grpc.XaGetTransactionTimeoutRequest
+	(*XaGetTransactionTimeoutResponse)(nil), // 47: com.openjproxy.grpc.XaGetTransactionTimeoutResponse
+	(*XaIsSameRMRequest)(nil),               // 48: com.openjproxy.grpc.XaIsSameRMRequest
+	(*XaIsSameRMResponse)(nil),              // 49: com.openjproxy.grpc.XaIsSameRMResponse
+	(*XaResponse)(nil),                      // 50: com.openjproxy.grpc.XaResponse
+	(*timestamppb.Timestamp)(nil),           // 51: google.protobuf.Timestamp
+	(*date.Date)(nil),                       // 52: google.type.Date
+	(*timeofday.TimeOfDay)(nil),             // 53: google.type.TimeOfDay
+	(*wrapperspb.StringValue)(nil),          // 54: google.protobuf.StringValue
 }
 var file_StatementService_proto_depIdxs = []int32{
-	17, // 0: com.openjproxy.grpc.ConnectionDetails.properties:type_name -> com.openjproxy.grpc.PropertyEntry
-	50, // 1: com.openjproxy.grpc.TimestampWithZone.instant:type_name -> google.protobuf.Timestamp
+	18, // 0: com.openjproxy.grpc.ConnectionDetails.properties:type_name -> com.openjproxy.grpc.PropertyEntry
+	51, // 1: com.openjproxy.grpc.TimestampWithZone.instant:type_name -> google.protobuf.Timestamp
 	1,  // 2: com.openjproxy.grpc.TimestampWithZone.original_type:type_name -> com.openjproxy.grpc.TemporalType
-	13, // 3: com.openjproxy.grpc.ParameterValue.int_array_value:type_name -> com.openjproxy.grpc.IntArray
-	14, // 4: com.openjproxy.grpc.ParameterValue.long_array_value:type_name -> com.openjproxy.grpc.LongArray
+	14, // 3: com.openjproxy.grpc.ParameterValue.int_array_value:type_name -> com.openjproxy.grpc.IntArray
+	15, // 4: com.openjproxy.grpc.ParameterValue.long_array_value:type_name -> com.openjproxy.grpc.LongArray
 	11, // 5: com.openjproxy.grpc.ParameterValue.timestamp_value:type_name -> com.openjproxy.grpc.TimestampWithZone
-	51, // 6: com.openjproxy.grpc.ParameterValue.date_value:type_name -> google.type.Date
-	52, // 7: com.openjproxy.grpc.ParameterValue.time_value:type_name -> google.type.TimeOfDay
-	53, // 8: com.openjproxy.grpc.ParameterValue.url_value:type_name -> google.protobuf.StringValue
-	53, // 9: com.openjproxy.grpc.ParameterValue.rowid_value:type_name -> google.protobuf.StringValue
-	53, // 10: com.openjproxy.grpc.ParameterValue.uuid_value:type_name -> google.protobuf.StringValue
-	53, // 11: com.openjproxy.grpc.ParameterValue.biginteger_value:type_name -> google.protobuf.StringValue
-	15, // 12: com.openjproxy.grpc.ParameterValue.string_array_value:type_name -> com.openjproxy.grpc.StringArray
-	53, // 13: com.openjproxy.grpc.ParameterValue.rowidlifetime_value:type_name -> google.protobuf.StringValue
-	0,  // 14: com.openjproxy.grpc.ParameterProto.type:type_name -> com.openjproxy.grpc.ParameterTypeProto
-	12, // 15: com.openjproxy.grpc.ParameterProto.values:type_name -> com.openjproxy.grpc.ParameterValue
-	12, // 16: com.openjproxy.grpc.ResultRow.columns:type_name -> com.openjproxy.grpc.ParameterValue
-	18, // 17: com.openjproxy.grpc.OpQueryResultProto.rows:type_name -> com.openjproxy.grpc.ResultRow
-	4,  // 18: com.openjproxy.grpc.TransactionInfo.transactionStatus:type_name -> com.openjproxy.grpc.TransactionStatus
-	20, // 19: com.openjproxy.grpc.SessionInfo.transactionInfo:type_name -> com.openjproxy.grpc.TransactionInfo
-	3,  // 20: com.openjproxy.grpc.SessionInfo.sessionStatus:type_name -> com.openjproxy.grpc.SessionStatus
-	21, // 21: com.openjproxy.grpc.OpResult.session:type_name -> com.openjproxy.grpc.SessionInfo
-	5,  // 22: com.openjproxy.grpc.OpResult.type:type_name -> com.openjproxy.grpc.ResultType
-	19, // 23: com.openjproxy.grpc.OpResult.query_result:type_name -> com.openjproxy.grpc.OpQueryResultProto
-	21, // 24: com.openjproxy.grpc.StatementRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	16, // 25: com.openjproxy.grpc.StatementRequest.parameters:type_name -> com.openjproxy.grpc.ParameterProto
-	17, // 26: com.openjproxy.grpc.StatementRequest.properties:type_name -> com.openjproxy.grpc.PropertyEntry
-	6,  // 27: com.openjproxy.grpc.SqlErrorResponse.sqlErrorType:type_name -> com.openjproxy.grpc.SqlErrorType
-	21, // 28: com.openjproxy.grpc.LobReference.session:type_name -> com.openjproxy.grpc.SessionInfo
-	7,  // 29: com.openjproxy.grpc.LobReference.lobType:type_name -> com.openjproxy.grpc.LobType
-	25, // 30: com.openjproxy.grpc.ReadLobRequest.lobReference:type_name -> com.openjproxy.grpc.LobReference
-	21, // 31: com.openjproxy.grpc.LobDataBlock.session:type_name -> com.openjproxy.grpc.SessionInfo
-	7,  // 32: com.openjproxy.grpc.LobDataBlock.lobType:type_name -> com.openjproxy.grpc.LobType
-	17, // 33: com.openjproxy.grpc.LobDataBlock.metadata:type_name -> com.openjproxy.grpc.PropertyEntry
-	9,  // 34: com.openjproxy.grpc.TargetCall.callType:type_name -> com.openjproxy.grpc.CallType
-	12, // 35: com.openjproxy.grpc.TargetCall.params:type_name -> com.openjproxy.grpc.ParameterValue
-	29, // 36: com.openjproxy.grpc.TargetCall.nextCall:type_name -> com.openjproxy.grpc.TargetCall
-	21, // 37: com.openjproxy.grpc.CallResourceRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	8,  // 38: com.openjproxy.grpc.CallResourceRequest.resourceType:type_name -> com.openjproxy.grpc.ResourceType
-	29, // 39: com.openjproxy.grpc.CallResourceRequest.target:type_name -> com.openjproxy.grpc.TargetCall
-	17, // 40: com.openjproxy.grpc.CallResourceRequest.properties:type_name -> com.openjproxy.grpc.PropertyEntry
-	21, // 41: com.openjproxy.grpc.CallResourceResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	12, // 42: com.openjproxy.grpc.CallResourceResponse.values:type_name -> com.openjproxy.grpc.ParameterValue
-	21, // 43: com.openjproxy.grpc.ResultSetFetchRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 44: com.openjproxy.grpc.XaStartRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 45: com.openjproxy.grpc.XaStartRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 46: com.openjproxy.grpc.XaEndRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 47: com.openjproxy.grpc.XaEndRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 48: com.openjproxy.grpc.XaPrepareRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 49: com.openjproxy.grpc.XaPrepareRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 50: com.openjproxy.grpc.XaPrepareResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 51: com.openjproxy.grpc.XaCommitRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 52: com.openjproxy.grpc.XaCommitRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 53: com.openjproxy.grpc.XaRollbackRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 54: com.openjproxy.grpc.XaRollbackRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 55: com.openjproxy.grpc.XaRecoverRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 56: com.openjproxy.grpc.XaRecoverResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 57: com.openjproxy.grpc.XaRecoverResponse.xids:type_name -> com.openjproxy.grpc.XidProto
-	21, // 58: com.openjproxy.grpc.XaForgetRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	33, // 59: com.openjproxy.grpc.XaForgetRequest.xid:type_name -> com.openjproxy.grpc.XidProto
-	21, // 60: com.openjproxy.grpc.XaSetTransactionTimeoutRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 61: com.openjproxy.grpc.XaSetTransactionTimeoutResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 62: com.openjproxy.grpc.XaGetTransactionTimeoutRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 63: com.openjproxy.grpc.XaGetTransactionTimeoutResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 64: com.openjproxy.grpc.XaIsSameRMRequest.session1:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 65: com.openjproxy.grpc.XaIsSameRMRequest.session2:type_name -> com.openjproxy.grpc.SessionInfo
-	21, // 66: com.openjproxy.grpc.XaResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
-	10, // 67: com.openjproxy.grpc.StatementService.connect:input_type -> com.openjproxy.grpc.ConnectionDetails
-	23, // 68: com.openjproxy.grpc.StatementService.executeUpdate:input_type -> com.openjproxy.grpc.StatementRequest
-	23, // 69: com.openjproxy.grpc.StatementService.executeQuery:input_type -> com.openjproxy.grpc.StatementRequest
-	32, // 70: com.openjproxy.grpc.StatementService.fetchNextRows:input_type -> com.openjproxy.grpc.ResultSetFetchRequest
-	27, // 71: com.openjproxy.grpc.StatementService.createLob:input_type -> com.openjproxy.grpc.LobDataBlock
-	26, // 72: com.openjproxy.grpc.StatementService.readLob:input_type -> com.openjproxy.grpc.ReadLobRequest
-	21, // 73: com.openjproxy.grpc.StatementService.terminateSession:input_type -> com.openjproxy.grpc.SessionInfo
-	21, // 74: com.openjproxy.grpc.StatementService.startTransaction:input_type -> com.openjproxy.grpc.SessionInfo
-	21, // 75: com.openjproxy.grpc.StatementService.commitTransaction:input_type -> com.openjproxy.grpc.SessionInfo
-	21, // 76: com.openjproxy.grpc.StatementService.rollbackTransaction:input_type -> com.openjproxy.grpc.SessionInfo
-	30, // 77: com.openjproxy.grpc.StatementService.callResource:input_type -> com.openjproxy.grpc.CallResourceRequest
-	34, // 78: com.openjproxy.grpc.StatementService.xaStart:input_type -> com.openjproxy.grpc.XaStartRequest
-	35, // 79: com.openjproxy.grpc.StatementService.xaEnd:input_type -> com.openjproxy.grpc.XaEndRequest
-	36, // 80: com.openjproxy.grpc.StatementService.xaPrepare:input_type -> com.openjproxy.grpc.XaPrepareRequest
-	38, // 81: com.openjproxy.grpc.StatementService.xaCommit:input_type -> com.openjproxy.grpc.XaCommitRequest
-	39, // 82: com.openjproxy.grpc.StatementService.xaRollback:input_type -> com.openjproxy.grpc.XaRollbackRequest
-	40, // 83: com.openjproxy.grpc.StatementService.xaRecover:input_type -> com.openjproxy.grpc.XaRecoverRequest
-	42, // 84: com.openjproxy.grpc.StatementService.xaForget:input_type -> com.openjproxy.grpc.XaForgetRequest
-	43, // 85: com.openjproxy.grpc.StatementService.xaSetTransactionTimeout:input_type -> com.openjproxy.grpc.XaSetTransactionTimeoutRequest
-	45, // 86: com.openjproxy.grpc.StatementService.xaGetTransactionTimeout:input_type -> com.openjproxy.grpc.XaGetTransactionTimeoutRequest
-	47, // 87: com.openjproxy.grpc.StatementService.xaIsSameRM:input_type -> com.openjproxy.grpc.XaIsSameRMRequest
-	21, // 88: com.openjproxy.grpc.StatementService.connect:output_type -> com.openjproxy.grpc.SessionInfo
-	22, // 89: com.openjproxy.grpc.StatementService.executeUpdate:output_type -> com.openjproxy.grpc.OpResult
-	22, // 90: com.openjproxy.grpc.StatementService.executeQuery:output_type -> com.openjproxy.grpc.OpResult
-	22, // 91: com.openjproxy.grpc.StatementService.fetchNextRows:output_type -> com.openjproxy.grpc.OpResult
-	25, // 92: com.openjproxy.grpc.StatementService.createLob:output_type -> com.openjproxy.grpc.LobReference
-	27, // 93: com.openjproxy.grpc.StatementService.readLob:output_type -> com.openjproxy.grpc.LobDataBlock
-	28, // 94: com.openjproxy.grpc.StatementService.terminateSession:output_type -> com.openjproxy.grpc.SessionTerminationStatus
-	21, // 95: com.openjproxy.grpc.StatementService.startTransaction:output_type -> com.openjproxy.grpc.SessionInfo
-	21, // 96: com.openjproxy.grpc.StatementService.commitTransaction:output_type -> com.openjproxy.grpc.SessionInfo
-	21, // 97: com.openjproxy.grpc.StatementService.rollbackTransaction:output_type -> com.openjproxy.grpc.SessionInfo
-	31, // 98: com.openjproxy.grpc.StatementService.callResource:output_type -> com.openjproxy.grpc.CallResourceResponse
-	49, // 99: com.openjproxy.grpc.StatementService.xaStart:output_type -> com.openjproxy.grpc.XaResponse
-	49, // 100: com.openjproxy.grpc.StatementService.xaEnd:output_type -> com.openjproxy.grpc.XaResponse
-	37, // 101: com.openjproxy.grpc.StatementService.xaPrepare:output_type -> com.openjproxy.grpc.XaPrepareResponse
-	49, // 102: com.openjproxy.grpc.StatementService.xaCommit:output_type -> com.openjproxy.grpc.XaResponse
-	49, // 103: com.openjproxy.grpc.StatementService.xaRollback:output_type -> com.openjproxy.grpc.XaResponse
-	41, // 104: com.openjproxy.grpc.StatementService.xaRecover:output_type -> com.openjproxy.grpc.XaRecoverResponse
-	49, // 105: com.openjproxy.grpc.StatementService.xaForget:output_type -> com.openjproxy.grpc.XaResponse
-	44, // 106: com.openjproxy.grpc.StatementService.xaSetTransactionTimeout:output_type -> com.openjproxy.grpc.XaSetTransactionTimeoutResponse
-	46, // 107: com.openjproxy.grpc.StatementService.xaGetTransactionTimeout:output_type -> com.openjproxy.grpc.XaGetTransactionTimeoutResponse
-	48, // 108: com.openjproxy.grpc.StatementService.xaIsSameRM:output_type -> com.openjproxy.grpc.XaIsSameRMResponse
-	88, // [88:109] is the sub-list for method output_type
-	67, // [67:88] is the sub-list for method input_type
-	67, // [67:67] is the sub-list for extension type_name
-	67, // [67:67] is the sub-list for extension extendee
-	0,  // [0:67] is the sub-list for field type_name
+	52, // 6: com.openjproxy.grpc.ParameterValue.date_value:type_name -> google.type.Date
+	53, // 7: com.openjproxy.grpc.ParameterValue.time_value:type_name -> google.type.TimeOfDay
+	54, // 8: com.openjproxy.grpc.ParameterValue.url_value:type_name -> google.protobuf.StringValue
+	54, // 9: com.openjproxy.grpc.ParameterValue.rowid_value:type_name -> google.protobuf.StringValue
+	54, // 10: com.openjproxy.grpc.ParameterValue.uuid_value:type_name -> google.protobuf.StringValue
+	54, // 11: com.openjproxy.grpc.ParameterValue.biginteger_value:type_name -> google.protobuf.StringValue
+	16, // 12: com.openjproxy.grpc.ParameterValue.string_array_value:type_name -> com.openjproxy.grpc.StringArray
+	54, // 13: com.openjproxy.grpc.ParameterValue.rowidlifetime_value:type_name -> google.protobuf.StringValue
+	13, // 14: com.openjproxy.grpc.ParameterValue.typed_value:type_name -> com.openjproxy.grpc.TypedValue
+	0,  // 15: com.openjproxy.grpc.ParameterProto.type:type_name -> com.openjproxy.grpc.ParameterTypeProto
+	12, // 16: com.openjproxy.grpc.ParameterProto.values:type_name -> com.openjproxy.grpc.ParameterValue
+	12, // 17: com.openjproxy.grpc.ResultRow.columns:type_name -> com.openjproxy.grpc.ParameterValue
+	19, // 18: com.openjproxy.grpc.OpQueryResultProto.rows:type_name -> com.openjproxy.grpc.ResultRow
+	4,  // 19: com.openjproxy.grpc.TransactionInfo.transactionStatus:type_name -> com.openjproxy.grpc.TransactionStatus
+	21, // 20: com.openjproxy.grpc.SessionInfo.transactionInfo:type_name -> com.openjproxy.grpc.TransactionInfo
+	3,  // 21: com.openjproxy.grpc.SessionInfo.sessionStatus:type_name -> com.openjproxy.grpc.SessionStatus
+	22, // 22: com.openjproxy.grpc.OpResult.session:type_name -> com.openjproxy.grpc.SessionInfo
+	5,  // 23: com.openjproxy.grpc.OpResult.type:type_name -> com.openjproxy.grpc.ResultType
+	20, // 24: com.openjproxy.grpc.OpResult.query_result:type_name -> com.openjproxy.grpc.OpQueryResultProto
+	22, // 25: com.openjproxy.grpc.StatementRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	17, // 26: com.openjproxy.grpc.StatementRequest.parameters:type_name -> com.openjproxy.grpc.ParameterProto
+	18, // 27: com.openjproxy.grpc.StatementRequest.properties:type_name -> com.openjproxy.grpc.PropertyEntry
+	6,  // 28: com.openjproxy.grpc.SqlErrorResponse.sqlErrorType:type_name -> com.openjproxy.grpc.SqlErrorType
+	22, // 29: com.openjproxy.grpc.LobReference.session:type_name -> com.openjproxy.grpc.SessionInfo
+	7,  // 30: com.openjproxy.grpc.LobReference.lobType:type_name -> com.openjproxy.grpc.LobType
+	26, // 31: com.openjproxy.grpc.ReadLobRequest.lobReference:type_name -> com.openjproxy.grpc.LobReference
+	22, // 32: com.openjproxy.grpc.LobDataBlock.session:type_name -> com.openjproxy.grpc.SessionInfo
+	7,  // 33: com.openjproxy.grpc.LobDataBlock.lobType:type_name -> com.openjproxy.grpc.LobType
+	18, // 34: com.openjproxy.grpc.LobDataBlock.metadata:type_name -> com.openjproxy.grpc.PropertyEntry
+	9,  // 35: com.openjproxy.grpc.TargetCall.callType:type_name -> com.openjproxy.grpc.CallType
+	12, // 36: com.openjproxy.grpc.TargetCall.params:type_name -> com.openjproxy.grpc.ParameterValue
+	30, // 37: com.openjproxy.grpc.TargetCall.nextCall:type_name -> com.openjproxy.grpc.TargetCall
+	22, // 38: com.openjproxy.grpc.CallResourceRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	8,  // 39: com.openjproxy.grpc.CallResourceRequest.resourceType:type_name -> com.openjproxy.grpc.ResourceType
+	30, // 40: com.openjproxy.grpc.CallResourceRequest.target:type_name -> com.openjproxy.grpc.TargetCall
+	18, // 41: com.openjproxy.grpc.CallResourceRequest.properties:type_name -> com.openjproxy.grpc.PropertyEntry
+	22, // 42: com.openjproxy.grpc.CallResourceResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	12, // 43: com.openjproxy.grpc.CallResourceResponse.values:type_name -> com.openjproxy.grpc.ParameterValue
+	22, // 44: com.openjproxy.grpc.ResultSetFetchRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 45: com.openjproxy.grpc.XaStartRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 46: com.openjproxy.grpc.XaStartRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 47: com.openjproxy.grpc.XaEndRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 48: com.openjproxy.grpc.XaEndRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 49: com.openjproxy.grpc.XaPrepareRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 50: com.openjproxy.grpc.XaPrepareRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 51: com.openjproxy.grpc.XaPrepareResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 52: com.openjproxy.grpc.XaCommitRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 53: com.openjproxy.grpc.XaCommitRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 54: com.openjproxy.grpc.XaRollbackRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 55: com.openjproxy.grpc.XaRollbackRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 56: com.openjproxy.grpc.XaRecoverRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 57: com.openjproxy.grpc.XaRecoverResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 58: com.openjproxy.grpc.XaRecoverResponse.xids:type_name -> com.openjproxy.grpc.XidProto
+	22, // 59: com.openjproxy.grpc.XaForgetRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	34, // 60: com.openjproxy.grpc.XaForgetRequest.xid:type_name -> com.openjproxy.grpc.XidProto
+	22, // 61: com.openjproxy.grpc.XaSetTransactionTimeoutRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 62: com.openjproxy.grpc.XaSetTransactionTimeoutResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 63: com.openjproxy.grpc.XaGetTransactionTimeoutRequest.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 64: com.openjproxy.grpc.XaGetTransactionTimeoutResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 65: com.openjproxy.grpc.XaIsSameRMRequest.session1:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 66: com.openjproxy.grpc.XaIsSameRMRequest.session2:type_name -> com.openjproxy.grpc.SessionInfo
+	22, // 67: com.openjproxy.grpc.XaResponse.session:type_name -> com.openjproxy.grpc.SessionInfo
+	10, // 68: com.openjproxy.grpc.StatementService.connect:input_type -> com.openjproxy.grpc.ConnectionDetails
+	24, // 69: com.openjproxy.grpc.StatementService.executeUpdate:input_type -> com.openjproxy.grpc.StatementRequest
+	24, // 70: com.openjproxy.grpc.StatementService.executeQuery:input_type -> com.openjproxy.grpc.StatementRequest
+	33, // 71: com.openjproxy.grpc.StatementService.fetchNextRows:input_type -> com.openjproxy.grpc.ResultSetFetchRequest
+	28, // 72: com.openjproxy.grpc.StatementService.createLob:input_type -> com.openjproxy.grpc.LobDataBlock
+	27, // 73: com.openjproxy.grpc.StatementService.readLob:input_type -> com.openjproxy.grpc.ReadLobRequest
+	22, // 74: com.openjproxy.grpc.StatementService.terminateSession:input_type -> com.openjproxy.grpc.SessionInfo
+	22, // 75: com.openjproxy.grpc.StatementService.startTransaction:input_type -> com.openjproxy.grpc.SessionInfo
+	22, // 76: com.openjproxy.grpc.StatementService.commitTransaction:input_type -> com.openjproxy.grpc.SessionInfo
+	22, // 77: com.openjproxy.grpc.StatementService.rollbackTransaction:input_type -> com.openjproxy.grpc.SessionInfo
+	31, // 78: com.openjproxy.grpc.StatementService.callResource:input_type -> com.openjproxy.grpc.CallResourceRequest
+	35, // 79: com.openjproxy.grpc.StatementService.xaStart:input_type -> com.openjproxy.grpc.XaStartRequest
+	36, // 80: com.openjproxy.grpc.StatementService.xaEnd:input_type -> com.openjproxy.grpc.XaEndRequest
+	37, // 81: com.openjproxy.grpc.StatementService.xaPrepare:input_type -> com.openjproxy.grpc.XaPrepareRequest
+	39, // 82: com.openjproxy.grpc.StatementService.xaCommit:input_type -> com.openjproxy.grpc.XaCommitRequest
+	40, // 83: com.openjproxy.grpc.StatementService.xaRollback:input_type -> com.openjproxy.grpc.XaRollbackRequest
+	41, // 84: com.openjproxy.grpc.StatementService.xaRecover:input_type -> com.openjproxy.grpc.XaRecoverRequest
+	43, // 85: com.openjproxy.grpc.StatementService.xaForget:input_type -> com.openjproxy.grpc.XaForgetRequest
+	44, // 86: com.openjproxy.grpc.StatementService.xaSetTransactionTimeout:input_type -> com.openjproxy.grpc.XaSetTransactionTimeoutRequest
+	46, // 87: com.openjproxy.grpc.StatementService.xaGetTransactionTimeout:input_type -> com.openjproxy.grpc.XaGetTransactionTimeoutRequest
+	48, // 88: com.openjproxy.grpc.StatementService.xaIsSameRM:input_type -> com.openjproxy.grpc.XaIsSameRMRequest
+	22, // 89: com.openjproxy.grpc.StatementService.connect:output_type -> com.openjproxy.grpc.SessionInfo
+	23, // 90: com.openjproxy.grpc.StatementService.executeUpdate:output_type -> com.openjproxy.grpc.OpResult
+	23, // 91: com.openjproxy.grpc.StatementService.executeQuery:output_type -> com.openjproxy.grpc.OpResult
+	23, // 92: com.openjproxy.grpc.StatementService.fetchNextRows:output_type -> com.openjproxy.grpc.OpResult
+	26, // 93: com.openjproxy.grpc.StatementService.createLob:output_type -> com.openjproxy.grpc.LobReference
+	28, // 94: com.openjproxy.grpc.StatementService.readLob:output_type -> com.openjproxy.grpc.LobDataBlock
+	29, // 95: com.openjproxy.grpc.StatementService.terminateSession:output_type -> com.openjproxy.grpc.SessionTerminationStatus
+	22, // 96: com.openjproxy.grpc.StatementService.startTransaction:output_type -> com.openjproxy.grpc.SessionInfo
+	22, // 97: com.openjproxy.grpc.StatementService.commitTransaction:output_type -> com.openjproxy.grpc.SessionInfo
+	22, // 98: com.openjproxy.grpc.StatementService.rollbackTransaction:output_type -> com.openjproxy.grpc.SessionInfo
+	32, // 99: com.openjproxy.grpc.StatementService.callResource:output_type -> com.openjproxy.grpc.CallResourceResponse
+	50, // 100: com.openjproxy.grpc.StatementService.xaStart:output_type -> com.openjproxy.grpc.XaResponse
+	50, // 101: com.openjproxy.grpc.StatementService.xaEnd:output_type -> com.openjproxy.grpc.XaResponse
+	38, // 102: com.openjproxy.grpc.StatementService.xaPrepare:output_type -> com.openjproxy.grpc.XaPrepareResponse
+	50, // 103: com.openjproxy.grpc.StatementService.xaCommit:output_type -> com.openjproxy.grpc.XaResponse
+	50, // 104: com.openjproxy.grpc.StatementService.xaRollback:output_type -> com.openjproxy.grpc.XaResponse
+	42, // 105: com.openjproxy.grpc.StatementService.xaRecover:output_type -> com.openjproxy.grpc.XaRecoverResponse
+	50, // 106: com.openjproxy.grpc.StatementService.xaForget:output_type -> com.openjproxy.grpc.XaResponse
+	45, // 107: com.openjproxy.grpc.StatementService.xaSetTransactionTimeout:output_type -> com.openjproxy.grpc.XaSetTransactionTimeoutResponse
+	47, // 108: com.openjproxy.grpc.StatementService.xaGetTransactionTimeout:output_type -> com.openjproxy.grpc.XaGetTransactionTimeoutResponse
+	49, // 109: com.openjproxy.grpc.StatementService.xaIsSameRM:output_type -> com.openjproxy.grpc.XaIsSameRMResponse
+	89, // [89:110] is the sub-list for method output_type
+	68, // [68:89] is the sub-list for method input_type
+	68, // [68:68] is the sub-list for extension type_name
+	68, // [68:68] is the sub-list for extension extendee
+	0,  // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_StatementService_proto_init() }
@@ -4296,8 +4426,13 @@ func file_StatementService_proto_init() {
 		(*ParameterValue_BigintegerValue)(nil),
 		(*ParameterValue_StringArrayValue)(nil),
 		(*ParameterValue_RowidlifetimeValue)(nil),
+		(*ParameterValue_TypedValue)(nil),
 	}
-	file_StatementService_proto_msgTypes[7].OneofWrappers = []any{
+	file_StatementService_proto_msgTypes[3].OneofWrappers = []any{
+		(*TypedValue_Text)(nil),
+		(*TypedValue_Data)(nil),
+	}
+	file_StatementService_proto_msgTypes[8].OneofWrappers = []any{
 		(*PropertyEntry_BoolValue)(nil),
 		(*PropertyEntry_IntValue)(nil),
 		(*PropertyEntry_LongValue)(nil),
@@ -4306,7 +4441,7 @@ func file_StatementService_proto_init() {
 		(*PropertyEntry_StringValue)(nil),
 		(*PropertyEntry_BytesValue)(nil),
 	}
-	file_StatementService_proto_msgTypes[12].OneofWrappers = []any{
+	file_StatementService_proto_msgTypes[13].OneofWrappers = []any{
 		(*OpResult_IntValue)(nil),
 		(*OpResult_QueryResult)(nil),
 		(*OpResult_UuidValue)(nil),
@@ -4317,7 +4452,7 @@ func file_StatementService_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_StatementService_proto_rawDesc), len(file_StatementService_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   40,
+			NumMessages:   41,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

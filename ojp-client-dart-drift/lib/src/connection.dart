@@ -215,6 +215,10 @@ Object? _decodeValue(ParameterValue value) {
   if (value.hasBytesValue()) {
     return Uint8List.fromList(value.bytesValue);
   }
+  if (value.hasTypedValue()) {
+    final typed = value.typedValue;
+    return typed.hasData() ? Uint8List.fromList(typed.data) : typed.text;
+  }
   if (value.hasTimestampValue()) {
     return value.timestampValue.instant.toDateTime().toUtc();
   }

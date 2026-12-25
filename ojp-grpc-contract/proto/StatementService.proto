@@ -105,7 +105,22 @@ message ParameterValue {
         // RowIdLifetime encoded as enum name string (e.g., "ROWID_VALID_FOREVER")
         // Presence-aware: unset means null
         google.protobuf.StringValue rowidlifetime_value = 19;
+        // Vendor/non-basic database value carried with its explicit type name
+        TypedValue typed_value = 20;
     }
+}
+
+// Envelope for database-specific values (json, jsonb, xml, inet, interval, geometry, vector, enums...).
+// The sender states the type explicitly; the receiver rebuilds the vendor object from type_name + payload.
+message TypedValue {
+    // Database type name as reported by the database/driver (e.g. "jsonb", "inet", "xml")
+    string type_name = 1;
+    oneof payload {
+        string text = 2;   // textual representation (JSON, XML, inet, interval literal, WKT...)
+        bytes data = 3;    // binary representation (e.g. WKB, vector binary)
+    }
+    // Optional java.sql.Types constant when the sender knows it; 0 means unspecified
+    int32 sql_type = 4;
 }
 
 // Message for int array

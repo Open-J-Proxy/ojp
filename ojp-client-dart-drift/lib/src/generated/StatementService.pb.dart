@@ -266,6 +266,7 @@ enum ParameterValue_Value {
   bigintegerValue,
   stringArrayValue,
   rowidlifetimeValue,
+  typedValue,
   notSet
 }
 
@@ -291,6 +292,7 @@ class ParameterValue extends $pb.GeneratedMessage {
     $4.StringValue? bigintegerValue,
     StringArray? stringArrayValue,
     $4.StringValue? rowidlifetimeValue,
+    TypedValue? typedValue,
   }) {
     final result = ParameterValue._();
     if (boolValue != null) result.boolValue = boolValue;
@@ -313,6 +315,7 @@ class ParameterValue extends $pb.GeneratedMessage {
     if (stringArrayValue != null) result.stringArrayValue = stringArrayValue;
     if (rowidlifetimeValue != null)
       result.rowidlifetimeValue = rowidlifetimeValue;
+    if (typedValue != null) result.typedValue = typedValue;
     return result;
   }
 
@@ -346,6 +349,7 @@ class ParameterValue extends $pb.GeneratedMessage {
     17: ParameterValue_Value.bigintegerValue,
     18: ParameterValue_Value.stringArrayValue,
     19: ParameterValue_Value.rowidlifetimeValue,
+    20: ParameterValue_Value.typedValue,
     0: ParameterValue_Value.notSet
   };
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(
@@ -353,7 +357,8 @@ class ParameterValue extends $pb.GeneratedMessage {
       package:
           const $pb.PackageName(_omitMessageNames ? '' : 'com.openjproxy.grpc'),
       createEmptyInstance: ParameterValue.$_createMessage)
-    ..oo(0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+    ..oo(0,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
     ..aOB(1, _omitFieldNames ? '' : 'boolValue')
     ..aI(2, _omitFieldNames ? '' : 'intValue')
     ..aInt64(3, _omitFieldNames ? '' : 'longValue')
@@ -385,6 +390,8 @@ class ParameterValue extends $pb.GeneratedMessage {
         subBuilder: StringArray.$_createMessage)
     ..aOM<$4.StringValue>(19, _omitFieldNames ? '' : 'rowidlifetimeValue',
         subBuilder: $4.StringValue.$_createMessage)
+    ..aOM<TypedValue>(20, _omitFieldNames ? '' : 'typedValue',
+        subBuilder: TypedValue.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -428,6 +435,7 @@ class ParameterValue extends $pb.GeneratedMessage {
   @$pb.TagNumber(17)
   @$pb.TagNumber(18)
   @$pb.TagNumber(19)
+  @$pb.TagNumber(20)
   ParameterValue_Value whichValue() =>
       _ParameterValue_ValueByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(1)
@@ -449,6 +457,7 @@ class ParameterValue extends $pb.GeneratedMessage {
   @$pb.TagNumber(17)
   @$pb.TagNumber(18)
   @$pb.TagNumber(19)
+  @$pb.TagNumber(20)
   void clearValue() => $_clearField($_whichOneof(0));
 
   @$pb.TagNumber(1)
@@ -655,6 +664,132 @@ class ParameterValue extends $pb.GeneratedMessage {
   void clearRowidlifetimeValue() => $_clearField(19);
   @$pb.TagNumber(19)
   $4.StringValue ensureRowidlifetimeValue() => $_ensure(18);
+
+  /// Vendor/non-basic database value carried with its explicit type name
+  @$pb.TagNumber(20)
+  TypedValue get typedValue => $_getN(19);
+  @$pb.TagNumber(20)
+  set typedValue(TypedValue value) => $_setField(20, value);
+  @$pb.TagNumber(20)
+  $core.bool hasTypedValue() => $_has(19);
+  @$pb.TagNumber(20)
+  void clearTypedValue() => $_clearField(20);
+  @$pb.TagNumber(20)
+  TypedValue ensureTypedValue() => $_ensure(19);
+}
+
+enum TypedValue_Payload { text, data, notSet }
+
+/// Envelope for database-specific values (json, jsonb, xml, inet, interval, geometry, vector, enums...).
+/// The sender states the type explicitly; the receiver rebuilds the vendor object from type_name + payload.
+class TypedValue extends $pb.GeneratedMessage {
+  factory TypedValue({
+    $core.String? typeName,
+    $core.String? text,
+    $core.List<$core.int>? data,
+    $core.int? sqlType,
+  }) {
+    final result = TypedValue._();
+    if (typeName != null) result.typeName = typeName;
+    if (text != null) result.text = text;
+    if (data != null) result.data = data;
+    if (sqlType != null) result.sqlType = sqlType;
+    return result;
+  }
+
+  TypedValue._();
+
+  factory TypedValue.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      TypedValue()..mergeFromBuffer(data, registry);
+  factory TypedValue.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      TypedValue()..mergeFromJson(json, registry);
+
+  static const $core.Map<$core.int, TypedValue_Payload>
+      _TypedValue_PayloadByTag = {
+    2: TypedValue_Payload.text,
+    3: TypedValue_Payload.data,
+    0: TypedValue_Payload.notSet
+  };
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'TypedValue',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'com.openjproxy.grpc'),
+      createEmptyInstance: TypedValue.$_createMessage)
+    ..oo(0, [2, 3])
+    ..aOS(1, _omitFieldNames ? '' : 'typeName')
+    ..aOS(2, _omitFieldNames ? '' : 'text')
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'data', $pb.PbFieldType.OY)
+    ..aI(4, _omitFieldNames ? '' : 'sqlType')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  TypedValue clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  TypedValue copyWith(void Function(TypedValue) updates) =>
+      super.copyWith((message) => updates(message as TypedValue)) as TypedValue;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use TypedValue() / TypedValue.new instead')
+  static TypedValue create() => TypedValue._();
+  static $pb.GeneratedMessage $_createMessage() => TypedValue._();
+  @$core.override
+  TypedValue createEmptyInstance() => TypedValue._();
+  @$core.pragma('dart2js:noInline')
+  static TypedValue getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<TypedValue>(TypedValue.$_createMessage);
+  static TypedValue? _defaultInstance;
+
+  @$pb.TagNumber(2)
+  @$pb.TagNumber(3)
+  TypedValue_Payload whichPayload() =>
+      _TypedValue_PayloadByTag[$_whichOneof(0)]!;
+  @$pb.TagNumber(2)
+  @$pb.TagNumber(3)
+  void clearPayload() => $_clearField($_whichOneof(0));
+
+  /// Database type name as reported by the database/driver (e.g. "jsonb", "inet", "xml")
+  @$pb.TagNumber(1)
+  $core.String get typeName => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set typeName($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasTypeName() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearTypeName() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get text => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set text($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasText() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearText() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get data => $_getN(2);
+  @$pb.TagNumber(3)
+  set data($core.List<$core.int> value) => $_setBytes(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasData() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearData() => $_clearField(3);
+
+  /// Optional java.sql.Types constant when the sender knows it; 0 means unspecified
+  @$pb.TagNumber(4)
+  $core.int get sqlType => $_getIZ(3);
+  @$pb.TagNumber(4)
+  set sqlType($core.int value) => $_setSignedInt32(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasSqlType() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSqlType() => $_clearField(4);
 }
 
 /// Message for int array

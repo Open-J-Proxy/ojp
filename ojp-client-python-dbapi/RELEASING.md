@@ -23,17 +23,17 @@ top-level workflow, not in the reusable workflow.
    `release-python.yml` pending publisher first, then add the `release.yml`
    publisher to the project after its first successful upload.
 
-   | Registry | Owner | Repository | Workflow filename | Environment |
-   |---|---|---|---|
-   | PyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `pypi` |
-   | PyPI | `Open-J-Proxy` | `ojp` | `release.yml` | `pypi` |
-   | TestPyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `testpypi` |
+| Registry | Owner | Repository | Workflow filename | Environment |
+|---|---|---|---|
+| PyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `pypi` |
+| PyPI | `Open-J-Proxy` | `ojp` | `release.yml` | `pypi` |
+| TestPyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `testpypi` |
 
-   These are filenames, not workflow display names or paths. Add each publisher
-   separately. The `release.yml` publisher is only needed for the optional
-   main release integration. Do not register `python-release-build.yml`: it
-   builds only and has no OIDC permission. See the
-   [PyPI trusted publisher guide](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+These are filenames, not workflow display names or paths. Add each publisher
+separately. The `release.yml` publisher is only needed for the optional
+main release integration. Do not register `python-release-build.yml`: it
+builds only and has no OIDC permission. See the
+[PyPI trusted publisher guide](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
 ## Release
 

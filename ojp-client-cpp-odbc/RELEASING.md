@@ -18,7 +18,7 @@ OJP calls a feature release a *minor* version in
 [its version policy](../documents/VERSIONING.md). Patch versions are not
 eligible for ODBC archives.
 
-To publish ODBC with a Java/server release, select **Include ODBC release** in
+To publish ODBC with a Java/server release, select **Release ODBC to ojp-odbc-releases** in
 the main release workflow. It passes the exact version calculated for the Java
 artifacts. Select **Dry run** there to build and verify ODBC without publishing.
 The Java/server release completes first. If ODBC publishing then fails, rerun
@@ -26,12 +26,29 @@ The Java/server release completes first. If ODBC publishing then fails, rerun
 second time.
 
 To publish ODBC separately, run **Actions → Release ODBC → Run workflow** and
-provide the release version. Select **Dry run** to build and verify the
-archives without publishing. For example:
+select a branch. Leave the version blank to use the root POM version, removing
+only a trailing `-SNAPSHOT`; a committed stable version or qualifier is used
+as-is. Alternatively, provide a release version explicitly. Select **Dry
+run** to build and verify the archives without publishing. For example:
 
 ```bash
 gh workflow run release-odbc.yml -f version=2.0.0 -f dry_run=true
 ```
+
+For a standalone release with a blank version, only after the build,
+verification and publication succeed, the workflow advances Maven POMs to
+the next development SNAPSHOT and pushes a commit. On `main`, `X.Y.0` advances
+to `X.(Y+1).0-SNAPSHOT`; otherwise the patch advances, including on LTS
+branches. A committed prerelease uses its numeric base for this calculation.
+Explicit versions, dry runs and calls from another workflow never advance
+source versions. Patch releases remain ineligible for ODBC publication.
+
+The branch must still point at the commit that started the run. If it changes,
+or the version commit cannot be pushed, the published release remains in
+place and the workflow fails; reconcile the branch and advance the POMs
+manually. The push uses `RELEASE_TOKEN` when set, otherwise `GITHUB_TOKEN`;
+the chosen credential needs branch write access (and the repository's Actions
+default token permissions must allow writes when using the fallback).
 
 Only `rrobetti` can start the workflow. A standalone non-dry run requires
 approval through the `release` environment before the ODBC build starts.
@@ -39,6 +56,11 @@ For a combined release, the main workflow's approval also authorizes ODBC
 publication; there is no second approval after the archives are built.
 Dry runs do not require ODBC approval. A failed platform build, missing archive
 or mismatched version prevents publication.
+
+The standalone approval job is intentionally skipped for combined releases and
+dry runs. Build, verification and publishing use explicit dependency-result
+checks so this skip does not skip the rest of the release. Failed validation,
+failed builds or cancellation still block publication.
 
 The combined-release exception trusts the main release workflow to complete
 its protected `release` job before calling ODBC. Protect changes to that
@@ -65,8 +87,8 @@ The workflow needs a credential that can create releases and upload assets to
    the token value. Do not put the token in workflow inputs or commit it.
 
 The ODBC workflow uses this token only for the destination repository. Dry
-runs do not require it. The main release's existing `RELEASE_TOKEN` does not
-grant access to this separate repository and is not used for ODBC publishing.
+runs do not require it. The main release's existing `RELEASE_TOKEN` is not
+used for ODBC publishing, but can push the standalone next-version commit.
 
 ## What is published
 
@@ -136,4 +158,5 @@ Keep the extracted library at the registered path.
 If the destination release exists but an asset upload failed, rerun **Release
 ODBC** for the same version. The workflow verifies the complete archive set
 and replaces same-named assets on the existing release. This does not rerun
-the Maven or Docker release.
+the Maven or Docker release. Supply the version explicitly to avoid advancing
+the source version during a retry.

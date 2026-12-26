@@ -1,6 +1,8 @@
 package org.openjproxy.grpc.server;
 
 import com.openjproxy.grpc.StatementServiceGrpc;
+import io.grpc.Context;
+import io.grpc.Contexts;
 import io.grpc.ForwardingServerCall;
 import io.grpc.ForwardingServerCallListener;
 import io.grpc.Metadata;
@@ -9,8 +11,9 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.Status;
 import lombok.extern.slf4j.Slf4j;
-import org.openjproxy.grpc.TerminationRejection;
 
+import java.util.ArrayDeque;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -21,17 +24,36 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
 
     private static final String TERMINATE_SESSION = StatementServiceGrpc.getTerminateSessionMethod().getFullMethodName();
 
+    private static final Context.Key<DeferredTermination> DEFERRED_TERMINATION =
+            Context.key("ojp-deferred-termination");
+    private static final Status OVERLOADED = Status.RESOURCE_EXHAUSTED
+            .withDescription("Server overloaded: too many concurrent requests");
+    private static final long MAX_TERMINATION_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
+
     private final int maxConcurrentRequests;
     private final int maxNormalRequests;
+    private final int maxPendingTerminations;
+    private final ArrayDeque<DeferredTermination> pendingTerminations = new ArrayDeque<>();
     private int currentInFlightRequests;
     private int normalInFlightRequests;
+    private int reservedBacklogEntries;
 
     public ConcurrencyThrottleInterceptor(int maxConcurrentRequests) {
         this(maxConcurrentRequests, Integer.MAX_VALUE);
     }
 
     ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads) {
+        this(maxConcurrentRequests, executorThreads, 0);
+    }
+
+    static ConcurrencyThrottleInterceptor withTerminationBacklog(int maxConcurrentRequests, int executorThreads) {
+        int backlog = maxConcurrentRequests > 1 ? Math.min(maxConcurrentRequests, 64) : 0;
+        return new ConcurrencyThrottleInterceptor(maxConcurrentRequests, executorThreads, backlog);
+    }
+
+    private ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads, int maxPendingTerminations) {
         this.maxConcurrentRequests = maxConcurrentRequests;
+        this.maxPendingTerminations = maxPendingTerminations;
         int sharedCapacity = Math.min(maxConcurrentRequests, executorThreads);
         this.maxNormalRequests = sharedCapacity > 1 ? sharedCapacity - 1 : sharedCapacity;
     }
@@ -46,14 +68,13 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
         String methodName = call.getMethodDescriptor().getFullMethodName();
         boolean cleanup = TERMINATE_SESSION.equals(methodName);
         if (!tryAcquire(cleanup)) {
+            var pending = cleanup ? reserveBacklogEntry() : null;
+            if (pending != null) {
+                return deferCall(call, headers, next, pending);
+            }
             log.warn("Request rejected due to concurrency limit: method={}, inFlight={}, maxConcurrentRequests={}",
                     methodName, getCurrentInFlightRequests(), maxConcurrentRequests);
-            Metadata trailers = new Metadata();
-            if (cleanup) {
-                trailers.put(TerminationRejection.REASON, TerminationRejection.GLOBAL_RPC_LIMIT);
-            }
-            call.close(Status.RESOURCE_EXHAUSTED.withDescription("Server overloaded: too many concurrent requests"),
-                    trailers);
+            call.close(OVERLOADED, new Metadata());
             return new ServerCall.Listener<>() { };
         }
 
@@ -85,6 +106,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     private synchronized boolean tryAcquire(boolean cleanup) {
         // Normal calls can block on permits owned by sessions that only termination can release.
         if (currentInFlightRequests >= maxConcurrentRequests
+                || (cleanup && (!pendingTerminations.isEmpty() || !hasTerminationRoom()))
                 || (!cleanup && normalInFlightRequests >= maxNormalRequests)) {
             return false;
         }
@@ -101,6 +123,144 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
             if (!cleanup) {
                 normalInFlightRequests--;
             }
+            wakePendingTerminations();
+        }
+    }
+
+    static void runTermination(Runnable terminate) {
+        var pending = DEFERRED_TERMINATION.get();
+        if (pending == null) {
+            terminate.run();
+        } else {
+            pending.limiter.enqueueTermination(pending, Context.current().wrap(terminate));
+        }
+    }
+
+    private <ReqT, RespT> ServerCall.Listener<ReqT> deferCall(ServerCall<ReqT, RespT> call, Metadata headers,
+            ServerCallHandler<ReqT, RespT> next, DeferredTermination pending) {
+        var context = Context.current();
+        long expires = System.nanoTime() + MAX_TERMINATION_WAIT_NANOS;
+        var callClosed = new AtomicBoolean();
+        var trackingCall = new ForwardingServerCall.SimpleForwardingServerCall<>(call) {
+            @Override
+            public void close(Status status, Metadata trailers) {
+                if (callClosed.compareAndSet(false, true)) {
+                    discardBacklogEntry(pending);
+                    super.close(status, trailers);
+                }
+            }
+        };
+
+        Context.CancellationListener onCancel = ignored -> discardBacklogEntry(pending);
+        context.addListener(onCancel, Runnable::run);
+        try {
+            var listener = Contexts.interceptCall(context.withValue(DEFERRED_TERMINATION, pending),
+                    trackingCall, headers, next);
+            // A shared Platform Thread must stay available for the callbacks holding RPC slots.
+            Thread.startVirtualThread(context.wrap(() -> {
+                Runnable terminate = null;
+                try {
+                    terminate = awaitTerminationSlot(pending, expires);
+                    if (!context.isCancelled()) {
+                        if (terminate != null) {
+                            terminate.run();
+                        } else {
+                            trackingCall.close(OVERLOADED, new Metadata());
+                        }
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    if (!context.isCancelled()) {
+                        trackingCall.close(Status.CANCELLED, new Metadata());
+                    }
+                } finally {
+                    if (terminate != null) {
+                        releaseDeferredExecution();
+                    } else {
+                        discardBacklogEntry(pending);
+                    }
+                    context.removeListener(onCancel);
+                }
+            }));
+            return listener;
+        } catch (RuntimeException | Error failure) {
+            context.removeListener(onCancel);
+            discardBacklogEntry(pending);
+            throw failure;
+        }
+    }
+
+    private synchronized DeferredTermination reserveBacklogEntry() {
+        if (reservedBacklogEntries >= maxPendingTerminations) {
+            return null;
+        }
+        reservedBacklogEntries++;
+        return new DeferredTermination(this);
+    }
+
+    private synchronized void enqueueTermination(DeferredTermination pending, Runnable terminate) {
+        if (pending.reserved) {
+            pending.terminate = terminate;
+            pendingTerminations.addLast(pending);
+            wakePendingTerminations();
+        }
+    }
+
+    private synchronized Runnable awaitTerminationSlot(DeferredTermination pending, long expires)
+            throws InterruptedException {
+        while (pending.reserved) {
+            long remaining = expires - System.nanoTime();
+            if (remaining <= 0) {
+                discardBacklogEntry(pending);
+                return null;
+            }
+            // Only complete requests compete in FIFO order. Drain the overflow through the reserved slot.
+            if (pendingTerminations.peekFirst() == pending && currentInFlightRequests == normalInFlightRequests
+                    && hasTerminationRoom()) {
+                currentInFlightRequests++;
+                discardBacklogEntry(pending);
+                return pending.terminate;
+            }
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        }
+        return null;
+    }
+
+    private synchronized void discardBacklogEntry(DeferredTermination pending) {
+        if (pending.reserved) {
+            pending.reserved = false;
+            reservedBacklogEntries--;
+            pendingTerminations.remove(pending);
+            notifyAll();
+        }
+    }
+
+    private synchronized void releaseDeferredExecution() {
+        currentInFlightRequests--;
+        wakePendingTerminations();
+    }
+
+    private boolean hasTerminationRoom() {
+        // Keep at least one execution slot available to ordinary calls when the limit permits it.
+        int maxActiveTerminations = maxPendingTerminations == 0 ? maxConcurrentRequests
+                : Math.max(1, maxConcurrentRequests - 1);
+        return currentInFlightRequests < maxConcurrentRequests
+                && currentInFlightRequests - normalInFlightRequests < maxActiveTerminations;
+    }
+
+    private synchronized void wakePendingTerminations() {
+        if (!pendingTerminations.isEmpty()) {
+            notifyAll();
+        }
+    }
+
+    private static final class DeferredTermination {
+        final ConcurrencyThrottleInterceptor limiter;
+        boolean reserved = true;
+        Runnable terminate;
+
+        DeferredTermination(ConcurrencyThrottleInterceptor limiter) {
+            this.limiter = limiter;
         }
     }
 

@@ -23,6 +23,7 @@ the manual steps still required when the automated workflow cannot be used.
 3. [Automated Release (GitHub Workflow)](#automated-release-github-workflow)
    - [How to Trigger](#how-to-trigger)
    - [What the Workflow Does](#what-the-workflow-does)
+   - [How Automated Deployments Work](#how-automated-deployments-work)
    - [Version Scheme](#version-scheme)
    - [Dry Run Mode](#dry-run-mode)
 4. [Manual Release Process](#manual-release-process)
@@ -56,13 +57,22 @@ OJP uses a **single-repo multi-module Maven build** containing the following pub
 
 The release workflow lives at `.github/workflows/release.yml`.
 
+Approve the `release` environment once as `rrobetti`. Selected Maven Central
+and Docker releases publish in that approved job; selected ODBC and Node child
+workflows run only after it succeeds and do not request another review. Standalone ODBC and Node
+releases retain their own approval gates. Integrated Node releases use the
+unprotected `release-publish` environment for npm OIDC; configure it and update
+both packages' main-release trusted publishers as described in
+[Releasing the Node client](../../ojp-node-driver/RELEASING.md#one-time-registry-setup).
+
 ODBC releases use the same version as the server and JDBC driver and are
 published to the separate
 [ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).
 Under the [versioning policy](../VERSIONING.md), major and feature releases
 have a zero patch number (for example `2.0.0` and `1.2.0`); patch releases such
-as `1.2.1` are bug-fix releases and are not eligible. Select **Include ODBC
-release** to call the separate ODBC workflow with the Java release version. See
+as `1.2.1` are bug-fix releases and are not eligible. Select **Release ODBC to
+ojp-odbc-releases** to call the separate ODBC workflow with the Java release
+version. See
 [Releasing ODBC](../../ojp-client-cpp-odbc/RELEASING.md) for authorization,
 credential setup, platforms, verification and installation details.
 
@@ -93,7 +103,7 @@ versions cannot be overwritten; the corrected main artifact requires a new relea
 
 ## Prerequisites & One-Time Setup
 
-All of the following need to be configured once, before the first automated release.
+Configure the credentials for each selected destination before its first automated release.
 
 ### 1. Sonatype Central Account
 
@@ -214,25 +224,30 @@ release workflow cannot directly push the version-bump commit to `main` using
 
 1. On GitHub, go to **Actions → Release to Maven Central & Docker Hub**.
 2. Click **Run workflow** (top-right of the workflow list).
-3. Leave **Dry run** unchecked for a real release, or check it for a test run.
-4. Click **Run workflow** to start.
+3. Check the destinations to publish: **Release JDBC to Maven Central**,
+   **Release images to Docker Hub**, **Release ODBC to ojp-odbc-releases**,
+   and/or **Release OJP node client to NPM**. All are unchecked by default.
+4. Leave **Dry run** unchecked for a real release, or check it for a test run.
+5. Click **Run workflow** to start.
 
-That's it — one click.
+Even with all destinations unchecked, a non-dry run creates a GitHub Release
+and tag and, without a version override, advances development versions.
+The Maven Central option publishes all Maven modules, including the JDBC driver
+and server. API callers must use `release_maven_central: true`; the old
+`skip_maven_central` input is no longer supported.
 
 ### What the Workflow Does
 
 ```
 checkout → configure Git identity → real branch/tag push preflight
-  → validate secrets and Docker credentials → set up Java
+  → validate selected destinations' secrets and Docker credentials → set up Java
   → compute versions → set release version in all poms
   → build JARs → download JDBC drivers → build Docker image locally
   → smoke-test both executable JARs and the Docker image
-  → deploy to Maven Central (-Prelease) → push the tested Docker image
-  → update docs to new release version
-  → commit release pom changes → create annotated Git tag on the release commit
-  → bump to next SNAPSHOT → commit next-dev version
-  → atomically push to the current branch + push tag
-  → create GitHub Release with auto-generated release notes
+  → deploy to Maven Central and/or push the tested Docker image if selected
+  → create and push the release tag → create GitHub Release
+  → publish selected Node and ODBC releases
+  → for an automatic release only, commit and push the next development versions
 ```
 
 Detailed steps in the workflow file: `.github/workflows/release.yml`.
@@ -256,21 +271,59 @@ this check and do not modify remote Git refs.
 
 The token needs permission to create and delete the temporary tag as well as
 push to the release branch. A temporary tag cannot prove access to every
-version-specific tag rule, and permissions can change during a run. The final
-branch/tag push is also atomic, so a rejected release tag cannot leave only the
-version-bump commits pushed.
+version-specific tag rule, and permissions can change during a run. The release
+tag is pushed before the development-version commit. If the branch changes
+during publication, the final update fails rather than overwriting those changes.
 
 All Maven commands in the release job use the committed Maven Wrapper (`./mvnw`),
 pinned to Maven 3.9.16, with Java 25. If Central deployment fails, the workflow
 prints the Maven version and lists `target/central-publishing/central-bundle.zip`
 when present. Check for versioned POMs and stray artifact-level metadata in that list.
 
+### How Automated Deployments Work
+
+An automated release is a small sequence of safe steps:
+
+1. The workflow checks that Git writes are allowed and chooses the release version.
+2. It builds and tests the code, creates the versioned artifacts, and publishes
+   Maven Central, Docker Hub, npm, and/or ODBC only after the earlier checks pass.
+3. It creates the release tag and GitHub Release.
+4. Only after every selected deployment has succeeded, it advances the committed
+   development version and pushes that update.
+
+When no release version is supplied, the workflow removes a trailing
+`-SNAPSHOT` from the committed version. The version is then released normally,
+and the next development version is committed only after success. A supplied
+release version is temporary: it is used only for the artifacts and Git tag,
+without changing or advancing source versions.
+
+The release tag also protects the source tree. Automatic releases tag the
+tested release source. Manual version overrides tag the original source tree,
+so a temporary version never becomes a committed source change. Before the
+final development-version update, the workflow checks that the release branch
+has not moved. If it moved or a later deployment failed, published artifacts
+and tags are not removed or rewritten; a maintainer must review and reconcile
+the remaining state manually.
+
+**Every new automated deployment must follow these rules:**
+
+- Validate and build it before publication.
+- Publish it only after the complete release has been authorized and all
+  required earlier gates pass.
+- Treat release versions and package versions as immutable.
+- Advance source or package development versions only after the deployment
+  succeeds.
+- Check that the release branch still points to the original release commit
+  before committing development-version changes.
+- Fail safely instead of rewriting published artifacts, tags, or source history.
+
 #### Git tagging strategy
 
-The tag (`v<release-version>`) is created on the commit that contains the
-release version in the poms *before* the next-development-version bump commit.
-This means the tag always points to the exact source that was built and
-published — a clean snapshot with no `-SNAPSHOT` suffix anywhere.
+For an automatic release, the tag (`v<release-version>`) points to the release
+source, including the release POM version. For a manual version override, it
+points to the original source tree: the overridden POM version exists only in
+the published artifacts, not in Git. The tag is created before the next
+development commit.
 
 #### Auto-generated release notes
 
@@ -281,18 +334,25 @@ previous release tag. No manual editing of release notes is required.
 
 Pull requests are grouped into labelled sections (New Features, Bug Fixes,
 etc.) as defined in `.github/release.yml`. To get a PR into the right section,
-apply the appropriate label before merging it. A fixed **Artifacts** footer
-(Maven Central and Docker Hub links) is always appended by the workflow.
+apply the appropriate label before merging it. An **Artifacts** footer links
+to Maven Central and/or Docker Hub only when those destinations were selected.
 
 ### Version Scheme
 
-From `1.0.0` onwards, release versions are plain semver with no suffix:
+Leave the version input blank to release the committed version (removing a
+trailing `-SNAPSHOT` if present). The next development version is committed
+only after the GitHub release and every selected publication succeed. Supplying
+any manual version, stable or pre-release, never commits that version or bumps
+development versions. Dry runs never push changes.
 
 | Branch | Current (SNAPSHOT) | `release_version` input | Released as | Next dev |
 |---|---|---|---|---|
 | `main` | `1.0.0-SNAPSHOT` | _(none)_ | `1.0.0` | `1.1.0-SNAPSHOT` ¹ |
 | `main` | `1.1.0-SNAPSHOT` | _(none)_ | `1.1.0` | `1.2.0-SNAPSHOT` ¹ |
 | `main` | `1.1.1-SNAPSHOT` | _(none)_ | `1.1.1` | `1.1.2-SNAPSHOT` |
+| `main` | `1.2.0` | _(none)_ | `1.2.0` | `1.3.0-SNAPSHOT` |
+| `main` | `1.2.0-M2` | _(none)_ | `1.2.0-M2` | `1.3.0-SNAPSHOT` |
+| `main` | `1.2.0-SNAPSHOT` | `2.0.0` | `2.0.0` | _(unchanged)_ |
 | `lts/1.0` | `1.0.1-SNAPSHOT` | _(none)_ | `1.0.1` ³ | `1.0.2-SNAPSHOT` |
 | `lts/1.0` | `1.0.8-SNAPSHOT` | _(none)_ | `1.0.8` ³ | `1.0.9-SNAPSHOT` |
 | `main` | `1.0.0-SNAPSHOT` | `1.0.0-RC1` | `1.0.0-RC1` ² | _(unchanged)_ |
@@ -304,11 +364,8 @@ From `1.0.0` onwards, release versions are plain semver with no suffix:
 > because new backwards-compatible features belong in the next minor version.
 > The `lts/X.Y` branch owns `X.Y.z` patch maintenance.
 >
-> ² **Pre-release versions** (`X.Y.Z-<qualifier>` where qualifier starts with a letter, e.g. `RC1`,
-> `RC2`, `SNAPSHOT1`, `alpha1`): published as-is without version bump. The pom stays at the
-> current SNAPSHOT version. The Docker image is not tagged as `latest`.
-> The GitHub Release is created as a pre-release. After validation, trigger the workflow again
-> with no override to publish the final GA version.
+> ² Qualified releases are published as pre-releases and do not move Docker
+> `latest`. Manual overrides leave the committed version unchanged.
 >
 > ³ **LTS releases** (from an `lts/X.Y` branch): the Docker image is **not** tagged as `latest`
 > and the GitHub Release is **not** marked as "Latest". Both markers track the newest line
@@ -327,6 +384,12 @@ This updates:
 - Every module's `<version>` tag
 - Every module's `<parent><version>` tag
 - Every inter-module dependency `<version>` tag whose value matched the old version
+
+If publication succeeds but a later selected release or the final branch push
+fails, published artifacts and tags remain, but the development version is not
+bumped. Resolve the failure, then advance the relevant versions manually after
+verifying every requested publication; immutable artifacts may prevent rerunning
+the full release unchanged.
 
 ### Dry Run Mode
 
@@ -557,7 +620,7 @@ that enables all three publishing requirements:
 
   The image does not declare `EXPOSE` — port mapping is the operator's responsibility via `-p`. The server defaults to port `1059` (gRPC) and `9159` (Prometheus) as defined in `ServerConfiguration`; override at runtime with `-e OJP_SERVER_PORT=<port>` and `-e OJP_PROMETHEUS_PORT=<port>`, with a matching `-p` on the `docker run` command.
 
-Both are published as part of the same release workflow run.
+Either or both can be published in the same release workflow run when selected.
 
 ---
 
@@ -565,8 +628,8 @@ Both are published as part of the same release workflow run.
 
 After the workflow completes:
 
-- [ ] Confirm Maven Central publication: <https://central.sonatype.com/search?q=org.openjproxy>
-- [ ] Verify the Docker image: `docker pull rrobetti/ojp:<version>`
+- [ ] If selected, confirm Maven Central publication: <https://central.sonatype.com/search?q=org.openjproxy>
+- [ ] If selected, verify the Docker image: `docker pull rrobetti/ojp:<version>`
 - [ ] Check the GitHub Release page for the new tag and release notes
 - [ ] Verify `main` branch now shows the next `SNAPSHOT` version
 - [ ] Update the website / documentation to reference the new version

@@ -1,0 +1,219 @@
+name: Maven build reliability
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maven-reliability
+  cancel-in-progress: false
+
+env:
+  TZ: UTC
+  LANG: C.UTF-8
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  seed:
+    name: Prepare third-party Maven cache
+    if: github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    env:
+      EXPERIMENT: seed
+    steps:
+      - &start-evidence
+        name: Record hosted job start
+        run: echo "EXPERIMENT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Seed dependencies from Maven Central
+        run: |
+          python3 scripts/verify-maven-reliability.py seed
+          tar -czf "$RUNNER_TEMP/maven-seed.tar.gz" -C "$RUNNER_TEMP/maven" repository
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: maven-reliability-seed
+          path: ${{ runner.temp }}/maven-seed.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - &record-setup-failure
+        name: Record failure before the experiment started
+        if: always()
+        run: |
+          python3 - <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+          import time
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "evidence" / "result.json"
+          if not path.exists():
+              path.parent.mkdir(exist_ok=True)
+              started = float(os.environ.get("EXPERIMENT_STARTED", time.time()))
+              result = {
+                  "experiment": os.environ["EXPERIMENT"],
+                  "sha": os.environ["GITHUB_SHA"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+                  "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                  "first_attempt_success": False,
+                  "elapsed_seconds": round(time.time() - started, 2),
+                  "failure_category": "checkout, setup or artifact input",
+                  "environment": {key: os.getenv(key) for key in (
+                      "ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH", "JAVA_HOME",
+                  )},
+              }
+              path.write_text(json.dumps(result, indent=2) + "\n")
+          PYCODE
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: maven-evidence-seed
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+
+  build:
+    name: ${{ matrix.scenario }} / ${{ matrix.scope }}
+    needs: seed
+    if: ${{ !cancelled() && github.run_attempt == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: [cold, warm]
+        scope: [reactor-25, starter-17, jdbc-11, jdbc-17, jdbc-21, jdbc-25]
+        include:
+          - {scope: reactor-25, java: 25}
+          - {scope: starter-17, java: 17}
+          - {scope: jdbc-11, java: 11}
+          - {scope: jdbc-17, java: 17}
+          - {scope: jdbc-21, java: 21}
+          - {scope: jdbc-25, java: 25}
+    env:
+      EXPERIMENT: ${{ matrix.scenario }}-${{ matrix.scope }}
+    steps:
+      - *start-evidence
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Download this dispatch's dependency-only cache
+        if: matrix.scenario == 'warm'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: maven-reliability-seed
+          path: ${{ runner.temp }}
+      - name: Populate private Maven repository
+        if: matrix.scenario == 'warm'
+        run: |
+          mkdir "$RUNNER_TEMP/maven"
+          tar -xzf "$RUNNER_TEMP/maven-seed.tar.gz" -C "$RUNNER_TEMP/maven"
+      - name: Run the first and only experiment
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          SCOPE: ${{ matrix.scope }}
+        run: python3 scripts/verify-maven-reliability.py "$SCENARIO" "$SCOPE"
+      - name: Publish JDBC build for consumers
+        if: startsWith(matrix.scope, 'jdbc-') && matrix.scenario == 'cold'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: maven-shared-${{ matrix.scenario }}-${{ matrix.scope }}
+          path: ${{ runner.temp }}/ojp-jdbc-build.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - *record-setup-failure
+      - name: Preserve experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: maven-evidence-${{ matrix.scenario }}-${{ matrix.scope }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+
+  consume:
+    name: Consume shared JDBC build / JDK ${{ matrix.java }}
+    needs: build
+    if: ${{ !cancelled() && github.run_attempt == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        java: [11, 17, 21, 25]
+    env:
+      EXPERIMENT: consume-jdbc-${{ matrix.java }}
+    steps:
+      - *start-evidence
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Verify clean consumer checkout
+        run: python3 scripts/verify-maven-reliability.py check-consumer
+      - name: Restore producer archive
+        uses: ./.github/actions/restore-jdbc-build
+        with:
+          java-version: ${{ matrix.java }}
+          artifact-name: maven-shared-cold-jdbc-${{ matrix.java }}
+      - name: Execute tests from the restored build
+        env:
+          SCOPE: jdbc-${{ matrix.java }}
+        run: python3 scripts/verify-maven-reliability.py consume "$SCOPE"
+      - *record-setup-failure
+      - name: Preserve consumer evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: maven-evidence-consume-jdbc-${{ matrix.java }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+
+  report:
+    name: Maven reliability report
+    needs: [seed, build, consume]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        continue-on-error: true
+        with:
+          pattern: maven-evidence-*
+          path: ${{ runner.temp }}/all-evidence
+      - name: Report every expected experiment
+        env:
+          EXPERIMENT_JOBS: ${{ needs.seed.result }}/${{ needs.build.result }}/${{ needs.consume.result }}
+        run: python3 scripts/verify-maven-reliability.py report
+      - name: Preserve consolidated report
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: maven-reliability-report-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/maven-reliability-report.md
+          if-no-files-found: error
+          retention-days: 14

@@ -11,9 +11,9 @@ name: Dart H2 L1 Integration
 
 on:
   push:
-    branches: [ main, 'lts/**' ]
+    branches: [ main, 'lts/**', 'feature/[0-9]+.0.0-breaking-changes' ]
   pull_request:
-    branches: [ main, 'lts/**' ]
+    branches: [ main, 'lts/**', 'feature/[0-9]+.0.0-breaking-changes' ]
   workflow_dispatch:
     inputs:
       full_suite:

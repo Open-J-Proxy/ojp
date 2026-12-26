@@ -13,7 +13,6 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openjproxy.constants.CommonConstants;
 import org.openjproxy.grpc.ProtoConverter;
-import org.openjproxy.grpc.client.MultinodeStatementService;
 import org.openjproxy.grpc.client.StatementService;
 
 import java.sql.SQLClientInfoException;
@@ -53,13 +52,13 @@ public class Connection implements java.sql.Connection {
     private static final ConcurrentHashMap<String, ClientThrottleManager> THROTTLE_MANAGERS = new ConcurrentHashMap<>();
 
     @Getter
-    private volatile SessionInfo session;
+    private SessionInfo session;
     private final StatementService statementService;
     @Getter
     private final DbName dbName;
     private boolean autoCommit = true;
     private boolean readOnly = false;
-    private volatile boolean closed;
+    private boolean closed;
     private final boolean closeSynchronously;
     private final ClientThrottleMode throttleMode;
 
@@ -85,15 +84,7 @@ public class Connection implements java.sql.Connection {
         updateThrottleLimits(session);
     }
 
-    public synchronized void setSession(SessionInfo session) {
-        if (closed) {
-            return;
-        }
-        if (session != null && this.session != null && !session.getSessionUUID().isEmpty()
-                && session.getSessionUUID().equals(this.session.getSessionUUID())
-                && !session.getOwnerIncarnationId().equals(this.session.getOwnerIncarnationId())) {
-            session = session.toBuilder().setOwnerIncarnationId(this.session.getOwnerIncarnationId()).build();
-        }
+    public void setSession(SessionInfo session) {
         this.session = session;
         updateThrottleLimits(session);
     }
@@ -201,7 +192,7 @@ public class Connection implements java.sql.Connection {
             this.callProxy(CallType.CALL_SET, "AutoCommit", Void.class, Arrays.asList(autoCommit));
             //If switching autocommit off, start a new transaction
         } else if (this.autoCommit && !autoCommit) {
-            setSession(this.statementService.startTransaction(this.session));
+            this.session = this.statementService.startTransaction(this.session);
         }
         this.autoCommit = autoCommit;
     }
@@ -220,7 +211,7 @@ public class Connection implements java.sql.Connection {
         checkValid();
         checkValid();
         if (!this.autoCommit) {
-            setSession(this.statementService.commitTransaction(this.session));
+            this.session = this.statementService.commitTransaction(this.session);
         }
     }
 
@@ -230,7 +221,7 @@ public class Connection implements java.sql.Connection {
         checkValid();
         checkValid();
         if (!this.autoCommit) {
-            setSession(this.statementService.rollbackTransaction(this.session));
+            this.session = this.statementService.rollbackTransaction(this.session);
         }
     }
 
@@ -244,43 +235,31 @@ public class Connection implements java.sql.Connection {
     @Override
     public void close() throws SQLException {
         log.debug("close called");
-        SessionInfo sessionToTerminate;
-        synchronized (this) {
-            if (closed) {
-                return;
+        // Always call terminateSession to ensure server-side resources are released
+        // This is critical for multinode scenarios where connect() may have been called on multiple servers
+        if (this.session != null) {
+            // Capture before nulling to ensure async termination uses the original session reference.
+            SessionInfo sessionToTerminate = this.session;
+            if (this.closeSynchronously) {
+                this.statementService.terminateSession(sessionToTerminate);
+            } else {
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        this.statementService.terminateSession(sessionToTerminate);
+                    } catch (SQLException e) {
+                        log.warn("Async terminateSession failed for session {}", sessionToTerminate.getSessionUUID(), e);
+                    }
+                }, ASYNC_CLOSE_EXECUTOR);
             }
-            sessionToTerminate = session;
-            closed = true;
-            session = null;
+            this.session = null;
         }
-        if (sessionToTerminate == null) {
-            return;
-        }
-        if (closeSynchronously) {
-            statementService.terminateSession(sessionToTerminate);
-            return;
-        }
-        CompletableFuture.runAsync(() -> {
-            try {
-                if (statementService instanceof MultinodeStatementService) {
-                    ((MultinodeStatementService) statementService).terminateSession(sessionToTerminate, false);
-                } else {
-                    statementService.terminateSession(sessionToTerminate);
-                }
-            } catch (SQLException e) {
-                log.warn("Async terminateSession failed for session {}", sessionToTerminate.getSessionUUID(), e);
-            }
-        }, ASYNC_CLOSE_EXECUTOR);
+        this.closed = true;
     }
 
     @Override
     public boolean isClosed() throws SQLException {
         log.debug("isClosed called");
-        return isSessionDetached();
-    }
-
-    final boolean isSessionDetached() {
-        return closed;
+        return this.closed;
     }
 
     @Override
@@ -689,7 +668,6 @@ public class Connection implements java.sql.Connection {
 
     private <T> T callProxy(CallType callType, String targetName, Class returnType, List<Object> params) throws SQLException {
         log.debug("callProxy: {}, {}, {}, <params>", callType, targetName, returnType);
-        checkValid();
         CallResourceRequest.Builder reqBuilder = this.newCallBuilder();
         reqBuilder.setTarget(
                 TargetCall.newBuilder()
@@ -699,6 +677,7 @@ public class Connection implements java.sql.Connection {
                         .build()
         );
         CallResourceResponse response = this.statementService.callResource(reqBuilder.build());
+        this.session = response.getSession();
         this.setSession(response.getSession());
         if (Void.class.equals(returnType)) {
             return null;

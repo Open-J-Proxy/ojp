@@ -536,18 +536,43 @@ Use the module READMEs linked below for installation, supported types, CRUD exam
 
 ### Native client maturity
 
-Implementation, an integration suite existing, and that suite passing CI are different claims. This snapshot follows each module README; the [level specification](../multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) defines the common scale. No broader database coverage is established for the six native clients.
+Implementation, an integration suite existing, and that suite passing CI are different claims. This snapshot follows each module README; the [level specification](../multi-language-client-spec/CLIENT_IMPLEMENTATION_LEVELS.md) defines the common scale. Database coverage differs significantly between clients.
 
 | Client | Current implementation | Reported evidence and important boundaries |
 |---|---|---|
 | [Java JDBC](../../ojp-jdbc-driver/README.md) | Reference JDBC driver; broad types, transactions, LOBs, multinode, and XA | Coverage targets: H2 L9; PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, and DB2 L10; CockroachDB L8 (no XA). mTLS integration tests cover trusted, missing, and untrusted client certificates; see the [JDBC coverage matrix](../../ojp-jdbc-driver/README.md#jdbc-coverage-targets-by-database) for details and certification scope. |
+| [Node.js/TypeScript](../../ojp-node-driver/README.md) | Direct gRPC contract client with `OjpClient`, transactions, XA support, LOBs, endpoint routing, and failover | DB2, MariaDB, MySQL, Oracle, PostgreSQL, and SQL Server reach L10; H2 reaches L9 and CockroachDB reaches L8 (no XA). Node has no standard XA API, so callers explicitly create Xids and drive XA branch operations. Session and routing metadata remain internal. |
 | [.NET ADO.NET](../../ojp-client-dotnet-ado-net/README.md) | L1: `OjpConnection`, commands, positional parameters, buffered forward-only reader | H2 opt-in suite exists; not yet CI-confirmed. One endpoint; no transactions, pagination, LOBs, or metadata discovery. |
-| [Python DB-API 2.0](../../ojp-client-python-dbapi/README.rst) | H2 L1; qmark parameters, buffered results, DB-API exceptions, basic manual transactions | H2 integration coverage includes transaction visibility and complete multi-block results. Basic transactions/scalar metadata do not establish L4. No failover, savepoints, or LOB hydration. |
+| [Python DB-API 2.0](../../ojp-client-python-dbapi/README.rst) | Synchronous DB-API 2.0 client with qmark parameters, streaming/buffered results, transactions, savepoints, LOBs, XA, routing, and failover | PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, and DB2 reach L10 with mTLS; H2 reaches L9 and CockroachDB reaches L8 (no XA). The import is `ojp`, and application-side connection pools must remain disabled. |
 | [Go `database/sql`](../../ojp-client-go-database-sql/README.md) | L1 public registered `ojp` driver; positional parameters and basic `BeginTx`/commit/rollback | H2 L1 suite passes locally; CI confirmation pending. One endpoint; non-default isolation/read-only transaction options are rejected. |
 | [PHP PDO-compatible](../../ojp-client-php-pdo/README.md) | L1 through userland `OjpPDO`, not a native PDO driver | H2 L1 suite passes in CI. Instantiate `OjpPDO`, not `new PDO('ojp:...')`. Buffered results; no transactions, named parameters, or LOBs. |
 | [Ruby DBI](../../ojp-client-ruby-dbi/README.md) | L1 DBI driver, positional parameters, basic CRUD | H2 L1 coverage is reported; CI confirmation pending. No Active Record adapter, transactions, pagination, or multinode failover. |
 | [Dart Drift](../../ojp-client-dart-drift/README.md) | L1 public connection and `OjpDriftExecutor` | H2 L1 integration coverage reported. Transactions throw `UnsupportedError`; `runInsert` returns `0`, not a generated ID. Initial query stream only; no cursor pagination. Backend SQL must not assume SQLite compatibility. |
-| [C++ ANSI ODBC](../../ojp-client-cpp-odbc/README.md) | H2 through L9; PostgreSQL, SQL Server, MariaDB and MySQL through L10 | Combined operational/XA L10 suites require mTLS on both endpoints and verify trusted, missing and untrusted client certificates. Plaintext remains the default outside these suites; enable `OJP.CLIENT.TLS.*` explicitly. Other databases not established. ODBC wrapper compatibility is a separate, unvalidated question. |
+| [C++ ANSI ODBC](../../ojp-client-cpp-odbc/README.md) | H2 through L9; PostgreSQL, SQL Server, MariaDB, MySQL, Oracle, and DB2 through L10; CockroachDB through L8 | Combined operational/XA L10 suites require mTLS on both endpoints and verify trusted, missing and untrusted client certificates. Plaintext remains the default outside these suites; enable `OJP.CLIENT.TLS.*` explicitly. ODBC wrapper compatibility is a separate, unvalidated question. |
+
+### Node.js: the native gRPC driver
+
+Install the package and use `withOjpClient` for a scoped connection and session:
+
+```bash
+npm install @openjproxy/node-driver
+```
+
+```typescript
+import { withOjpClient } from '@openjproxy/node-driver';
+
+const result = await withOjpClient(
+  'jdbc:ojp[localhost:1059]_h2:mem:ebook;DB_CLOSE_DELAY=-1',
+  async (db) => db.executeQuery('SELECT 1 AS id', []),
+  {
+    user: process.env.DB_USER ?? 'sa',
+    password: process.env.DB_PASSWORD ?? '',
+  },
+);
+console.log(result.rows);
+```
+
+The helper creates and closes a logical session, while the OJP server owns the real database pool. Pass a comma-separated endpoint list or an OJP URL with multiple servers for multinode routing and failover. `withTransaction` manages a local transaction, and `withXAConnection` scopes XA cleanup; `Xid` values and the XA branch lifecycle remain explicit because Node.js has no standard XA API.
 
 ### .NET: a native ADO.NET connection
 
@@ -952,7 +977,7 @@ You now have OJP up and running! You've successfully installed OJP Server using 
 
 The key takeaways are straightforward. OJP requires only one change to your existing code: the JDBC URL format. Remember to disable application-level connection pooling to avoid resource waste. You can run OJP Server via Docker for the easiest setup, or use the standalone JAR when needed. Best of all, the driver is a standard JDBC implementation, so there's no special API to learn.
 
-Non-Java applications can evaluate the native .NET, Python, Go, PHP, Ruby, and Dart L1 APIs, or the more advanced C++ ANSI ODBC driver. Choose using each client's individual test evidence and limitations, not assumed JDBC parity. Standard ODBC wrappers and FireDAC remain experimental, unverified integration paths.
+Non-Java applications can evaluate native Node.js, .NET, Python, Go, PHP, Ruby, and Dart APIs, or the C++ ANSI ODBC driver. Their coverage and maturity differ: the Node.js and Python clients cover the broadest native database behavior, while some native clients remain L1 implementations. Choose using each client's individual test evidence and limitations, not assumed JDBC parity. Standard ODBC wrappers and FireDAC remain experimental, unverified integration paths.
 
 In the next chapter, we'll explore Kubernetes deployment with Helm charts for cloud-native environments.
 

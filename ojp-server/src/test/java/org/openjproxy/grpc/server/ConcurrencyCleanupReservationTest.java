@@ -11,12 +11,18 @@ import io.grpc.Status;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -74,6 +80,45 @@ class ConcurrencyCleanupReservationTest {
                 }));
         assertEquals(3, interceptor.getCurrentInFlightRequests());
         accepted.forEach(ServerCall.Listener::onCancel);
+        assertEquals(0, interceptor.getCurrentInFlightRequests());
+    }
+
+    @Test
+    void shouldBoundAndExpireBacklogEntriesBeforeReadingUnaryMessages() throws Exception {
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(2, 2);
+        var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
+        var handlerCalls = new AtomicInteger();
+        ServerCallHandler<SessionInfo, SessionTerminationStatus> accept = (call, headers) -> {
+            handlerCalls.incrementAndGet();
+            return new ServerCall.Listener<>() { };
+        };
+        var normal = interceptor.interceptCall(call(normalMethod()), new Metadata(), accept);
+        var reservedCleanup = interceptor.interceptCall(call(cleanup), new Metadata(), accept);
+
+        var incomplete = call(cleanup);
+        var otherIncomplete = call(cleanup);
+        var expired = new CountDownLatch(2);
+        for (var pending : List.of(incomplete, otherIncomplete)) {
+            doAnswer(invocation -> {
+                expired.countDown();
+                return null;
+            }).when(pending).close(any(Status.class), any(Metadata.class));
+            interceptor.interceptCall(pending, new Metadata(), accept);
+        }
+
+        var excess = call(cleanup);
+        interceptor.interceptCall(excess, new Metadata(), accept);
+        assertRejected(excess);
+        assertEquals(4, handlerCalls.get());
+        assertEquals(2, interceptor.getCurrentInFlightRequests());
+
+        assertTrue(expired.await(3, TimeUnit.SECONDS), "incomplete termination did not expire");
+        assertRejected(incomplete);
+        assertRejected(otherIncomplete);
+        normal.onCancel();
+        reservedCleanup.onCancel();
+        interceptor.interceptCall(call(cleanup), new Metadata(), accept).onCancel();
+        assertEquals(5, handlerCalls.get());
         assertEquals(0, interceptor.getCurrentInFlightRequests());
     }
 

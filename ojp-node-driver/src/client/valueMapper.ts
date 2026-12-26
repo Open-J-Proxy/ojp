@@ -83,7 +83,7 @@ const JAVA_SQL_TYPES_NULL = 0;
  * variant such as `'TEMPORAL_TYPE_OFFSET_DATE_TIME'` (e.g. SQL Server's DATETIMEOFFSET);
  * it defaults to `'TEMPORAL_TYPE_TIMESTAMP'` when omitted.
  *
- * Used by dialect shims (e.g. `@ojp/typeorm-driver`'s SQL Server adapter) that receive
+ * Used by dialect shims (e.g. `@openjproxy/node-typeorm-adapter`'s SQL Server adapter) that receive
  * their own explicit type information from the ORM (e.g. `mssql.Decimal(p, s)`,
  * `mssql.BigInt`, `mssql.DateTimeOffset`) and want to forward it faithfully instead of
  * relying on inference from the raw JS value.

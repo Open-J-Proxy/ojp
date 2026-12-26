@@ -1,0 +1,198 @@
+name: Release Node client
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Override both npm versions without committing, or leave blank to release and advance each package
+        type: string
+        required: false
+      dry_run:
+        description: Build and verify packages without publishing
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: false
+      dry_run:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-client-release
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize Node release
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.caller.outputs.environment }}
+    steps:
+      - name: Restrict releases to the release owner and supported branches
+        env:
+          ACTOR: ${{ github.actor }}
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$ACTOR" != "rrobetti" || ( "$REF" != "refs/heads/main" && "$REF" != refs/heads/lts/* ) ]]; then
+            echo "::error::Node releases must be run by the release owner from main or an lts branch."
+            exit 1
+          fi
+      - name: Identify main release workflow
+        id: caller
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_WORKFLOW_REF" == "Open-J-Proxy/ojp/.github/workflows/release.yml@$GITHUB_REF" ]]; then
+            echo "environment=release-publish" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=release" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build and test npm packages
+    needs: authorize
+    runs-on: ubuntu-latest
+    # The main release already passed review; keep an environment for npm OIDC.
+    environment: ${{ needs.authorize.outputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify contract and build driver
+        run: |
+          set -euo pipefail
+          bash ojp-grpc-contract/scripts/verify-hash.sh
+          cd ojp-node-driver
+          npm ci
+          npm test -- --runInBand
+          npm run build
+          node --test scripts/prepare-release.test.js
+      - name: Pack and install the release artifacts
+        env:
+          NODE_RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          node ojp-node-driver/scripts/prepare-release.js "$RUNNER_TEMP/node-staging" "$NODE_RELEASE_VERSION"
+          mkdir "$RUNNER_TEMP/node-artifacts" "$RUNNER_TEMP/node-consumer"
+          npm pack "$RUNNER_TEMP/node-staging/contract" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"
+          npm pack "$RUNNER_TEMP/node-staging/driver" --ignore-scripts --pack-destination "$RUNNER_TEMP/node-artifacts"
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
+          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-node-driver-*.tgz' -print)
+          test -f "$contract" && test -f "$driver"
+          cd "$RUNNER_TEMP/node-consumer"
+          npm install --ignore-scripts --no-save "$contract" "$driver"
+          node -e "require('@openjproxy/node-driver'); require.resolve('@openjproxy/grpc-contract/proto/StatementService.proto')"
+      - name: Build and start OJP server
+        run: |
+          set -euo pipefail
+          ./mvnw -q -pl ojp-server -am install -DskipTests -Dgpg.skip=true
+          ./mvnw -ntp -f scripts/odbc-jdbc-drivers/pom.xml \
+            -Dodbc.database=h2 -Dodbc.drivers.directory="$PWD/ojp-libs" process-resources
+          jar=$(find "$PWD/ojp-server/target" -maxdepth 1 -name 'ojp-server-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)
+          test -n "$jar"
+          java -Duser.timezone=UTC -Dojp.server.port=1059 -Dojp.libs.path="$PWD/ojp-libs" \
+            -jar "$jar" >"$RUNNER_TEMP/node-server.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            if grep -q 'OJP gRPC Server started' "$RUNNER_TEMP/node-server.log"; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/node-server.log"
+          exit 1
+      - name: Smoke test installed client against H2
+        run: |
+          cp ojp-node-driver/scripts/release-smoke.js "$RUNNER_TEMP/node-consumer/smoke.js"
+          cd "$RUNNER_TEMP/node-consumer"
+          node smoke.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-release-packages
+          path: ${{ runner.temp }}/node-artifacts/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish contract if this version is new
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
+          test -f "$contract"
+          mkdir "$RUNNER_TEMP/local-contract" "$RUNNER_TEMP/registry-contract"
+          tar -xzf "$contract" -C "$RUNNER_TEMP/local-contract"
+          version=$(node -p "require(process.argv[1]).version" "$RUNNER_TEMP/local-contract/package/package.json")
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "https://registry.npmjs.org/@openjproxy%2fgrpc-contract/$version")
+          if [[ "$status" == 200 ]]; then
+            npm pack "@openjproxy/grpc-contract@$version" --ignore-scripts --pack-destination "$RUNNER_TEMP/registry-contract"
+            remote=$(find "$RUNNER_TEMP/registry-contract" -maxdepth 1 -name '*.tgz' -print)
+            tar -xzf "$remote" -C "$RUNNER_TEMP/registry-contract"
+            diff -r "$RUNNER_TEMP/local-contract/package/proto" "$RUNNER_TEMP/registry-contract/package/proto"
+            diff "$RUNNER_TEMP/local-contract/package/CONTRACT_HASH.json" "$RUNNER_TEMP/registry-contract/package/CONTRACT_HASH.json"
+            echo "Contract $version already exists with identical protocol files."
+          elif [[ "$status" == 404 ]]; then
+            tag=latest
+            [[ "$version" == *-* ]] && tag=next
+            npm publish "$contract" --access public --tag "$tag"
+          else
+            echo "::error::npm registry returned HTTP $status for the contract."
+            exit 1
+          fi
+      - name: Publish driver
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-node-driver-*.tgz' -print)
+          test -f "$driver"
+          version=$(tar -xOzf "$driver" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
+          tag=latest
+          [[ "$version" == *-* ]] && tag=next
+          npm publish "$driver" --access public --tag "$tag"
+
+  advance-versions:
+    name: Advance Node development versions
+    needs: build
+    # Reusable workflows inherit the caller's event and workflow ref. Only the
+    # standalone dispatch owns this commit; release.yml finalizes all clients together.
+    if: >-
+      ${{ success() && !inputs.dry_run && inputs.version == '' &&
+          github.workflow_ref == format('{0}/.github/workflows/release-node.yml@{1}', github.repository, github.ref) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Commit next snapshots on the released branch
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::The branch moved after dispatch. npm publication succeeded; reconcile versions manually."
+            exit 1
+          fi
+          node ojp-node-driver/scripts/bump-release-versions.js "$GITHUB_REF_NAME"
+          bash ojp-grpc-contract/scripts/verify-hash.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ojp-node-driver/package{,-lock}.json ojp-grpc-contract/{package,CONTRACT_HASH}.json
+          git commit -m "Advance Node development versions after npm release"
+          git push origin "HEAD:$GITHUB_REF"

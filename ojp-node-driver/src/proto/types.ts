@@ -46,8 +46,6 @@ export interface SessionInfo {
   clientCount?: number;
   maxAdmission?: number;
   observedPeak?: number;
-  ownerIncarnationId?: string;
-  expectedOwnerIncarnationId?: string;
 }
 
 /** Public parameter type hints; protobuf wire names are mapped by valueMapper. */
@@ -233,7 +231,6 @@ export interface ResultSetFetchRequest {
 
 export interface SessionTerminationStatus {
   terminated: boolean;
-  validatedOwnerIncarnationId?: string;
 }
 
 export type SqlErrorType = 'SQL_EXCEPTION' | 'SQL_DATA_EXCEPTION' | 'SQL_TRANSIENT_CONNECTION_EXCEPTION';

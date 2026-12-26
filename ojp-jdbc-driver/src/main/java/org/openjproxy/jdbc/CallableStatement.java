@@ -1086,9 +1086,7 @@ public class CallableStatement implements java.sql.CallableStatement {
     @Override
     public void close() throws SQLException {
         log.debug("close called");
-        if (!connection.isSessionDetached()) {
-            this.callProxy(CallType.CALL_CLOSE, "", Void.class);
-        }
+        this.callProxy(CallType.CALL_CLOSE, "", Void.class);
     }
 
     @Override
@@ -1298,7 +1296,7 @@ public class CallableStatement implements java.sql.CallableStatement {
     @Override
     public boolean isClosed() throws SQLException {
         log.debug("isClosed called");
-        return connection.isSessionDetached() || this.<Boolean>callProxy(CallType.CALL_IS, "Closed", Boolean.class);
+        return this.callProxy(CallType.CALL_IS, "Closed", Boolean.class);
     }
 
     @Override
@@ -1337,14 +1335,10 @@ public class CallableStatement implements java.sql.CallableStatement {
         return this.callProxy(CallType.CALL_IS, "WrapperFor", Boolean.class, List.of(iface));
     }
 
-    private CallResourceRequest.Builder newCallBuilder() throws SQLException {
+    private CallResourceRequest.Builder newCallBuilder() {
         log.debug("newCallBuilder called");
-        var session = connection.getSession();
-        if (connection.isSessionDetached()) {
-            throw new SQLException("Connection is closed");
-        }
         return CallResourceRequest.newBuilder()
-                .setSession(session)
+                .setSession(this.connection.getSession())
                 .setResourceType(ResourceType.RES_CALLABLE_STATEMENT)
                 .setResourceUUID(this.remoteCallableStatementUUID);
     }

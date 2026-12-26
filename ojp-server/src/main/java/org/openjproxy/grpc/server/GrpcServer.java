@@ -123,7 +123,7 @@ public class GrpcServer {
                 .addService(statementService)
                 .addService(OjpHealthManager.getHealthStatusManager().getHealthService())
                 .intercept(new IpWhitelistingInterceptor(config.getAllowedIps()))
-                .intercept(new ConcurrencyThrottleInterceptor(config.getMaxConcurrentRequests(),
+                .intercept(ConcurrencyThrottleInterceptor.withTerminationBacklog(config.getMaxConcurrentRequests(),
                         config.isVirtualThreadsEnabled() ? Integer.MAX_VALUE : config.getThreadPoolSize()))
                 .intercept(grpcTelemetry.createServerInterceptor());
 

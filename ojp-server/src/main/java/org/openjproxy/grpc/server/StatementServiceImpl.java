@@ -222,8 +222,8 @@ public class StatementServiceImpl extends StatementServiceGrpc.StatementServiceI
 
     @Override
     public void terminateSession(SessionInfo sessionInfo, StreamObserver<SessionTerminationStatus> responseObserver) {
-        TerminateSessionAction.getInstance()
-                .execute(actionContext, sessionInfo, responseObserver);
+        ConcurrencyThrottleInterceptor.runTermination(
+                () -> TerminateSessionAction.getInstance().execute(actionContext, sessionInfo, responseObserver));
     }
 
     @Override

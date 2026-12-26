@@ -694,7 +694,7 @@ jobs:
     if: ${{ inputs.include_python && !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-publish
       url: https://pypi.org/p/ojp-client-python-dbapi
     permissions:
       id-token: write

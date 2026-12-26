@@ -9,10 +9,13 @@ top-level workflow, not in the reusable workflow.
 
 1. In GitHub repository **Settings → Environments**, create `pypi` and
    `testpypi` before publishing. Restrict deployment branches to `main` and
-   configure required reviewers (including the release owner) and prevent
-   self-review where supported. Verify protections and bypass settings match
-   the project's approval policy. Environments without configured protection
-   rules do not provide an approval gate.
+   configure required reviewers for standalone publications. If self-review
+   is prevented, include a reviewer other than the person who dispatches the
+   workflow. Also create `pypi-publish`, restrict it to `main`, and do not add
+   required reviewers: integrated main releases have already passed the
+   `release` environment approval. Verify protections and bypass settings
+   match the project's approval policy. Environments without configured
+   protection rules do not provide an approval gate.
 2. On [PyPI](https://pypi.org/) and [TestPyPI](https://test.pypi.org/),
    sign in as an authorized project owner. In each registry, add a GitHub
    trusted publisher under the existing project's publishing settings, or
@@ -26,7 +29,7 @@ top-level workflow, not in the reusable workflow.
 | Registry | Owner | Repository | Workflow filename | Environment |
 |---|---|---|---|---|
 | PyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `pypi` |
-| PyPI | `Open-J-Proxy` | `ojp` | `release.yml` | `pypi` |
+| PyPI | `Open-J-Proxy` | `ojp` | `release.yml` | `pypi-publish` |
 | TestPyPI | `Open-J-Proxy` | `ojp` | `release-python.yml` | `testpypi` |
 
 These are filenames, not workflow display names or paths. Add each publisher
@@ -46,22 +49,28 @@ versions are independent, including in an integrated release.
 In **Actions → Release Python client**, select `main`, enter the version and
 leave **dry_run** enabled to build and verify without publishing. For a test
 publication, disable **dry_run**, select `testpypi`, and approve its environment
-job. Verify the TestPyPI project and installation (dependencies may need the
-normal PyPI index). For production, explicitly select `pypi`, disable
-**dry_run**, and approve the `pypi` environment. Only `rrobetti` can publish
-and only from `Open-J-Proxy/ojp`'s `main`; dry runs can use other refs.
+job after the build. Verify the TestPyPI project and installation (dependencies
+may need the normal PyPI index). For production, explicitly select `pypi`,
+disable **dry_run**, and approve the `pypi` environment after the build. Only
+`rrobetti` can publish and only from `Open-J-Proxy/ojp`'s `main`; dry runs can
+use other refs.
 
 Alternatively, in **Release to Maven Central & Docker Hub**, explicitly select
 **Include Python**. The default is off. The build reads the Python version
 from `pyproject.toml` at the selected ref, independently of the Maven/ODBC
-release version. A main release dry run still builds and verifies Python but
-never publishes it. A real release publishes Python to
-PyPI only after the main release succeeds and the `pypi` environment is
-approved. A Python build or validation failure stops the main release before
-it publishes. If PyPI publication later fails or is rejected, Maven/Docker may
-already have been released; investigate and use the standalone workflow for
-the same version if it has not already been uploaded. GitHub artifacts expire
-after seven days; a standalone retry rebuilds and tests from the selected ref.
+release version. The Python build and validation finish before the main
+`release` job, which waits for approval from its configured environment
+reviewers before running (including on dry runs). If `rrobetti` dispatches the
+workflow and self-review is prevented, another configured reviewer must
+approve it. A main release dry run still builds and verifies Python but never
+publishes it. A real release publishes Python to PyPI after the main release
+succeeds; the `pypi-publish` environment adds no second approval because the
+main release already passed the `release` gate. A Python build or validation
+failure stops the main release before it publishes. If PyPI publication later
+fails, Maven and Docker may already have been released; investigate and use
+the standalone workflow for the same version if it has not already been
+uploaded. GitHub artifacts expire after seven days; a standalone retry
+rebuilds and tests from the selected ref.
 
 Both distributions are built once, checked with `twine check --strict`, and
 installed independently into clean virtual environments outside the checkout.

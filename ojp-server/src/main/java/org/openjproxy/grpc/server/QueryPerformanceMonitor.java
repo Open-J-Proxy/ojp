@@ -43,14 +43,9 @@ public class QueryPerformanceMonitor {
          * new_average = α × new_measurement + (1 - α) × stored_average
          */
         public void updateAverage(double newMeasurement, long nowMillis) {
-            lock.lock();
-            try {
-                this.averageExecutionTime = ((this.averageExecutionTime * 4) + newMeasurement) / 5;
-                this.sampleCount.incrementAndGet();
-                this.lastSeenTimeMillis = nowMillis;
-            } finally {
-                lock.unlock();
-            }
+            this.averageExecutionTime = ((this.averageExecutionTime * 4) + newMeasurement) / 5;
+            this.sampleCount.incrementAndGet();
+            this.lastSeenTimeMillis = nowMillis;
         }
 
         public double getAverageExecutionTime() {
@@ -84,6 +79,11 @@ public class QueryPerformanceMonitor {
     }
 
     private final ConcurrentHashMap<String, PerformanceRecord> operationRecords = new ConcurrentHashMap<>();
+    // Serialize record changes, aggregate publication, and clear. Classification reads
+    // the operation records independently.
+    private final Object aggregateLock = new Object();
+    private double operationAverageSum;
+    private double operationAverageCompensation;
     private volatile double overallAverageExecutionTime = 0.0;
     private final AtomicLong totalOperations = new AtomicLong(0);
 
@@ -97,7 +97,7 @@ public class QueryPerformanceMonitor {
     private final int baselinePercentile;
     private final long baselineRefreshIntervalSeconds;
     private final TimeProvider timeProvider;
-    private volatile long lastGlobalAvgUpdateTime = 0L;
+    private long lastGlobalAvgUpdateTime = 0L;
 
     private volatile double fastBaselineMs = 0.0;
     private volatile long lastBaselineRefreshMillis = 0L;
@@ -204,19 +204,30 @@ public class QueryPerformanceMonitor {
             return;
         }
 
-        long nowMillis = currentTimeMillis();
-        PerformanceRecord newRecord = new PerformanceRecord(executionTimeMs, nowMillis);
-        PerformanceRecord existingRecord = operationRecords.putIfAbsent(operationHash, newRecord);
-        boolean isNewOperation = existingRecord == null;
-        PerformanceRecord operationPerformanceRecord = isNewOperation ? newRecord : existingRecord;
-        if (!isNewOperation) {
-            operationPerformanceRecord.updateAverage(executionTimeMs, nowMillis);
-        }
+        PerformanceRecord operationPerformanceRecord;
+        synchronized (aggregateLock) {
+            long nowMillis = currentTimeMillis();
+            operationPerformanceRecord = operationRecords.get(operationHash);
+            boolean isNewOperation = operationPerformanceRecord == null;
+            if (isNewOperation) {
+                operationPerformanceRecord = new PerformanceRecord(executionTimeMs, nowMillis);
+                operationRecords.put(operationHash, operationPerformanceRecord);
+                addToOperationAverageSum(executionTimeMs);
+            } else {
+                double previousAverage = operationPerformanceRecord.getAverageExecutionTime();
+                operationPerformanceRecord.updateAverage(executionTimeMs, nowMillis);
+                double updatedAverage = operationPerformanceRecord.getAverageExecutionTime();
+                if (updatedAverage != previousAverage) {
+                    addToOperationAverageSum(-previousAverage);
+                    addToOperationAverageSum(updatedAverage);
+                }
+            }
 
-        totalOperations.incrementAndGet();
+            totalOperations.incrementAndGet();
 
-        if (shouldUpdateGlobalAverage(isNewOperation)) {
-            updateOverallAverage();
+            if (shouldUpdateGlobalAverage(isNewOperation)) {
+                updateOverallAverage();
+            }
         }
 
         log.debug("Updated operation {} with execution time {}ms, average now {}ms",
@@ -232,7 +243,9 @@ public class QueryPerformanceMonitor {
     }
 
     /**
-     * Gets overall average execution time across all tracked operations.
+     * Gets the last published mean of the per-operation execution averages.
+     * Publishing occurs on each new operation, and on repeated executions when
+     * the configured interval has elapsed (on every execution if it is zero).
      */
     public double getOverallAverageExecutionTime() {
         return overallAverageExecutionTime;
@@ -343,23 +356,29 @@ public class QueryPerformanceMonitor {
         return sortedValues[index];
     }
 
-    /**
-     * Updates overall average execution time.
-     */
+    private void addToOperationAverageSum(double value) {
+        // Neumaier summation keeps small averages when a large average is replaced.
+        double updatedSum = operationAverageSum + value;
+        operationAverageCompensation += Math.abs(operationAverageSum) >= Math.abs(value)
+                ? (operationAverageSum - updatedSum) + value
+                : (value - updatedSum) + operationAverageSum;
+        operationAverageSum = updatedSum;
+    }
+
     private void updateOverallAverage() {
-        if (operationRecords.isEmpty()) {
-            overallAverageExecutionTime = 0.0;
-            return;
+        double sum = operationAverageSum + operationAverageCompensation;
+        if (!Double.isFinite(sum)) {
+            // Preserve the stream's behavior for NaN, infinity, and overflow.
+            sum = operationRecords.values().stream()
+                    .mapToDouble(PerformanceRecord::getAverageExecutionTime)
+                    .sum();
         }
 
-        double sum = operationRecords.values().stream()
-                .mapToDouble(PerformanceRecord::getAverageExecutionTime)
-                .sum();
-
-        overallAverageExecutionTime = sum / operationRecords.size();
+        int operationCount = operationRecords.size();
+        overallAverageExecutionTime = sum / operationCount;
         lastGlobalAvgUpdateTime = timeProvider.currentTimeSeconds();
         log.trace("Updated overall average execution time to {}ms across {} operations",
-                overallAverageExecutionTime, operationRecords.size());
+                overallAverageExecutionTime, operationCount);
     }
 
     private boolean shouldUpdateGlobalAverage(boolean isNewOperation) {
@@ -488,10 +507,14 @@ public class QueryPerformanceMonitor {
      * Clears all performance records.
      */
     public void clear() {
-        operationRecords.clear();
-        overallAverageExecutionTime = 0.0;
-        totalOperations.set(0);
-        lastGlobalAvgUpdateTime = timeProvider.currentTimeSeconds();
+        synchronized (aggregateLock) {
+            operationRecords.clear();
+            operationAverageSum = 0.0;
+            operationAverageCompensation = 0.0;
+            overallAverageExecutionTime = 0.0;
+            totalOperations.set(0);
+            lastGlobalAvgUpdateTime = timeProvider.currentTimeSeconds();
+        }
         fastBaselineMs = 0.0;
         lastBaselineRefreshMillis = 0L;
         log.info("Performance monitor cleared");

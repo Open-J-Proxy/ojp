@@ -2,6 +2,13 @@
 
 This directory contains technical analysis documents for various OJP features and decisions.
 
+### Optional LLM-assisted operations
+
+[LLM_ASSISTED_OPERATIONS_ANALYSIS.md](./LLM_ASSISTED_OPERATIONS_ANALYSIS.md)
+explores optional model-assisted incident advice and tightly controlled actions,
+including cancellation, temporary pool limits, safeguards and rollout questions.
+This is an analysis, not an implemented feature.
+
 ### Docker image variants
 
 [DOCKER_IMAGE_VARIANTS_ANALYSIS.md](./DOCKER_IMAGE_VARIANTS_ANALYSIS.md)

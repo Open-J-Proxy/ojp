@@ -205,10 +205,16 @@ public class QueryPerformanceMonitor {
         }
 
         long nowMillis = currentTimeMillis();
-        PerformanceRecord newRecord = new PerformanceRecord(executionTimeMs, nowMillis);
-        PerformanceRecord existingRecord = operationRecords.putIfAbsent(operationHash, newRecord);
-        boolean isNewOperation = existingRecord == null;
-        PerformanceRecord operationPerformanceRecord = isNewOperation ? newRecord : existingRecord;
+        PerformanceRecord operationPerformanceRecord = operationRecords.get(operationHash);
+        boolean isNewOperation = false;
+        if (operationPerformanceRecord == null) {
+            PerformanceRecord newRecord = new PerformanceRecord(executionTimeMs, nowMillis);
+            operationPerformanceRecord = operationRecords.putIfAbsent(operationHash, newRecord);
+            if (operationPerformanceRecord == null) {
+                operationPerformanceRecord = newRecord;
+                isNewOperation = true;
+            }
+        }
         if (!isNewOperation) {
             operationPerformanceRecord.updateAverage(executionTimeMs, nowMillis);
         }

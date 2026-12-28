@@ -80,8 +80,9 @@ Start the OJP Server with the certificate paths:
 
 ```bash
 # Using JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
-  -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem
+java -Duser.timezone=UTC \
+  -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem \
+  -jar ojp-server.jar
 
 # Or using environment variables
 export OJP_SERVER_SSLROOTCERT=/etc/ojp/certs/ca-cert.pem
@@ -137,11 +138,12 @@ Start the OJP Server with certificate paths:
 
 ```bash
 # Using JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.mysql.truststore=file:///etc/ojp/certs/mysql/truststore.jks \
   -Dojp.server.mysql.truststorePassword=changeit \
   -Dojp.server.mysql.keystore=file:///etc/ojp/certs/mysql/keystore.jks \
-  -Dojp.server.mysql.keystorePassword=changeit
+  -Dojp.server.mysql.keystorePassword=changeit \
+  -jar ojp-server.jar
 
 # Or using environment variables
 export OJP_SERVER_MYSQL_TRUSTSTORE=file:///etc/ojp/certs/mysql/truststore.jks
@@ -176,15 +178,17 @@ Start the OJP Server with Oracle SSL configuration:
 
 ```bash
 # Using JVM properties (Oracle JDBC driver reads these automatically)
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Doracle.net.wallet_location=/etc/ojp/wallet \
   -Doracle.net.ssl_server_dn_match=true \
   -Djavax.net.ssl.trustStore=/etc/ojp/wallet/truststore.jks \
-  -Djavax.net.ssl.trustStorePassword=changeit
+  -Djavax.net.ssl.trustStorePassword=changeit \
+  -jar ojp-server.jar
 
 # Or with placeholder support
-java -Duser.timezone=UTC -jar ojp-server.jar \
-  -Dojp.server.oracle.wallet=/etc/ojp/wallet
+java -Duser.timezone=UTC \
+  -Dojp.server.oracle.wallet=/etc/ojp/wallet \
+  -jar ojp-server.jar
 ```
 
 Oracle Wallet setup:
@@ -216,11 +220,12 @@ Start the OJP Server with certificate paths:
 
 ```bash
 # Using JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.sqlserver.truststore=/etc/ojp/certs/sqlserver/truststore.jks \
   -Dojp.server.sqlserver.truststorePassword=changeit \
   -Dojp.server.sqlserver.clientcert=/etc/ojp/certs/sqlserver/client-cert.pem \
-  -Dojp.server.sqlserver.clientkey=/etc/ojp/certs/sqlserver/client-key.pem
+  -Dojp.server.sqlserver.clientkey=/etc/ojp/certs/sqlserver/client-key.pem \
+  -jar ojp-server.jar
 
 # Or using environment variables
 export OJP_SERVER_SQLSERVER_TRUSTSTORE=/etc/ojp/certs/sqlserver/truststore.jks
@@ -245,7 +250,7 @@ OJP Server 0.4.2-beta+ introduces **property placeholder support** that allows y
 2. **Server Configuration**: Start the OJP Server with JVM properties or environment variables:
    ```bash
    # Using JVM properties
-   java -Duser.timezone=UTC -jar ojp-server.jar -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem
+   java -Duser.timezone=UTC -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem -jar ojp-server.jar
    
    # Or using environment variables (property names converted to uppercase with underscores)
    export OJP_SERVER_SSLROOTCERT=/etc/ojp/certs/ca-cert.pem
@@ -312,9 +317,10 @@ Oracle (JVM-based without placeholders):
 ojp.datasource.url=jdbc:ojp[localhost:1059]_oracle:thin:@(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=dbhost)(PORT=2484))(CONNECT_DATA=(SERVICE_NAME=myservice)))
 
 # Server started with JVM properties (no placeholders needed)
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Doracle.net.wallet_location=/etc/ojp/wallet \
-  -Doracle.net.ssl_server_dn_match=true
+  -Doracle.net.ssl_server_dn_match=true \
+  -jar ojp-server.jar
 ```
 
 SQL Server:
@@ -336,11 +342,12 @@ Some databases, particularly **Oracle**, support reading SSL configuration direc
 
 For Oracle, you can configure SSL entirely through JVM properties:
 ```bash
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Doracle.net.wallet_location=/etc/ojp/wallet \
   -Doracle.net.tns_admin=/etc/ojp/tns \
   -Doracle.net.ssl_server_dn_match=true \
-  -Doracle.net.ssl_version=1.2
+  -Doracle.net.ssl_version=1.2 \
+  -jar ojp-server.jar
 ```
 
 MySQL and SQL Server also support standard Java SSL properties (`javax.net.ssl.trustStore`, `javax.net.ssl.keyStore`) for basic SSL, but driver-specific properties still require URL parameters or placeholders.

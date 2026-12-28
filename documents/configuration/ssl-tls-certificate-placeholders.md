@@ -95,10 +95,11 @@ This multi-layered approach ensures that even if a client is fully compromised, 
 Set properties when starting the OJP server:
 
 ```bash
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem \
   -Dojp.server.sslcert=/etc/ojp/certs/client-cert.pem \
-  -Dojp.server.sslkey=/etc/ojp/certs/client-key.pem
+  -Dojp.server.sslkey=/etc/ojp/certs/client-key.pem \
+  -jar ojp-server.jar
 ```
 
 ### Environment Variables
@@ -154,10 +155,11 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_postgresql://dbhost:5432/mydb?ssl=tr
 
 ```bash
 # JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.sslrootcert=/etc/ojp/certs/postgresql/ca-cert.pem \
   -Dojp.server.sslcert=/etc/ojp/certs/postgresql/client-cert.pem \
-  -Dojp.server.sslkey=/etc/ojp/certs/postgresql/client-key.pem
+  -Dojp.server.sslkey=/etc/ojp/certs/postgresql/client-key.pem \
+  -jar ojp-server.jar
 
 # Or environment variables
 export OJP_SERVER_SSLROOTCERT=/etc/ojp/certs/postgresql/ca-cert.pem
@@ -192,11 +194,12 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_mysql://dbhost:3306/mydb?useSSL=true
 
 ```bash
 # JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.mysql.truststore=file:///etc/ojp/certs/mysql/truststore.jks \
   -Dojp.server.mysql.truststorePassword=changeit \
   -Dojp.server.mysql.keystore=file:///etc/ojp/certs/mysql/keystore.jks \
-  -Dojp.server.mysql.keystorePassword=changeit
+  -Dojp.server.mysql.keystorePassword=changeit \
+  -jar ojp-server.jar
 
 # Or environment variables
 export OJP_SERVER_MYSQL_TRUSTSTORE=file:///etc/ojp/certs/mysql/truststore.jks
@@ -223,11 +226,12 @@ MySQL/MariaDB can use standard Java SSL properties for basic SSL configuration, 
 **Server Configuration:**
 ```bash
 # Using standard Java SSL properties (limited functionality)
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Djavax.net.ssl.trustStore=/etc/ojp/certs/truststore.jks \
   -Djavax.net.ssl.trustStorePassword=changeit \
   -Djavax.net.ssl.keyStore=/etc/ojp/certs/keystore.jks \
-  -Djavax.net.ssl.keyStorePassword=changeit
+  -Djavax.net.ssl.keyStorePassword=changeit \
+  -jar ojp-server.jar
 ```
 
 **Client Configuration:**
@@ -256,9 +260,10 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_oracle:thin:@dbhost:2484/myservice?o
 
 ```bash
 # JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.oracle.wallet.location=/etc/ojp/wallet \
-  -Doracle.net.tns_admin=/etc/ojp/tns
+  -Doracle.net.tns_admin=/etc/ojp/tns \
+  -jar ojp-server.jar
 
 # Or environment variables
 export OJP_SERVER_ORACLE_WALLET_LOCATION=/etc/ojp/wallet
@@ -301,13 +306,14 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_oracle:thin:@mydb_ssl
 ```bash
 # Start OJP server with Oracle SSL JVM properties
 # Oracle JDBC driver will automatically use these properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Doracle.net.wallet_location=/etc/ojp/wallet \
   -Doracle.net.tns_admin=/etc/ojp/tns \
   -Doracle.net.ssl_server_dn_match=true \
   -Doracle.net.ssl_version=1.2 \
   -Djavax.net.ssl.trustStore=/etc/ojp/certs/truststore.jks \
-  -Djavax.net.ssl.trustStorePassword=changeit
+  -Djavax.net.ssl.trustStorePassword=changeit \
+  -jar ojp-server.jar
 ```
 
 **Key Benefits:**
@@ -329,10 +335,11 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_oracle:thin:@dbhost:2484/myservice?o
 **Server Configuration:**
 ```bash
 # Base SSL configuration via JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Doracle.net.ssl_server_dn_match=true \
   -Doracle.net.ssl_version=1.2 \
-  -Dojp.server.oracle.custom.wallet=/etc/ojp/custom-wallet
+  -Dojp.server.oracle.custom.wallet=/etc/ojp/custom-wallet \
+  -jar ojp-server.jar
 ```
 
 **Important Notes:**
@@ -360,11 +367,12 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_sqlserver://dbhost:1433;databaseName
 
 ```bash
 # JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.sqlserver.truststore=/etc/ojp/certs/sqlserver/truststore.jks \
   -Dojp.server.sqlserver.truststorePassword=changeit \
   -Dojp.server.sqlserver.keystore=/etc/ojp/certs/sqlserver/keystore.jks \
-  -Dojp.server.sqlserver.keystorePassword=changeit
+  -Dojp.server.sqlserver.keystorePassword=changeit \
+  -jar ojp-server.jar
 
 # Or environment variables
 export OJP_SERVER_SQLSERVER_TRUSTSTORE=/etc/ojp/certs/sqlserver/truststore.jks
@@ -391,9 +399,10 @@ SQL Server JDBC driver can use standard Java SSL properties for basic SSL encryp
 **Server Configuration:**
 ```bash
 # Using standard Java SSL properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Djavax.net.ssl.trustStore=/etc/ojp/certs/truststore.jks \
-  -Djavax.net.ssl.trustStorePassword=changeit
+  -Djavax.net.ssl.trustStorePassword=changeit \
+  -jar ojp-server.jar
 ```
 
 **Client Configuration:**
@@ -422,11 +431,12 @@ ojp.datasource.url=jdbc:ojp[localhost:1059]_db2://dbhost:50001/mydb:sslConnectio
 
 ```bash
 # JVM properties
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.server.db2.truststore=/etc/ojp/certs/db2/truststore.jks \
   -Dojp.server.db2.truststorePassword=changeit \
   -Dojp.server.db2.keystore=/etc/ojp/certs/db2/keystore.jks \
-  -Dojp.server.db2.keystorePassword=changeit
+  -Dojp.server.db2.keystorePassword=changeit \
+  -jar ojp-server.jar
 
 # Or environment variables
 export OJP_SERVER_DB2_TRUSTSTORE=/etc/ojp/certs/db2/truststore.jks

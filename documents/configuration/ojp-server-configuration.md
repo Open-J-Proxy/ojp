@@ -145,9 +145,9 @@ OJP Server supports property placeholders in JDBC URLs to enable server-side SSL
 ```bash
 # JVM properties
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem \
-  -Dojp.server.sslcert=/etc/ojp/certs/client-cert.pem
+  -Dojp.server.sslcert=/etc/ojp/certs/client-cert.pem \
+  -jar ojp-server.jar
 
 # Environment variables
 export OJP_SERVER_SSLROOTCERT=/etc/ojp/certs/ca-cert.pem
@@ -192,20 +192,20 @@ Distributed tracing is **disabled by default**. When enabled, OJP emits OpenTele
 **Enable Zipkin tracing:**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.endpoint=http://zipkin:9411/api/v2/spans \
-  -Dojp.tracing.serviceName=my-ojp-server
+  -Dojp.tracing.serviceName=my-ojp-server \
+  -jar ojp-server.jar
 ```
 
 **Enable OTLP tracing (Jaeger / Grafana Tempo / OpenTelemetry Collector):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
   -Dojp.tracing.endpoint=http://jaeger:4317 \
-  -Dojp.tracing.sampleRate=0.1
+  -Dojp.tracing.sampleRate=0.1 \
+  -jar ojp-server.jar
 ```
 
 For full integration examples including Docker Compose setups, see the **[Telemetry Documentation](../telemetry/README.md)**.

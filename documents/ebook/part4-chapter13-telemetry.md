@@ -85,10 +85,11 @@ The configuration hierarchy works simply: JVM properties take precedence over en
 Here's how you configure OJP's telemetry using JVM properties. This approach works well when you're starting OJP directly from the command line or when you want to override environment-based configuration in specific scenarios:
 
 ```bash
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.telemetry.enabled=true \
   -Dojp.prometheus.port=9159 \
-  -Dojp.prometheus.allowedIps=127.0.0.1,10.0.0.0/8
+  -Dojp.prometheus.allowedIps=127.0.0.1,10.0.0.0/8 \
+  -jar ojp-server.jar
 ```
 
 The `allowedIps` property deserves special attention. It accepts a comma-separated list of IP addresses or CIDR blocks that can access the metrics endpoint. The default value of `0.0.0.0/0` allows access from anywhere, which works fine for development but poses security risks in production. Always restrict this to your monitoring infrastructure's IP ranges in production deployments.
@@ -153,10 +154,11 @@ docker run -d -p 9411:9411 openzipkin/zipkin
 Start OJP with tracing enabled:
 
 ```bash
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.endpoint=http://localhost:9411/api/v2/spans \
-  -Dojp.tracing.serviceName=my-ojp-server
+  -Dojp.tracing.serviceName=my-ojp-server \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:9411` in your browser to view traces.
@@ -175,11 +177,12 @@ docker run -d \
 Start OJP with OTLP tracing enabled:
 
 ```bash
-java -Duser.timezone=UTC -jar ojp-server.jar \
+java -Duser.timezone=UTC \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
   -Dojp.tracing.endpoint=http://localhost:4317 \
-  -Dojp.tracing.sampleRate=0.1
+  -Dojp.tracing.sampleRate=0.1 \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:16686` in your browser to view traces in Jaeger.

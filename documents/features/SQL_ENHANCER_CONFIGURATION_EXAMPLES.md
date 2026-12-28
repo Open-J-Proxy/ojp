@@ -581,12 +581,12 @@ export OJP_SQL_ENHANCER_CACHE_SIZE=5000
 
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.sql.enhancer.enabled=true \
   -Dojp.sql.enhancer.mode=OPTIMIZE \
   -Dojp.sql.enhancer.dialect=POSTGRESQL \
   -Dojp.sql.enhancer.optimizationTimeout=150 \
-  -Dojp.sql.enhancer.cacheSize=5000
+  -Dojp.sql.enhancer.cacheSize=5000 \
+  -jar ojp-server.jar
 ```
 
 ---

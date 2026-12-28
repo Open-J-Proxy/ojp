@@ -391,6 +391,7 @@ jobs:
         run: |
           timeout 840s docker build --target slim -t "rrobetti/ojp:${RELEASE_VERSION}" ojp-server/
           timeout 840s docker build --target full -t "rrobetti/ojp:${RELEASE_VERSION}-full" ojp-server/
+          docker tag "rrobetti/ojp:${RELEASE_VERSION}" "rrobetti/ojp:${RELEASE_VERSION}-slim"
 
       - name: Verify executable server artifacts before publishing
         timeout-minutes: 3
@@ -409,6 +410,39 @@ jobs:
             "rrobetti/ojp:${RELEASE_VERSION}" "rrobetti/ojp:${RELEASE_VERSION}-full" \
             eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${RELEASE_VERSION}.jar"
 
+      - name: Record tested server artifact
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: sha256sum "$GITHUB_WORKSPACE/ojp-server/target/ojp-server-${RELEASE_VERSION}.jar" > "$RUNNER_TEMP/tested-server.sha256"
+
+      - name: Test release clients against every server target
+        uses: ./.github/actions/release-h2-gate
+        with:
+          clients: ${{ (inputs.include_node || inputs.include_odbc || inputs.release_docker_hub) && 'all' || 'jdbc' }}
+          server-jar: ojp-server/target/ojp-server-${{ steps.versions.outputs.release }}.jar
+          h2-driver-dir: ojp-server/ojp-libs
+          standard-image: rrobetti/ojp:${{ steps.versions.outputs.release }}
+          slim-image: rrobetti/ojp:${{ steps.versions.outputs.release }}-slim
+          full-image: rrobetti/ojp:${{ steps.versions.outputs.release }}-full
+
+      - name: Verify tested server artifact remains unchanged
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: |
+          sha256sum --check "$RUNNER_TEMP/tested-server.sha256"
+          cp "$GITHUB_WORKSPACE/ojp-server/target/ojp-server-${RELEASE_VERSION}.jar" "$RUNNER_TEMP/tested-server.jar"
+
+      - name: Verify release packaging in dry runs
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          ./mvnw --batch-mode verify \
+              -DskipTests -Dgpg.skip=true \
+              -Prelease,verify-tested-server \
+              -Dojp.shade.skip=true \
+              -Dojp.tested.server.path="$RUNNER_TEMP/tested-server.jar" \
+              -Dojp.tested.server.checksum="$RUNNER_TEMP/tested-server.sha256" \
+              --no-transfer-progress
+
       # -----------------------------------------------------------------------
       # 8. Deploy only after both JAR and Docker startup checks succeed.
       # -----------------------------------------------------------------------
@@ -422,7 +456,10 @@ jobs:
         run: |
           ./mvnw --batch-mode deploy \
               -DskipTests \
-              -Prelease \
+              -Prelease,verify-tested-server \
+              -Dojp.shade.skip=true \
+              -Dojp.tested.server.path="$RUNNER_TEMP/tested-server.jar" \
+              -Dojp.tested.server.checksum="$RUNNER_TEMP/tested-server.sha256" \
               --no-transfer-progress
 
       - name: Diagnose Central bundle

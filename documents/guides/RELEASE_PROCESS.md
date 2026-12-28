@@ -65,6 +65,17 @@ unprotected `release-publish` environment for npm OIDC; configure it and update
 both packages' main-release trusted publishers as described in
 [Releasing the Node client](../../ojp-node-driver/RELEASING.md#one-time-registry-setup).
 
+Before publishing, the release workflow runs H2 in-memory CRUD integration
+tests against the generated server JAR and each of the standard, `-slim`, and
+`-full` images. A JDBC-only release runs the JDBC tests; a release including
+Node, ODBC, or Docker runs the selected smoke tests for every client. The
+standalone Node and ODBC workflows run only their respective client tests.
+The standalone Docker workflow runs every client test. Any failure blocks
+publication. These smoke tests do not replace database-specific integration
+testing. The Maven deployment restores the tested server JAR and checks its
+SHA-256 before deployment, so packaging cannot silently replace it after the
+gate. Logs and test reports are retained as workflow artifacts.
+
 ODBC releases use the same version as the server and JDBC driver and are
 published to the separate
 [ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).

@@ -27,6 +27,39 @@ def step_script(name):
 
 
 class ReleaseApprovalTest(unittest.TestCase):
+    def test_h2_gate_precedes_publication_and_selects_clients(self):
+        release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
+        gate = release.index("- name: Test release clients against every server target")
+        for publication in ("- name: Deploy to Maven Central", "- name: Push tested Docker image",
+                            "- name: Create GitHub Release"):
+            self.assertLess(gate, release.index(publication))
+        self.assertIn("inputs.include_node || inputs.include_odbc || inputs.release_docker_hub", release)
+        self.assertIn("&& 'all' || 'jdbc'", release)
+        self.assertIn("-Prelease,verify-tested-server", release)
+        self.assertIn("-Dojp.shade.skip=true", release)
+        self.assertIn("-Dojp.tested.server.path=", release)
+        self.assertIn("-Dojp.tested.server.checksum=", release)
+        self.assertLess(release.index("- name: Record tested server artifact"), gate)
+        self.assertLess(gate, release.index("- name: Verify tested server artifact remains unchanged"))
+
+        node = (ROOT / ".github/workflows/release-node.yml").read_text()
+        self.assertLess(node.index("- name: Test Node against every server target"),
+                        node.index("- name: Publish contract if this version is new"))
+        self.assertIn("needs.authorize.outputs.environment != 'release-publish'", node)
+        self.assertIn("clients: node", node)
+
+        odbc = (ROOT / ".github/workflows/release-odbc.yml").read_text()
+        gate_job = odbc.split("\n  h2-gate:\n", 1)[1].split("\n  publish:", 1)[0]
+        publish = odbc.split("\n  publish:\n", 1)[1].split("\n  next-development:", 1)[0]
+        self.assertIn("clients: odbc", gate_job)
+        self.assertIn("h2-gate", publish.split("\n    if:", 1)[0])
+        self.assertIn("needs.h2-gate.result == 'success'", publish)
+
+        docker = (ROOT / ".github/workflows/docker-build.yml").read_text()
+        self.assertLess(docker.index("- name: Test clients against every server target"),
+                        docker.index("- name: Push tested images"))
+        self.assertIn("clients: all", docker)
+
     def test_external_releases_are_opt_in(self):
         inputs = WORKFLOW.split("    inputs:\n", 1)[1].split("\njobs:", 1)[0]
         for key, label in (

@@ -144,12 +144,14 @@ This document analyzes the feasibility, benefits, risks, and implementation appr
 
 ## Current State Analysis
 
-### Existing Slow Query Segregation
+### Slow Query Segregation at the time of this analysis
 
-**How It Works:**
+The 2× global-average rule below describes the historical implementation. For current classification modes, see [Slow Query Segregation](../ebook/part3-chapter8-slow-query-segregation.md#classification-slow-vs-fast).
+
+**How It Worked:**
 1. Tracks execution time for each unique SQL hash
 2. Uses weighted average: `new_avg = ((stored_avg * 4) + new_measurement) / 5`
-3. Calculates overall average across all queries
+3. Publishes the arithmetic mean of the tracked per-operation averages
 4. Classifies as slow if: `query_avg >= (overall_avg * 2.0)`
 5. Allocates slots: 20% slow, 80% fast (configurable)
 
@@ -890,7 +892,7 @@ if (executionCount < MIN_SAMPLES) {
 
 **Mode 1: Time-Only (Default, Backward Compatible)**
 ```java
-// Current behavior, no changes
+// Historical time-only rule used as the baseline for this proposal
 isSlowQuery = averageTime >= (overallAverage * 2.0)
 ```
 

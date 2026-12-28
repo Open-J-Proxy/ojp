@@ -656,7 +656,7 @@ OJP records per-statement SQL execution metrics for every query that flows throu
 
 `ojp.sql.executions` counts every SQL execution, labeled by statement text. Use this to understand which statements are most frequently executed.
 
-`ojp.sql.slow.executions` counts executions classified as "slow"—those whose average execution time is 2× or more than the overall average. Combined with `ojp.sql.executions`, this gives you a slow-execution ratio per statement.
+`ojp.sql.slow.executions` counts executions classified as slow under the datasource’s configured classification mode. Combined with `ojp.sql.executions`, this gives you a slow-execution ratio per statement. See [Chapter 8a](part3-chapter8a-client-throttling.md#classification-and-startup) for the classification rules.
 
 Example output from the Prometheus endpoint:
 

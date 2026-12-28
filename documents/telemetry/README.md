@@ -179,7 +179,7 @@ OJP records per-statement SQL execution metrics for every query flowing through 
 |--------|------|-------------|
 | `ojp.sql.execution.time` | Histogram | Execution time in ms per SQL statement. Exposes `_bucket`, `_count`, `_sum` in Prometheus. |
 | `ojp.sql.executions` | Counter | Total number of executions per SQL statement. |
-| `ojp.sql.slow.executions` | Counter | Executions classified as "slow" (≥2× overall average) per SQL statement. |
+| `ojp.sql.slow.executions` | Counter | Executions classified as slow under the datasource’s configured classification mode, per SQL statement. |
 
 All three metrics carry an `sql.statement` label containing the actual SQL text (with parameters as `?` placeholders).
 

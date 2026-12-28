@@ -72,7 +72,7 @@ cleanup() {
         echo "::error::Release H2 gate failed${current_target:+ during $current_target}." >&2
         for log in "$work_dir"/*-server.log "$work_dir"/*-tests.log \
             "$work_dir"/*-configure.log "$work_dir"/*-build.log \
-            "$work_dir"/*-report.json "$work_dir"/*-report.xml; do
+            "$work_dir"/*-report.json "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
             [[ -f "$log" ]] || continue
             printf '\n===== %s =====\n' "$log" >&2
             cat "$log" >&2
@@ -84,7 +84,7 @@ cleanup() {
         if mkdir -p "$results_dir"; then
             for log in "$work_dir"/*-server.log "$work_dir"/*-tests.log \
                 "$work_dir"/*-configure.log "$work_dir"/*-build.log \
-                "$work_dir"/*-report.json "$work_dir"/*-report.xml; do
+                "$work_dir"/*-report.json "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
                 [[ -f "$log" ]] || continue
                 if ! cp -- "$log" "$results_dir/"; then
                     echo "::error::Failed to save release H2 test results." >&2
@@ -375,41 +375,18 @@ run_dart() {
     local report="$work_dir/$current_target-dart-report.json"
     local log_file="$work_dir/$current_target-dart-tests.log"
     run_timed "Dart H2 L1 integration test" "$log_file" bash -c \
-        'cd "$1/ojp-client-dart-drift" && OJP_TEST_H2=true OJP_TEST_H2_ADDR=localhost:1059 dart test test/h2_l1_integration_test.dart --reporter=json' \
-        _ "$repo_root"
-    python3 - "$log_file" "$report" <<'PY'
-import json
-import sys
-
-events = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
-started = {
-    event["test"]["id"]: event["test"]["name"]
-    for event in events
-    if event.get("type") == "testStart" and "H2 supports Dart L1" in event.get("test", {}).get("name", "")
-}
-completed = {
-    event.get("testID"): event
-    for event in events
-    if event.get("type") == "testDone"
-}
-if len(started) != 1:
-    raise SystemExit("Dart H2 L1 integration test did not start exactly once")
-result = completed.get(next(iter(started)))
-if result is None or result.get("result") != "success" or result.get("skipped"):
-    raise SystemExit(f"Dart H2 L1 integration test did not pass: {result}")
-if not any(event.get("type") == "done" and event.get("success") for event in events):
-    raise SystemExit("Dart test runner did not report successful completion")
-with open(sys.argv[2], "w", encoding="utf-8") as report:
-    json.dump(result, report)
-PY
+        'cd "$1/ojp-client-dart-drift" && OJP_TEST_H2=true OJP_TEST_H2_ADDR=localhost:1059 dart test test/h2_l1_integration_test.dart --reporter=expanded --file-reporter "json:$2"' \
+        _ "$repo_root" "$report"
+    python3 "$action_dir/verify_dart_report.py" "$report"
 }
 
 run_dotnet() {
     local log_file="$work_dir/$current_target-dotnet-tests.log"
+    local report="$work_dir/$current_target-dotnet-report.trx"
     run_timed ".NET H2 L1 CRUD integration test" "$log_file" bash -c \
-        'cd "$1/ojp-client-dotnet-ado-net" && OJP_TEST_H2=true OJP_TEST_H2_ADDR=localhost:1059 dotnet test tests/Ojp.Client.IntegrationTests/Ojp.Client.IntegrationTests.csproj --filter FullyQualifiedName~ShouldSupportL1CrudAndSessionLifecycleAgainstH2 --logger "console;verbosity=normal"' \
-        _ "$repo_root"
-    grep -Eq 'Passed: 1, Skipped: 0, Total: 1' "$log_file"
+        'cd "$1/ojp-client-dotnet-ado-net" && OJP_TEST_H2=true OJP_TEST_H2_ADDR=localhost:1059 dotnet test tests/Ojp.Client.IntegrationTests/Ojp.Client.IntegrationTests.csproj --filter FullyQualifiedName~ShouldSupportL1CrudAndSessionLifecycleAgainstH2 --logger "trx;LogFileName=$2" --results-directory "$3"' \
+        _ "$repo_root" "$(basename "$report")" "$work_dir"
+    python3 "$action_dir/verify_dotnet_trx.py" "$report"
 }
 
 run_clients() {

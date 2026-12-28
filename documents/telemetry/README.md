@@ -144,20 +144,20 @@ The telemetry system can be configured through JVM system properties or environm
 **Enable Zipkin tracing (JVM properties):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.endpoint=http://zipkin:9411/api/v2/spans \
-  -Dojp.tracing.serviceName=my-ojp-server
+  -Dojp.tracing.serviceName=my-ojp-server \
+  -jar ojp-server.jar
 ```
 
 **Enable OTLP tracing (e.g. Jaeger, Grafana Tempo):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
   -Dojp.tracing.endpoint=http://jaeger:4317 \
-  -Dojp.tracing.sampleRate=0.1
+  -Dojp.tracing.sampleRate=0.1 \
+  -jar ojp-server.jar
 ```
 
 **Using Environment Variables:**
@@ -273,9 +273,9 @@ docker run -d -p 9411:9411 openzipkin/zipkin
 Start OJP with tracing enabled:
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
-  -Dojp.tracing.endpoint=http://localhost:9411/api/v2/spans
+  -Dojp.tracing.endpoint=http://localhost:9411/api/v2/spans \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:9411` in your browser to view traces.
@@ -293,10 +293,10 @@ docker run -d \
 Start OJP with OTLP tracing enabled:
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
-  -Dojp.tracing.endpoint=http://localhost:4317
+  -Dojp.tracing.endpoint=http://localhost:4317 \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:16686` in your browser to view traces in Jaeger.

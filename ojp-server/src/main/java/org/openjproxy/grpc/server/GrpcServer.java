@@ -124,7 +124,8 @@ public class GrpcServer {
                 .addService(OjpHealthManager.getHealthStatusManager().getHealthService())
                 .intercept(new IpWhitelistingInterceptor(config.getAllowedIps()))
                 .intercept(ConcurrencyThrottleInterceptor.withTerminationBacklog(config.getMaxConcurrentRequests(),
-                        config.isVirtualThreadsEnabled() ? Integer.MAX_VALUE : config.getThreadPoolSize()))
+                        config.isVirtualThreadsEnabled() ? Integer.MAX_VALUE : config.getThreadPoolSize(),
+                        config.getTerminationAdmissionWaitMillis()))
                 .intercept(grpcTelemetry.createServerInterceptor());
 
         // Configure TLS if enabled

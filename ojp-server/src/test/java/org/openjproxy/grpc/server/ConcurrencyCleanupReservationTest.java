@@ -10,9 +10,12 @@ import io.grpc.ServerCallHandler;
 import io.grpc.Status;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,16 +28,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ConcurrencyCleanupReservationTest {
     @Test
     void shouldReserveCleanupRoomAndEnforceTheTotalLimit() {
-        var interceptor = new ConcurrencyThrottleInterceptor(3, 3);
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(3, 3, 0);
         var normal = normalMethod();
         var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
+        var handlerCalls = new AtomicInteger();
         var acceptedCall = new AtomicReference<ServerCall<SessionInfo, SessionTerminationStatus>>();
         ServerCallHandler<SessionInfo, SessionTerminationStatus> accept = (call, headers) -> {
+            handlerCalls.incrementAndGet();
             acceptedCall.set(call);
             return new ServerCall.Listener<>() { };
         };
@@ -51,6 +57,7 @@ class ConcurrencyCleanupReservationTest {
         var excessCleanup = call(cleanup);
         interceptor.interceptCall(excessCleanup, new Metadata(), accept);
         assertRejected(excessCleanup);
+        assertEquals(3, handlerCalls.get(), "zero must reject without starting a deferred call");
 
         trackedCleanup.close(Status.OK, new Metadata());
         cleanupListener.onCancel();
@@ -85,7 +92,7 @@ class ConcurrencyCleanupReservationTest {
 
     @Test
     void shouldBoundAndExpireBacklogEntriesBeforeReadingUnaryMessages() throws Exception {
-        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(2, 2);
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(2, 2, 200);
         var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
         var handlerCalls = new AtomicInteger();
         ServerCallHandler<SessionInfo, SessionTerminationStatus> accept = (call, headers) -> {
@@ -112,13 +119,62 @@ class ConcurrencyCleanupReservationTest {
         assertEquals(4, handlerCalls.get());
         assertEquals(2, interceptor.getCurrentInFlightRequests());
 
-        assertTrue(expired.await(3, TimeUnit.SECONDS), "incomplete termination did not expire");
+        assertTrue(expired.await(900, TimeUnit.MILLISECONDS), "incomplete termination did not expire");
         assertRejected(incomplete);
         assertRejected(otherIncomplete);
         normal.onCancel();
         reservedCleanup.onCancel();
         interceptor.interceptCall(call(cleanup), new Metadata(), accept).onCancel();
         assertEquals(5, handlerCalls.get());
+        assertEquals(0, interceptor.getCurrentInFlightRequests());
+    }
+
+    @Test
+    void shouldCompleteAtMostOnceWhenCapacityReturnsAtExpiry() throws Exception {
+        int waitMillis = 100;
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(2, 2, waitMillis);
+        var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
+        var active = interceptor.interceptCall(call(cleanup), new Metadata(),
+                (call, headers) -> new ServerCall.Listener<>() { });
+        var contender = call(cleanup);
+        var outcome = new AtomicReference<Status.Code>();
+        var completed = new CountDownLatch(1);
+        var waiter = new AtomicReference<Thread>();
+        var executions = new AtomicInteger();
+        doAnswer(invocation -> {
+            outcome.set(invocation.<Status>getArgument(0).getCode());
+            waiter.set(Thread.currentThread());
+            completed.countDown();
+            return null;
+        }).when(contender).close(any(Status.class), any(Metadata.class));
+
+        try (var scheduler = Executors.newSingleThreadScheduledExecutor()) {
+            var returned = new AtomicReference<Future<?>>();
+            interceptor.interceptCall(contender, new Metadata(), (tracked, headers) -> {
+                ConcurrencyThrottleInterceptor.runTermination(() -> {
+                    executions.incrementAndGet();
+                    tracked.close(Status.OK, new Metadata());
+                });
+                returned.set(scheduler.schedule(active::onCancel, waitMillis, TimeUnit.MILLISECONDS));
+                return new ServerCall.Listener<>() { };
+            });
+            assertTrue(completed.await(3, TimeUnit.SECONDS));
+            returned.get().get(3, TimeUnit.SECONDS);
+        }
+
+        var code = outcome.get();
+        assertTrue(code == Status.Code.OK || code == Status.Code.RESOURCE_EXHAUSTED);
+        assertEquals(code == Status.Code.OK ? 1 : 0, executions.get());
+        verify(contender).getMethodDescriptor();
+        verify(contender).close(any(Status.class), any(Metadata.class));
+        verifyNoMoreInteractions(contender);
+
+        assertTrue(waiter.get().join(Duration.ofSeconds(3)), "deferred termination did not finish");
+        assertEquals(0, interceptor.getCurrentInFlightRequests());
+        var admitted = interceptor.interceptCall(call(cleanup), new Metadata(),
+                (call, headers) -> new ServerCall.Listener<>() { });
+        assertEquals(1, interceptor.getCurrentInFlightRequests());
+        admitted.onCancel();
         assertEquals(0, interceptor.getCurrentInFlightRequests());
     }
 

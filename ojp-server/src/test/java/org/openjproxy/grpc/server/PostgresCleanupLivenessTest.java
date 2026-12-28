@@ -74,7 +74,8 @@ class PostgresCleanupLivenessTest {
     }
 
     private enum CloseCase {
-        OVERLAP, DUPLICATE, CLIENT_CANCEL, DEADLINE, DISCONNECT, SERVER_TIMEOUT, BACKLOG_FULL, ROLLBACK_ERROR
+        OVERLAP, CUSTOM_WAIT, DISABLED_WAIT, DUPLICATE, CLIENT_CANCEL, DEADLINE, DISCONNECT, SERVER_TIMEOUT,
+        BACKLOG_FULL, ROLLBACK_ERROR
     }
 
     @ParameterizedTest(name = "virtual threads = {0}, platform workers = {1}")
@@ -101,12 +102,19 @@ class PostgresCleanupLivenessTest {
 
     @ParameterizedTest(name = "virtual threads = {0}, close case = {1}")
     @CsvSource({"false, OVERLAP", "true, OVERLAP", "false, DUPLICATE", "true, DUPLICATE",
+            "false, CUSTOM_WAIT", "true, CUSTOM_WAIT", "false, DISABLED_WAIT", "true, DISABLED_WAIT",
             "false, CLIENT_CANCEL", "true, CLIENT_CANCEL", "false, DEADLINE", "true, DEADLINE",
             "false, DISCONNECT", "true, DISCONNECT", "false, SERVER_TIMEOUT", "true, SERVER_TIMEOUT",
             "false, BACKLOG_FULL", "true, BACKLOG_FULL", "false, ROLLBACK_ERROR", "true, ROLLBACK_ERROR"})
     void shouldAccountForContendedTerminations(boolean virtual, CloseCase closeCase) throws Exception {
-        var options = Map.of("ojp.server.slowQuerySegregation.enabled", "true",
-                "ojp.server.slowQuerySegregation.idleTimeout", "30000", "ojp.telemetry.enabled", "false");
+        var options = new HashMap<>(Map.of("ojp.server.slowQuerySegregation.enabled", "true",
+                "ojp.server.slowQuerySegregation.idleTimeout", "30000", "ojp.telemetry.enabled", "false"));
+        switch (closeCase) {
+            case CUSTOM_WAIT, SERVER_TIMEOUT -> options.put("ojp.server.terminationAdmissionWaitMillis", "300");
+            case CLIENT_CANCEL, DEADLINE, BACKLOG_FULL -> options.put("ojp.server.terminationAdmissionWaitMillis", "2500");
+            case DISABLED_WAIT -> options.put("ojp.server.terminationAdmissionWaitMillis", "0");
+            default -> { }
+        }
         var previous = new HashMap<String, String>();
         options.forEach((key, value) -> previous.put(key, System.setProperty(key, value)));
         try {
@@ -160,7 +168,8 @@ class PostgresCleanupLivenessTest {
             }
         };
         var context = (ActionContext) readField(StatementServiceImpl.class, service, "actionContext");
-        var throttle = ConcurrencyThrottleInterceptor.withTerminationBacklog(LIMIT, virtual ? Integer.MAX_VALUE : LIMIT);
+        var throttle = ConcurrencyThrottleInterceptor.withTerminationBacklog(LIMIT, virtual ? Integer.MAX_VALUE : LIMIT,
+                config.getTerminationAdmissionWaitMillis());
         var executor = virtual ? Executors.newVirtualThreadPerTaskExecutor() : Executors.newFixedThreadPool(LIMIT);
         var clients = Executors.newVirtualThreadPerTaskExecutor();
         var marker = Metadata.Key.of("x-close-contender", Metadata.ASCII_STRING_MARSHALLER);
@@ -216,10 +225,12 @@ class PostgresCleanupLivenessTest {
                 var secondClose = clients.submit(() -> clientContext.call(() -> contender
                         .withDeadlineAfter(closeCase == CloseCase.DEADLINE ? 600 : 3500, TimeUnit.MILLISECONDS)
                         .terminateSession(second)));
-                assertTrue(secondSubmitted.await(2, TimeUnit.SECONDS), "second termination did not reach the server");
-                assertEquals(LIMIT, throttle.getCurrentInFlightRequests());
+                if (closeCase != CloseCase.DISABLED_WAIT) {
+                    assertTrue(secondSubmitted.await(2, TimeUnit.SECONDS), "second termination did not reach the server");
+                    assertEquals(LIMIT, throttle.getCurrentInFlightRequests());
+                }
                 switch (closeCase) {
-                    case OVERLAP, DUPLICATE -> {
+                    case OVERLAP, CUSTOM_WAIT, DUPLICATE -> {
                         releaseFirst.countDown();
                         held.get(3, TimeUnit.SECONDS);
                         assertTrue(secondClose.get(3, TimeUnit.SECONDS).getTerminated());
@@ -252,7 +263,7 @@ class PostgresCleanupLivenessTest {
                         assertEquals(FAST_SLOTS, permits.availablePermits());
                         terminate(stub, second);
                     }
-                    case CLIENT_CANCEL, DEADLINE, DISCONNECT, SERVER_TIMEOUT -> {
+                    case CLIENT_CANCEL, DEADLINE, DISCONNECT, SERVER_TIMEOUT, DISABLED_WAIT -> {
                         if (closeCase == CloseCase.CLIENT_CANCEL) clientContext.cancel(null);
                         if (closeCase == CloseCase.DISCONNECT) contenderChannel.shutdownNow();
                         var error = assertThrows(ExecutionException.class, () -> secondClose.get(3, TimeUnit.SECONDS));
@@ -266,7 +277,12 @@ class PostgresCleanupLivenessTest {
                         } else {
                             assertEquals(Status.Code.RESOURCE_EXHAUSTED, code);
                         }
+                        assertEquals(closeCase == CloseCase.DISABLED_WAIT ? 1 : 0, secondSubmitted.getCount());
                         await(() -> pendingCount(throttle, pendingTerminations) == 0, "abandoned wait did not drain");
+                        synchronized (throttle) {
+                            assertEquals(0, readField(throttle, "reservedBacklogEntries"));
+                            assertEquals(LIMIT, throttle.getCurrentInFlightRequests());
+                        }
                         releaseFirst.countDown();
                         held.get(3, TimeUnit.SECONDS);
                         await(() -> throttle.getCurrentInFlightRequests() == LIMIT - 1, "remaining RPCs did not settle");
@@ -313,7 +329,7 @@ class PostgresCleanupLivenessTest {
                 config, new HashMap<>());
         var context = (ActionContext) readField(service, "actionContext");
         var throttle = ConcurrencyThrottleInterceptor.withTerminationBacklog(LIMIT,
-                virtual ? Integer.MAX_VALUE : workers);
+                virtual ? Integer.MAX_VALUE : workers, config.getTerminationAdmissionWaitMillis());
         var executor = virtual ? Executors.newVirtualThreadPerTaskExecutor() : Executors.newFixedThreadPool(workers);
         var clients = Executors.newVirtualThreadPerTaskExecutor();
         var server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))

@@ -22,6 +22,7 @@ The server supports configuration through both JVM system properties and environ
 | `ojp.server.maxRequestSize`          | `OJP_SERVER_MAXREQUESTSIZE`          | int     | 4194304   | Maximum request size in bytes (4MB)                    | 0.2.0-beta |
 | `ojp.server.connectionIdleTimeout`   | `OJP_SERVER_CONNECTIONIDLETIMEOUT`   | long    | 30000     | Connection idle timeout in milliseconds                | 0.2.0-beta |
 | `ojp.server.maxConcurrentRequests`   | `OJP_SERVER_MAXCONCURRENTREQUESTS`   | int     | 200       | Global hard cap on concurrent admitted gRPC calls across **all** datasources and clients. Ordinary over-limit calls receive `RESOURCE_EXHAUSTED`. `0` disables the cap. Intended as **JVM self-protection, not workload shaping** — see [Global Concurrency Cap](#global-concurrency-cap-jvm-self-protection). | 0.4.0-beta |
+| `ojp.server.terminationAdmissionWaitMillis` | `OJP_SERVER_TERMINATIONADMISSIONWAITMILLIS` | int | 1000 | Maximum admission wait in milliseconds for contending session terminations. `0` disables waiting and queueing. | 1.2.0-M2 |
 
 #### Global Concurrency Cap (JVM self-protection)
 
@@ -30,9 +31,27 @@ OJP uses a layered concurrency model:
 - **Soft cap, per-datasource (primary backpressure).** Per-datasource admission semaphores (HikariCP slots + `ojp.server.admissionControl.maxQueueDepth` waiters, plus SQS fast/slow lanes when enabled) shape workload and isolate noisy neighbours. Almost all `RESOURCE_EXHAUSTED` rejections under normal load should come from this layer.
 - **Hard cap, global (safety net).** `ojp.server.maxConcurrentRequests` caps executing and admitted gRPC calls, including `terminateSession` ([`ConcurrencyThrottleInterceptor`](../../ojp-server/src/main/java/org/openjproxy/grpc/server/ConcurrencyThrottleInterceptor.java)). Calls other than `terminateSession` can occupy up to the global cap minus one. On platform threads this normal-call ceiling is also limited to the worker count minus one. This leaves room for a session termination to return a connection while normal calls wait for admission. A disabled cap or a shared capacity of one has no reservation.
 
-When a termination arrives while the reserved capacity is occupied, it can wait up to one second for admission. The server accepts at most the smaller of the global limit and 64 waiting terminations. Waiters do not occupy RPC execution slots or Platform Thread workers. A full backlog or an expired admission wait returns `RESOURCE_EXHAUSTED`. Cancellation or an earlier RPC deadline can end the wait. This delay applies only to contending termination calls when the global cap is greater than one.
-
 Because the global cap is shared across all datasources and clients, tripping it rejects requests indiscriminately and can cause unrelated clients to throttle. Size it generously — a rule of thumb is **sum of per-datasource `(poolSize + maxQueueDepth)` × 1.5** — so the per-datasource caps reject first under expected load. Treat the global cap as JVM self-protection, not workload shaping; if you find yourself tuning it to shape traffic, tune the per-datasource limits instead.
+
+#### Session Termination Admission Wait
+
+Set `-Dojp.server.terminationAdmissionWaitMillis=250` on the server JVM or set the environment variable
+`OJP_SERVER_TERMINATIONADMISSIONWAITMILLIS=250`. The JVM property takes precedence. The setting accepts
+whole milliseconds from 0 to 2,147,483,647 and defaults to 1,000. Negative 32-bit integers
+fail startup. Malformed or out-of-range values log a warning and use the default.
+
+A positive value allows contending termination requests to wait in a bounded FIFO backlog when the global
+RPC cap is greater than one. The backlog holds at most the smaller of the global limit and 64 requests.
+Waiting calls occupy neither RPC execution slots nor platform-thread workers. The wait starts when the
+server defers the call for admission. An earlier client deadline or cancellation can end the wait.
+The setting controls admission only. The termination handler has its own execution behaviour.
+
+Longer waits give more contending requests a chance to release their resources and can increase termination
+latency. A full backlog or an expired admission wait returns `RESOURCE_EXHAUSTED`. With `0`, the server
+still attempts immediate admission using the execution capacity reserved by PR #893. If admission fails,
+the server returns the same rejection immediately and creates no backlog entry. Rejected or cancelled
+terminations may leave the remote session, physical connection lease and admission permit allocated until
+session expiry or another cleanup mechanism releases them.
 
 ### Database Connection Budgets
 

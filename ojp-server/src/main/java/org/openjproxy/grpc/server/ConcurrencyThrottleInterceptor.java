@@ -28,11 +28,11 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
             Context.key("ojp-deferred-termination");
     private static final Status OVERLOADED = Status.RESOURCE_EXHAUSTED
             .withDescription("Server overloaded: too many concurrent requests");
-    private static final long MAX_TERMINATION_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private final int maxConcurrentRequests;
     private final int maxNormalRequests;
     private final int maxPendingTerminations;
+    private final long terminationAdmissionWaitNanos;
     private final ArrayDeque<DeferredTermination> pendingTerminations = new ArrayDeque<>();
     private int currentInFlightRequests;
     private int normalInFlightRequests;
@@ -43,17 +43,21 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     }
 
     ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads) {
-        this(maxConcurrentRequests, executorThreads, 0);
+        this(maxConcurrentRequests, executorThreads, 0, 0);
     }
 
-    static ConcurrencyThrottleInterceptor withTerminationBacklog(int maxConcurrentRequests, int executorThreads) {
+    static ConcurrencyThrottleInterceptor withTerminationBacklog(int maxConcurrentRequests, int executorThreads,
+            int terminationAdmissionWaitMillis) {
         int backlog = maxConcurrentRequests > 1 ? Math.min(maxConcurrentRequests, 64) : 0;
-        return new ConcurrencyThrottleInterceptor(maxConcurrentRequests, executorThreads, backlog);
+        return new ConcurrencyThrottleInterceptor(maxConcurrentRequests, executorThreads, backlog,
+                terminationAdmissionWaitMillis);
     }
 
-    private ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads, int maxPendingTerminations) {
+    private ConcurrencyThrottleInterceptor(int maxConcurrentRequests, int executorThreads, int maxPendingTerminations,
+            int terminationAdmissionWaitMillis) {
         this.maxConcurrentRequests = maxConcurrentRequests;
         this.maxPendingTerminations = maxPendingTerminations;
+        this.terminationAdmissionWaitNanos = TimeUnit.MILLISECONDS.toNanos(terminationAdmissionWaitMillis);
         int sharedCapacity = Math.min(maxConcurrentRequests, executorThreads);
         this.maxNormalRequests = sharedCapacity > 1 ? sharedCapacity - 1 : sharedCapacity;
     }
@@ -68,7 +72,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
         String methodName = call.getMethodDescriptor().getFullMethodName();
         boolean cleanup = TERMINATE_SESSION.equals(methodName);
         if (!tryAcquire(cleanup)) {
-            var pending = cleanup ? reserveBacklogEntry() : null;
+            var pending = cleanup && terminationAdmissionWaitNanos > 0 ? reserveBacklogEntry() : null;
             if (pending != null) {
                 return deferCall(call, headers, next, pending);
             }
@@ -139,7 +143,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     private <ReqT, RespT> ServerCall.Listener<ReqT> deferCall(ServerCall<ReqT, RespT> call, Metadata headers,
             ServerCallHandler<ReqT, RespT> next, DeferredTermination pending) {
         var context = Context.current();
-        long expires = System.nanoTime() + MAX_TERMINATION_WAIT_NANOS;
+        long expires = System.nanoTime() + terminationAdmissionWaitNanos;
         var callClosed = new AtomicBoolean();
         var trackingCall = new ForwardingServerCall.SimpleForwardingServerCall<>(call) {
             @Override
@@ -242,6 +246,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
 
     private boolean hasTerminationRoom() {
         // Keep at least one execution slot available to ordinary calls when the limit permits it.
+        // The execution limit is independent of whether backlog waiting is enabled.
         int maxActiveTerminations = maxPendingTerminations == 0 ? maxConcurrentRequests
                 : Math.max(1, maxConcurrentRequests - 1);
         return currentInFlightRequests < maxConcurrentRequests

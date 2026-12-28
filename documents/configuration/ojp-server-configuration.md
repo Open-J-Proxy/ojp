@@ -22,7 +22,7 @@ The server supports configuration through both JVM system properties and environ
 | `ojp.server.maxRequestSize`          | `OJP_SERVER_MAXREQUESTSIZE`          | int     | 4194304   | Maximum request size in bytes (4MB)                    | 0.2.0-beta |
 | `ojp.server.connectionIdleTimeout`   | `OJP_SERVER_CONNECTIONIDLETIMEOUT`   | long    | 30000     | Connection idle timeout in milliseconds                | 0.2.0-beta |
 | `ojp.server.maxConcurrentRequests`   | `OJP_SERVER_MAXCONCURRENTREQUESTS`   | int     | 200       | Global hard cap on concurrent admitted gRPC calls across **all** datasources and clients. Ordinary over-limit calls receive `RESOURCE_EXHAUSTED`. `0` disables the cap. Intended as **JVM self-protection, not workload shaping** — see [Global Concurrency Cap](#global-concurrency-cap-jvm-self-protection). | 0.4.0-beta |
-| `ojp.server.terminationAdmissionWaitMillis` | `OJP_SERVER_TERMINATIONADMISSIONWAITMILLIS` | int | 1000 | Maximum admission wait in milliseconds for contending session terminations. `0` disables waiting and queueing. | 1.2.0-M2 |
+| `ojp.server.terminationAdmissionWaitMillis` | `OJP_SERVER_TERMINATIONADMISSIONWAITMILLIS` | int | 1000 | Maximum admission wait in milliseconds for contending session terminations. `0` disables waiting and queueing. | 1.2.0 |
 
 #### Global Concurrency Cap (JVM self-protection)
 

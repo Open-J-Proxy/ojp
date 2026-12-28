@@ -62,7 +62,7 @@ sequenceDiagram
 
 ### Classification: Slow vs Fast
 
-Once the system has collected enough data about each operation (by default, 20 samples), it classifies each query shape as fast or slow. The default mode is `RELATIVE_FAST_BASELINE`: a *fast-query baseline* is computed as the median (50th percentile, configurable) of the EWMA averages of currently-fast query shapes, refreshed every 10 seconds. Each query shape's average is compared against that baseline. Already-classified slow operations are excluded from the baseline computation, so one very slow query shape cannot inflate the baseline and hide itself from classification.
+Once the system has collected enough data about each operation (by default, 20 samples), it classifies each query shape as fast or slow. The default mode is `RELATIVE_FAST_BASELINE`: a *fast-query baseline* is computed as the nearest-rank percentile (50th by default) of positive EWMAs from currently-fast query shapes that meet the sample minimum. The monitor refreshes this cached baseline on demand once the refresh interval has elapsed (10 seconds by default). Each query shape's average is compared against that baseline. Already-classified slow operations are excluded from the baseline computation, so one very slow query shape cannot inflate the baseline and hide itself from classification.
 
 An operation is classified as **slow** when **both** of the following hold:
 - Its average execution time is at least `minimumSlowQueryMs` (default: 100ms), **and**
@@ -80,11 +80,11 @@ Let's walk through a concrete example. Imagine your application has three query 
 - Order queries average 20ms  
 - Report queries average 500ms
 
-The fast-query baseline is the median of the currently-fast shapes: median(10ms, 20ms) = 15ms. The slow entry threshold is the higher of `minimumSlowQueryMs` (100ms) and `5 × 15ms = 75ms`, so the effective threshold is 100ms. Since 500ms ≥ 100ms, only the report queries are classified as slow. User and order queries stay fast.
+Suppose the baseline was last refreshed when only the user and order queries had enough samples. The nearest-rank 50th percentile of their averages (10ms and 20ms) is 10ms. The slow entry threshold is the higher of `minimumSlowQueryMs` (100ms) and `5 × 10ms = 50ms`, so the effective threshold is 100ms. Once the report queries have enough samples, their 500ms average exceeds the 100ms threshold even if the next baseline refresh includes all three shapes. User and order queries stay fast.
 
-If the report query later improves to 40ms, the recovery condition checks 40ms ≤ 3 × 15ms = 45ms, which is satisfied, so the operation recovers to fast.
+If the report query’s average later drops to 30ms, it meets the recovery threshold of 3 × 10ms and falls below the 100ms floor, so the operation recovers to fast.
 
-An alternative `ABSOLUTE_THRESHOLD` mode applies a simple fixed boundary: any operation averaging at or above `slowQueryThresholdMs` (default: 1000ms) is slow. This suits controlled benchmarks where you already know what "slow" means for your workload. See the Configuration section for how to switch modes.
+An alternative `ABSOLUTE_THRESHOLD` mode applies a simple fixed boundary: an operation that meets the sample minimum and averages at or above `slowQueryThresholdMs` (default: 1000ms) is slow. This suits controlled benchmarks where you already know what "slow" means for your workload. See the Configuration section for how to switch modes.
 
 > **AI Image Prompt**: Create a bar chart visualization showing query classification. Display multiple SQL queries as vertical bars with their average execution times. Draw a horizontal line representing the "fast baseline" and a dashed line at 5× that level labeled "Slow Threshold (5× baseline)". Color bars below the slow threshold green (fast) and above it red (slow). Add a second dashed line at 3× baseline labeled "Recovery Threshold". Add labels with actual times like "10ms", "20ms", "500ms".
 
@@ -315,7 +315,7 @@ Understanding what the Slow Query Segregation feature is doing in your productio
 
 ### Status Information
 
-The feature exposes status information that shows the current state of the slot management system. This includes how many operations are being tracked, the current overall average execution time, and how slots are currently allocated (how many slow slots are in use, how many fast slots, how many are borrowed).
+The feature exposes status information that shows the current state of the slot management system. This includes how many operations are being tracked, the last published global average of the per-operation EWMAs, and how slots are currently allocated (how many slow slots are in use, how many fast slots, how many are borrowed).
 
 You can access basic status information through OJP's logging output, which includes slot usage and classification statistics. For production monitoring, consider implementing custom JMX beans or logging parsers to extract performance metrics.
 

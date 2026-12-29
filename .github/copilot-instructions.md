@@ -6,12 +6,23 @@ This file provides guidance for GitHub Copilot working inside this repository. R
 
 ## Agent Behavior Guidelines
 
-- Use simple language and simple examples to explain things.
+- Use plain, simple language in explanations and documentation; briefly explain technical terms when needed.
+- Give a short example when it makes an idea easier to understand; leave it out when it adds little.
 - Be honest, even when the honest answer is "I don't know" or "this approach has problems."
 - Look for the best technical solution, not just the most convenient one.
 - Don't default to agreement — push back when something seems wrong or suboptimal.
 - Proactively offer questions, opinions, suggestions, and concerns rather than waiting to be asked.
 - When root-causing an issue or suggesting a solution, always report an honest confidence level — either as a percentage (0–100%) or as a label (Low / Medium / High) — and briefly explain what is driving that confidence or uncertainty.
+
+## Clear Writing and Diagrams
+
+- Keep documentation concise: include what readers need, and avoid repetition.
+- Use Mermaid for diagrams in Markdown.
+- Explain systems in layers: start with a component map that shows relationships, then show a specific flow, and add notes or focused flows for edge cases.
+- Before drawing a flow, trace the implementation. Show its trigger, assumptions, normal path, and end; use short action labels, group steps by component, and aim for 15 or fewer steps.
+- Keep a component map distinct from a sequence: it shows who talks to whom, not execution order.
+
+See [Knowledge in Layers: OJP's Simplified Flow Diagrams](https://medium.com/@rogeriorobetti/knowledge-in-layers-seeing-the-big-picture-with-ojps-simplified-flow-diagrams-5f877b79915c) for the guiding approach.
 
 ---
 
@@ -36,8 +47,11 @@ OJP is **an open-source, intelligent database proxy and connectivity control pla
 1. **ojp-server** – a standalone gRPC server that owns and controls the real database connection pools (HikariCP). Applications never connect directly to the database.
 2. **ojp-jdbc-driver** – a JDBC 4.2-compliant driver that clients drop in. Instead of opening real connections, it makes gRPC calls to ojp-server.
 
-```
-[Java App] --JDBC--> [ojp-jdbc-driver] --gRPC/HTTP2--> [ojp-server] --JDBC--> [Database]
+```mermaid
+flowchart LR
+    app[Java App] -->|JDBC| driver[ojp-jdbc-driver]
+    driver -->|gRPC / HTTP2| server[ojp-server]
+    server -->|JDBC| database[Database]
 ```
 
 Supported databases: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, DB2, H2.

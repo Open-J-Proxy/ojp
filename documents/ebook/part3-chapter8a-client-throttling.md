@@ -348,11 +348,33 @@ queries. Clients may occasionally push slightly more fast queries than the fast 
 absorb — but any resulting admission timeout feeds back through `observedPeak`, which then
 reduces the client limit. The system is self-correcting.
 
-**Startup warm-up:** Under `RELATIVE_FAST_BASELINE` mode (the default for SQS), the
-slow-query classification baseline does not exist until 20 samples have been processed. During
-startup, all queries compete for fast slots. If load is high at startup, an admission timeout
-may fire and `observedPeak` may dip temporarily. The 10% floor prevents clients from being
-throttled to zero. The AIMD recovery restores full throughput within seconds.
+### Classification and startup
+
+- **Per-operation EWMA.** The first recorded execution initializes the exponentially
+  weighted moving average for that SQL identity. Every subsequent execution updates it.
+- **Global average publication.** Admission-control diagnostics report the last published
+  arithmetic mean of the per-operation EWMAs. Each SQL identity contributes equally,
+  regardless of its execution count. A new identity triggers immediate publication. With
+  `ojp.server.slowQuerySegregation.updateGlobalAvgInterval` set to `0`, every recorded
+  execution publishes. With a positive interval, the first recorded execution at or after
+  the boundary triggers publication. There is no background timer.
+- **SQS classification.** Both modes use the operation’s EWMA once it has the configured
+  minimum sample count (20 per SQL identity by default). `RELATIVE_FAST_BASELINE` (the
+  default) applies its latency floor and entry and recovery multipliers against a separate
+  fast-query baseline. That baseline is cached separately and uses the configured
+  percentile of eligible fast operation averages. `ABSOLUTE_THRESHOLD` classifies an
+  eligible operation as slow when its EWMA meets or exceeds the configured
+  `slowQueryThresholdMs`. Neither mode reads the published global average.
+
+The first recorded execution publishes global timing information immediately, even while
+operations are still warming up. New identities and those below the sample minimum use
+the fast lane. Relative mode also uses the fast lane while no usable fast baseline is
+available. In absolute mode, the fixed threshold applies as soon as an identity meets
+the sample requirement.
+
+If fast-lane contention causes an admission timeout during warm-up, `observedPeak` may
+drop and tighten reactive client throttling. It recovers as successful slot releases
+accumulate.
 
 ### Recommended configuration
 

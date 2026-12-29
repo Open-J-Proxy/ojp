@@ -1,4 +1,4 @@
-import { OjpClient, OjpClientOptions } from '@ojp/node-driver';
+import { OjpClient, OjpClientOptions } from '@openjproxy/node-driver';
 
 export class ConnectionCleanupError extends Error {
   constructor(readonly operationError: unknown, readonly cleanupError: unknown) {

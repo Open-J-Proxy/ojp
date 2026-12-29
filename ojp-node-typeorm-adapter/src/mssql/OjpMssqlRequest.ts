@@ -1,4 +1,4 @@
-import { OjpClient, OjpTypedParam } from '@ojp/node-driver';
+import { OjpClient, OjpTypedParam } from '@openjproxy/node-driver';
 import { ConnectionCleanupError } from '../common/connections';
 import { stringifyBigInts } from '../common/rowShaping';
 import { OjpMssqlPool } from './OjpMssqlPool';
@@ -30,7 +30,7 @@ export type OjpMssqlQueryCallback = (err: Error | null, raw?: OjpMssqlRawResult)
  * "1", "2", ...`, matching the `@0, @1, @2, ...` placeholders `SqlServerDriver` emits). When
  * TypeORM passes an explicit type (from an `MssqlParameter`, itself only produced for
  * INSERT/UPDATE column values via `SqlServerDriver.parametrizeValue()`), the value is wrapped
- * in an `OjpTypedParam` so `@ojp/node-driver` binds it with that exact `ParameterType` instead
+ * in an `OjpTypedParam` so `@openjproxy/node-driver` binds it with that exact `ParameterType` instead
  * of inferring one from the raw JS value (see `mssqlTypes.ts` for the type-marker mapping).
  */
 export class OjpMssqlRequest {
@@ -71,7 +71,7 @@ export class OjpMssqlRequest {
       const client = this.target.activeClient;
       if (!client) {
         throw new Error(
-          '@ojp/node-typeorm-adapter: no active transaction session (begin() was not called, or the '
+          '@openjproxy/node-typeorm-adapter: no active transaction session (begin() was not called, or the '
           + 'transaction has already been committed/rolled back).',
         );
       }

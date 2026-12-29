@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { OjpClient } from '@ojp/node-driver';
+import { OjpClient } from '@openjproxy/node-driver';
 import { stringifyBigInts } from '../common/rowShaping';
 import { detectCommand, matchTransactionSentinel, producesResultSet, translatePositionalParams } from './sqlTranslate';
 

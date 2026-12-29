@@ -21,6 +21,7 @@
         <slf4j.version>2.0.20</slf4j.version>
         <maven.compiler.source>25</maven.compiler.source>
         <maven.compiler.target>25</maven.compiler.target>
+        <ojp.shade.skip>false</ojp.shade.skip>
     </properties>
 
     <dependencyManagement>
@@ -38,6 +39,15 @@
                 <version>2.22.3</version>
                 <scope>import</scope>
                 <type>pom</type>
+            </dependency>
+            <!-- Keep transitive OpenTelemetry artifacts at the core version (the older Prometheus exporter
+                 otherwise pulls in an opentelemetry-exporter-common that breaks the OTLP exporter) -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <!-- Keep the OpenTelemetry incubator API aligned with the core API/SDK (the SDK uses incubator
                  bound-instrument classes since 1.65.0; a stale transitive jar causes NoClassDefFoundError) -->
@@ -304,6 +314,7 @@
                 <artifactId>maven-shade-plugin</artifactId>
                 <version>3.5.1</version>
                 <configuration>
+                    <skip>${ojp.shade.skip}</skip>
                     <createDependencyReducedPom>false</createDependencyReducedPom>
                     <filters>
                         <filter>
@@ -428,6 +439,48 @@
     <description>OJP Server (Open J Proxy)</description>
 
     <profiles>
+        <profile>
+            <id>verify-tested-server</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.5.1</version>
+                        <executions>
+                            <execution>
+                                <id>restore-tested-server</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>cp</executable>
+                                    <arguments>
+                                        <argument>${ojp.tested.server.path}</argument>
+                                        <argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>verify-tested-server-checksum</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>sha256sum</executable>
+                                    <arguments>
+                                        <argument>--check</argument>
+                                        <argument>${ojp.tested.server.checksum}</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- Opt-in profile: builds the Docker image and runs OjpDockerImageIT.
              Requires ojp-libs/ to be populated and Docker daemon to be running.
              Usage: mvn verify -pl ojp-server -am -Pdocker-build -->

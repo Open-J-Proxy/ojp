@@ -7,19 +7,6 @@ on:
         description: OJP release version
         required: true
         type: string
-  pull_request:
-    paths:
-      - '.github/workflows/odbc-release-build.yml'
-      - '.github/workflows/release-odbc.yml'
-      - '.github/workflows/release.yml'
-      - 'ojp-client-cpp-odbc/**'
-      - 'ojp-grpc-contract/proto/**'
-      - 'scripts/odbc-release-plan.py'
-      - 'scripts/package-odbc-release.py'
-      - 'scripts/checksum-odbc-release.py'
-      - 'scripts/check_odbc_exports.py'
-      - 'scripts/test_odbc_exports.py'
-      - 'scripts/test*odbc-release*.py'
 
 permissions:
   contents: read

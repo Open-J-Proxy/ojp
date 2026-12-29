@@ -42,7 +42,7 @@ The total slot count follows the datasource pool size (or XA transaction slot co
 
 When segregation is enabled, OJP tracks SQL execution times by statement hash.
 
-- A query becomes **slow** when its rolling average is at least **2x** the global average.
+- Once an operation has enough samples, relative mode compares its EWMA with the fast-query baseline and applies the configured floor and multipliers. Absolute mode compares the EWMA with a fixed latency threshold. The published global average is reported in admission-control diagnostics.
 - Slow and fast lanes stay isolated, but idle slots can be borrowed after the configured idle timeout.
 
 ### 3. Backpressure happens before pool borrow

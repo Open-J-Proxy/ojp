@@ -1,0 +1,45 @@
+name: Release H2 gate verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/actions/release-h2-gate/**'
+      - '.github/workflows/release-h2-gate.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/release-node.yml'
+      - '.github/workflows/release-odbc.yml'
+      - '.github/workflows/docker-build.yml'
+      - 'scripts/build-release-h2-targets.sh'
+      - 'ojp-server/pom.xml'
+      - 'ojp-jdbc-driver/src/test/java/org/openjproxy/jdbc/h2/H2ReleaseGateIntegrationTest.java'
+      - 'ojp-jdbc-driver/src/test/resources/release_h2_gate_connection.csv'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h2-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build server targets
+        id: targets
+        run: bash scripts/build-release-h2-targets.sh
+      - name: Run every client against every server target
+        uses: ./.github/actions/release-h2-gate
+        with:
+          clients: all
+          server-jar: ${{ steps.targets.outputs.server-jar }}
+          h2-driver-dir: ojp-server/ojp-libs
+          standard-image: ojp-release-gate:standard
+          slim-image: ojp-release-gate:slim
+          full-image: ojp-release-gate:full

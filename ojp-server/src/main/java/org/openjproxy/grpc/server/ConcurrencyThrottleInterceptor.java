@@ -233,21 +233,12 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     private void runDeferred(DeferredTermination pending, Context context, Context.CancellationListener onCancel,
             ServerCall<?, ?> call, long expires) {
         boolean acquired = false;
-        Status rejection;
+        boolean registered = true;
         try {
-            try {
-                acquired = !pending.cancelled && !terminationWaitingStopped && awaitTerminationSlot(pending, expires);
-                rejection = finishWaiting(pending, context, expires, acquired);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                removeWaiter(pending);
-                rejection = terminationWaitingStopped ? SHUTTING_DOWN : Status.CANCELLED;
-            } catch (RuntimeException | Error failure) {
-                removeWaiter(pending);
-                throw failure;
-            } finally {
-                context.removeListener(onCancel);
-            }
+            acquired = !pending.cancelled && !terminationWaitingStopped && awaitTerminationSlot(pending, expires);
+            Status rejection = finishWaiting(pending, context, expires, acquired);
+            registered = false;
+            context.removeListener(onCancel);
 
             if (!context.isCancelled()) {
                 if (rejection == null) {
@@ -256,10 +247,19 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
                     call.close(rejection, new Metadata());
                 }
             }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            if (!context.isCancelled()) {
+                call.close(terminationWaitingStopped ? SHUTTING_DOWN : Status.CANCELLED, new Metadata());
+            }
         } catch (RuntimeException failure) {
             log.error("Deferred termination failed", failure);
             call.close(Status.INTERNAL, new Metadata());
         } finally {
+            if (registered) {
+                removeWaiter(pending);
+                context.removeListener(onCancel);
+            }
             if (acquired) {
                 releaseExecution(true);
             }

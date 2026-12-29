@@ -541,9 +541,11 @@ class ConcurrencyCleanupReservationTest {
         var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
         var holder = interceptor.interceptCall(call(cleanup), new Metadata(), (tracked, headers) ->
                 new ServerCall.Listener<>() { });
+        var pending = call(cleanup);
+        var metadata = new Metadata();
         try {
             assertThrows(RejectedExecutionException.class,
-                    () -> interceptor.interceptCall(call(cleanup), new Metadata(), (tracked, headers) -> {
+                    () -> interceptor.interceptCall(pending, metadata, (tracked, headers) -> {
                         throw new RejectedExecutionException("test dispatch");
                     }));
             assertEquals(0, interceptor.getWaitingTerminationCount());

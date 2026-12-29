@@ -57,6 +57,9 @@ class AdmissionControlManagerTest {
         assertEquals("ok", result);
         assertEquals(0, admissionManager.getSlotManager().getActiveFastOperations());
         assertTrue(admissionManager.getStatus().contains("admissionControlOnly=true"));
+        assertEquals(1, admissionManager.getPerformanceMonitor().getTotalExecutionCount());
+        assertEquals(admissionManager.getOperationAverageTime("admission-op"),
+                admissionManager.getOverallAverageExecutionTime(), 0.001);
     }
 
     @Test
@@ -95,6 +98,19 @@ class AdmissionControlManagerTest {
 
         // Check that performance was still recorded
         assertTrue(disabledManager.getOperationAverageTime(operationHash) > 0);
+    }
+
+    @Test
+    void shouldPublishTimingWhenAdmissionControlIsDisabled() throws Exception {
+        AdmissionControlManager disabledManager = new AdmissionControlManager(10, 20, 100, 5000, 1000, false);
+        assertEquals("ok", disabledManager.executeWithSegregation("operation", () -> "ok"));
+
+        assertEquals(1, disabledManager.getPerformanceMonitor().getTrackedOperationCount());
+        assertEquals(1, disabledManager.getPerformanceMonitor().getTotalExecutionCount());
+        assertEquals(disabledManager.getOperationAverageTime("operation"),
+                disabledManager.getOverallAverageExecutionTime(), 0.001);
+        assertFalse(disabledManager.isSlowOperation("operation"));
+        assertEquals("AdmissionControlManager[enabled=false]", disabledManager.getStatus());
     }
 
     @Test

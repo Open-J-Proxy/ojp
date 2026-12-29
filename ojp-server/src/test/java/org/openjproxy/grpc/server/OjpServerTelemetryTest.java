@@ -73,4 +73,17 @@ class OjpServerTelemetryTest {
 		assertNotNull(telemetry.createServerInterceptor());
 	}
 
+	@Test
+	void shouldCreateGrpcTelemetryWhenOtlpTracingIsEnabled() {
+		OjpServerTelemetry telemetryFactory = new OjpServerTelemetry();
+		GrpcTelemetry telemetry = telemetryFactory.createGrpcTelemetry(
+				9193,
+				List.of(IpWhitelistValidator.ALLOW_ALL_IPS),
+				true, "otlp", "http://localhost:4317", "ojp-server", 1.0,
+				true, true); // grpcMetricsEnabled, poolMetricsEnabled
+
+		assertNotNull(telemetry);
+		assertNotNull(telemetry.createServerInterceptor());
+	}
+
 }

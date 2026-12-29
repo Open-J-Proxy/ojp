@@ -107,7 +107,7 @@ Start with Chapter 3 (Quick Start Guide) for immediate hands-on experience, then
 
 ### For Non-Java Applications
 
-1. [Basic Non-Java Clients](part1-chapter3-quickstart.md#331-basic-non-java-clients) — .NET, Python, Go, PHP, Ruby, Dart, and C++ examples with separate implementation/test boundaries.
+1. [Basic Non-Java Clients](part1-chapter3-quickstart.md#331-basic-non-java-clients) — Node.js, .NET, Python, Go, PHP, Ruby, Dart, and C++ examples with separate implementation/test boundaries.
 2. [Non-Java APIs and ODBC Bridges](part2-chapter7-framework-integration.md#79-non-java-apis-and-odbc-bridges) — native APIs versus experimental wrapper routes.
 3. [Delphi FireDAC / ODBC](../guides/DELPHI_FIREDAC_ODBC.md) — unvalidated configuration probe, current blockers, and diagnostics.
 

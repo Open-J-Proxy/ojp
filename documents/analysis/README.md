@@ -9,6 +9,12 @@ describes the optimized Slim and extensible Full runtimes, release gates, measur
 
 ## Latest Analysis (December 2026)
 
+### Post-quantum TLS
+
+[POST_QUANTUM_TLS_ANALYSIS.md](./POST_QUANTUM_TLS_ANALYSIS.md) evaluates
+hybrid TLS for the OJP server and multi-language clients, including provider
+constraints, compatibility and strict-mode rollout, and verification gates.
+
 ### Python Client Distribution
 
 [PYTHON_CLIENT_DISTRIBUTION_ANALYSIS.md](./PYTHON_CLIENT_DISTRIBUTION_ANALYSIS.md)

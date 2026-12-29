@@ -144,20 +144,20 @@ The telemetry system can be configured through JVM system properties or environm
 **Enable Zipkin tracing (JVM properties):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.endpoint=http://zipkin:9411/api/v2/spans \
-  -Dojp.tracing.serviceName=my-ojp-server
+  -Dojp.tracing.serviceName=my-ojp-server \
+  -jar ojp-server.jar
 ```
 
 **Enable OTLP tracing (e.g. Jaeger, Grafana Tempo):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
   -Dojp.tracing.endpoint=http://jaeger:4317 \
-  -Dojp.tracing.sampleRate=0.1
+  -Dojp.tracing.sampleRate=0.1 \
+  -jar ojp-server.jar
 ```
 
 **Using Environment Variables:**
@@ -179,7 +179,7 @@ OJP records per-statement SQL execution metrics for every query flowing through 
 |--------|------|-------------|
 | `ojp.sql.execution.time` | Histogram | Execution time in ms per SQL statement. Exposes `_bucket`, `_count`, `_sum` in Prometheus. |
 | `ojp.sql.executions` | Counter | Total number of executions per SQL statement. |
-| `ojp.sql.slow.executions` | Counter | Executions classified as "slow" (≥2× overall average) per SQL statement. |
+| `ojp.sql.slow.executions` | Counter | Executions classified as slow under the datasource’s configured classification mode, per SQL statement. |
 
 All three metrics carry an `sql.statement` label containing the actual SQL text (with parameters as `?` placeholders).
 
@@ -273,9 +273,9 @@ docker run -d -p 9411:9411 openzipkin/zipkin
 Start OJP with tracing enabled:
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
-  -Dojp.tracing.endpoint=http://localhost:9411/api/v2/spans
+  -Dojp.tracing.endpoint=http://localhost:9411/api/v2/spans \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:9411` in your browser to view traces.
@@ -293,10 +293,10 @@ docker run -d \
 Start OJP with OTLP tracing enabled:
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
-  -Dojp.tracing.endpoint=http://localhost:4317
+  -Dojp.tracing.endpoint=http://localhost:4317 \
+  -jar ojp-server.jar
 ```
 
 Open `http://localhost:16686` in your browser to view traces in Jaeger.

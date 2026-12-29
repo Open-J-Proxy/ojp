@@ -39,6 +39,15 @@
                 <scope>import</scope>
                 <type>pom</type>
             </dependency>
+            <!-- Keep transitive OpenTelemetry artifacts at the core version (the older Prometheus exporter
+                 otherwise pulls in an opentelemetry-exporter-common that breaks the OTLP exporter) -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <!-- Keep the OpenTelemetry incubator API aligned with the core API/SDK (the SDK uses incubator
                  bound-instrument classes since 1.65.0; a stale transitive jar causes NoClassDefFoundError) -->
             <dependency>

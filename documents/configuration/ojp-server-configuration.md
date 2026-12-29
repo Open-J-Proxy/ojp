@@ -145,9 +145,9 @@ OJP Server supports property placeholders in JDBC URLs to enable server-side SSL
 ```bash
 # JVM properties
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.server.sslrootcert=/etc/ojp/certs/ca-cert.pem \
-  -Dojp.server.sslcert=/etc/ojp/certs/client-cert.pem
+  -Dojp.server.sslcert=/etc/ojp/certs/client-cert.pem \
+  -jar ojp-server.jar
 
 # Environment variables
 export OJP_SERVER_SSLROOTCERT=/etc/ojp/certs/ca-cert.pem
@@ -192,20 +192,20 @@ Distributed tracing is **disabled by default**. When enabled, OJP emits OpenTele
 **Enable Zipkin tracing:**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.endpoint=http://zipkin:9411/api/v2/spans \
-  -Dojp.tracing.serviceName=my-ojp-server
+  -Dojp.tracing.serviceName=my-ojp-server \
+  -jar ojp-server.jar
 ```
 
 **Enable OTLP tracing (Jaeger / Grafana Tempo / OpenTelemetry Collector):**
 ```bash
 java -Duser.timezone=UTC \
-  -jar ojp-server.jar \
   -Dojp.tracing.enabled=true \
   -Dojp.tracing.exporter=otlp \
   -Dojp.tracing.endpoint=http://jaeger:4317 \
-  -Dojp.tracing.sampleRate=0.1
+  -Dojp.tracing.sampleRate=0.1 \
+  -jar ojp-server.jar
 ```
 
 For full integration examples including Docker Compose setups, see the **[Telemetry Documentation](../telemetry/README.md)**.
@@ -534,9 +534,10 @@ The Slow Query Segregation feature monitors all database operations and classifi
 ### How It Works
 
 1. **Operation Monitoring**: Every SQL operation is tracked using a hash of the SQL statement
-2. **Execution Time Tracking**: Execution times are recorded and averaged using a weighted formula: `new_average = ((stored_average * 4) + new_measurement) / 5`
+2. **Execution Time Tracking**: The first measurement initializes the operation’s exponentially weighted moving average (EWMA). Each subsequent measurement updates it using `new_average = ((stored_average * 4) + new_measurement) / 5`.
 3. **Classification**:
-   - `RELATIVE_FAST_BASELINE` (default): compares each query-shape average against a fast baseline (default median of currently-fast query-shape averages), with hysteresis for stable enter/recover behavior.
+   - Both modes require the configured minimum sample count for the operation. Each mode uses the operation’s EWMA independently of global average publication.
+   - `RELATIVE_FAST_BASELINE` (default): compares each query-shape average against a separate fast baseline (by default, the nearest-rank 50th percentile of eligible fast query-shape averages), with hysteresis for stable enter/recover behavior.
    - `ABSOLUTE_THRESHOLD`: operation average is **greater than or equal to** `ojp.server.slowQuerySegregation.slowQueryThresholdMs` (deterministic mode).
    - In relative mode, already-classified slow query-shapes are excluded from the baseline to prevent baseline pollution.
    - `minimumSlowQueryMs` prevents tiny-latency operations from being marked slow when baseline is very low.
@@ -562,6 +563,9 @@ ojp.server.slowQuerySegregation.slowSlotTimeout=120000
 # Timeout for acquiring fast operation slots (milliseconds)
 ojp.server.slowQuerySegregation.fastSlotTimeout=60000
 
+# Global average publication interval in seconds
+ojp.server.slowQuerySegregation.updateGlobalAvgInterval=300
+
 # Classification mode (`RELATIVE_FAST_BASELINE` or `ABSOLUTE_THRESHOLD`)
 ojp.server.slowQuerySegregation.classificationMode=RELATIVE_FAST_BASELINE
 
@@ -579,6 +583,27 @@ ojp.server.slowQuerySegregation.slowQueryThresholdMs=1000
 # Admission queue depth cap across all admission-control modes (0 = auto)
 ojp.server.admissionControl.maxQueueDepth=0
 ```
+
+### How the global average is published
+
+SQS maintains an EWMA for each distinct SQL identity in the datasource’s monitor. It updates the operation’s EWMA on every recorded execution. The global average is the arithmetic mean of those per-operation averages, with equal weight for each tracked SQL identity regardless of how often it executes.
+
+`ojp.server.slowQuerySegregation.updateGlobalAvgInterval` controls publication frequency in seconds and defaults to `300`. EWMA and running-sum maintenance continue between publications.
+
+- The first recorded execution of a new SQL identity publishes the global average immediately and starts a new refresh interval.
+- An interval of `0` publishes the global average after every recorded execution.
+- With a positive interval, the first recorded execution at or after the refresh boundary publishes the global average. The boundary is measured from the last publication. If the datasource is idle at the boundary, publication waits for the next execution. There is no independent background timer.
+
+With a 300-second interval, the following example considers only existing SQL identities after the last publication. A new SQL identity would trigger immediate publication independently of the interval.
+
+| Event | Global average published? |
+| --- | --- |
+| Last publication at 10:00:00 | Yes |
+| Existing SQL identity executes at 10:04:30 | No |
+| Existing SQL identity executes at 10:05:00 | Yes |
+| Alternatively, no execution occurs at or after 10:05:00 | No, until the next execution |
+
+[PR #918](https://github.com/Open-J-Proxy/ojp/pull/918) preserves these publication rules. It maintains a compensated running sum by replacing only the changed operation’s contribution. Publication normally divides that sum by the number of tracked operations, avoiding a full scan. The monitor falls back to summing the stored averages if the compensated sum is non-finite.
 
 ### Benefits
 

@@ -45,7 +45,7 @@ Each level includes all lower levels.
 
 ## 3) Coverage Targets by Database (Java Reference)
 
-These targets reflect the integration suites and CI gates in `ojp-jdbc-driver`. The mTLS tests exercise JDBC and XA operations against two servers, while failure and recovery are also covered by separate multinode tests. Those tests alone do not establish that all combined L10 failure scenarios run over mTLS; certification requires passing the criteria in section 6.
+These targets reflect the integration suites and CI gates in `ojp-jdbc-driver`. The mTLS tests exercise JDBC and XA operations against two servers, while failure and recovery are also covered by separate multinode tests. Those tests alone do not establish that all combined L10 failure scenarios run over mTLS; certification requires passing the criteria in section 7.
 
 | Database | Target level | Evidence highlights |
 |---|---:|---|
@@ -70,22 +70,30 @@ These entries describe the levels targeted by the language client modules; they 
 | Client | Database | Target level | Evidence |
 |---|---|---:|---|
 | C++ ODBC (`ojp-client-cpp-odbc`) | H2 | **L9** | H2 L1-L9 integration suites passed, including XA lifecycle and resource-manager integration. |
-| C++ ODBC (`ojp-client-cpp-odbc`) | SQL Server | **L10** | SQL Server combined multinode/XA suite runs against two mTLS servers and checks trusted, missing and untrusted client certificates. |
 | C++ ODBC (`ojp-client-cpp-odbc`) | PostgreSQL | **L10** | PostgreSQL combined multinode/XA suite runs against two mTLS servers and checks trusted, missing and untrusted client certificates. |
+| C++ ODBC (`ojp-client-cpp-odbc`) | SQL Server | **L10** | SQL Server combined multinode/XA suite runs against two mTLS servers and checks trusted, missing and untrusted client certificates. |
 | C++ ODBC (`ojp-client-cpp-odbc`) | MariaDB / MySQL | **L10** | Shared MariaDB combined multinode/XA suite runs every database CSV row against two mTLS servers, including certificate rejection checks. |
-| Node.js (`ojp-node-driver`) | MariaDB | **L10** | Combined multinode/XA and recovery scenarios over mTLS, including trusted, missing and untrusted client certificates. |
-| Node.js (`ojp-node-driver`) | MySQL | **L10** | Combined multinode/XA and recovery scenarios over mTLS, including trusted, missing and untrusted client certificates. |
+| C++ ODBC (`ojp-client-cpp-odbc`) | Oracle | **L10** | Oracle cumulative L1-L10 integration coverage, including XA and two-server mTLS. |
+| C++ ODBC (`ojp-client-cpp-odbc`) | DB2 | **L10** | DB2 cumulative L1-L10 integration coverage, including XA and two-server mTLS. |
+| C++ ODBC (`ojp-client-cpp-odbc`) | CockroachDB | **L8** | CockroachDB L1-L8 coverage; XA is not supported. |
+| Node.js (`ojp-node-driver`) | H2 | **L9** | H2 L1-L9 integration suites include XA lifecycle and resource-manager integration. |
+| Node.js (`ojp-node-driver`) | PostgreSQL | **L10** | Combined multinode/XA and recovery scenarios over mTLS, including trusted, missing and untrusted client certificates. |
+| Node.js (`ojp-node-driver`) | SQL Server | **L10** | Combined multinode/XA and recovery scenarios over mTLS, including trusted, missing and untrusted client certificates. |
+| Node.js (`ojp-node-driver`) | MariaDB / MySQL | **L10** | Combined multinode/XA and recovery scenarios over mTLS, including trusted, missing and untrusted client certificates. |
+| Node.js (`ojp-node-driver`) | Oracle | **L10** | Oracle cumulative L1-L10 coverage, including XA and two-server mTLS. |
+| Node.js (`ojp-node-driver`) | DB2 | **L10** | DB2 cumulative L1-L10 coverage, including XA and two-server mTLS. |
+| Node.js (`ojp-node-driver`) | CockroachDB | **L8** | CockroachDB L1-L8 coverage; XA is not supported. |
 | Go (`ojp-client-go-database-sql`) | H2 | **L3** | L1-L3 are covered by `client/h2_l1_integration_test.go`, `client/h2_l2_integration_test.go`, `client/h2_l3_integration_test.go`, and `client/h2_l3_fetch_integration_test.go`. |
 | Dart (`ojp-client-dart-drift`) | H2 | **L1** | `test/h2_l1_integration_test.dart` exercises the real-server CRUD and lifecycle path. |
 | .NET ADO.NET (`ojp-client-dotnet-ado-net`) | H2 | **L1** | `tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` exercises the real-server CRUD/lifecycle path using `TestData/h2_l1_connection.csv`. |
 | PHP PDO-compatible (`ojp-client-php-pdo`) | H2 | **L1** | `tests/h2_l1_integration.php` exercises the real-server CRUD and lifecycle path. |
-| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L4** | `tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L4 behavior, including the CSV-backed L2 type/statement matrix. |
-| Python DB-API (`ojp-client-python-dbapi`) | PostgreSQL | **L4** | `tests/test_database.py` covers cumulative L1-L4 behavior and the PostgreSQL-specific L2 types and result-producing DML. |
-| Python DB-API (`ojp-client-python-dbapi`) | MySQL / MariaDB | **L2** | `tests/test_database.py` covers the L2 scalar, Boolean/binary/time, generated-key and statement cases using each database's CSV row. |
-| Python DB-API (`ojp-client-python-dbapi`) | Oracle | **L2** | `tests/test_database.py` covers scalar bindings, Oracle NUMBER/RAW/DATE, generated keys and statement behavior. |
-| Python DB-API (`ojp-client-python-dbapi`) | SQL Server | **L2** | `tests/test_database.py` covers scalar bindings, BIT/VARBINARY/DATETIME2, generated keys and OUTPUT result rows. |
-| Python DB-API (`ojp-client-python-dbapi`) | DB2 | **L2** | `tests/test_database.py` covers scalar bindings, Boolean/binary/time, generated keys and FINAL TABLE result rows. |
-| Python DB-API (`ojp-client-python-dbapi`) | CockroachDB | **L2** | `tests/test_database.py` covers scalar bindings, BYTES/Boolean/time, generated keys and RETURNING result rows. |
+| Python DB-API (`ojp-client-python-dbapi`) | H2 | **L9** | `tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L9 behavior, including XA. |
+| Python DB-API (`ojp-client-python-dbapi`) | PostgreSQL | **L10** | Cumulative L1-L9 database coverage plus two-server mTLS L10. |
+| Python DB-API (`ojp-client-python-dbapi`) | MySQL / MariaDB | **L10** | Cumulative L1-L9 database coverage plus two-server mTLS L10. |
+| Python DB-API (`ojp-client-python-dbapi`) | Oracle | **L10** | Cumulative L1-L9 database coverage plus two-server mTLS L10. |
+| Python DB-API (`ojp-client-python-dbapi`) | SQL Server | **L10** | Cumulative L1-L9 database coverage plus two-server mTLS L10. |
+| Python DB-API (`ojp-client-python-dbapi`) | DB2 | **L10** | Cumulative L1-L9 database coverage plus two-server mTLS L10. |
+| Python DB-API (`ojp-client-python-dbapi`) | CockroachDB | **L8** | Cumulative L1-L8 coverage; XA is not supported. |
 | Ruby DBI (`ojp-client-ruby-dbi`) | H2 | **L1** | `test/integration/h2_l1_test.rb` exercises the real-server CRUD and lifecycle path. |
 
 ### Important interpretation note
@@ -104,21 +112,28 @@ These levels are based on each language client's own integration tests and are i
 | **C++ ODBC** | SQL Server | **L10** | `cpp-odbc-sqlserver-test` runs L1-L10 with required mTLS on both servers, including `sqlserver_l10_integration_test.cpp`. |
 | **C++ ODBC** | PostgreSQL | **L10** | `cpp-odbc-postgres-test` runs L1-L10 with required mTLS on both servers, including `postgresql_l10_integration_test.cpp`. |
 | **C++ ODBC** | MariaDB / MySQL | **L10** | `cpp-odbc-mariadb-test` runs L1-L10 for both database CSV rows with required mTLS on both servers, including `mariadb_l10_integration_test.cpp`. |
-| **Node.js** | PostgreSQL | **L9** | `ojp-node-driver/test/integration.postgres.l1.test.ts` through `integration.postgres.l8.test.ts` cover CRUD/lifecycle, typed values, transactions/savepoints, result-set pagination, hydrated `BYTEA`/`TEXT` round trips, session affinity, multinode health/recovery, bounded stateless failover and redistribution, safe SQL/transaction/sticky-session error handling, and pool-exhaustion behavior. `ojp-node-driver/test/integration.xa.postgres.test.ts` adds XA commit/rollback/recovery, timeout and resource-manager semantics, and multinode affinity/failover safety. |
+| **C++ ODBC** | Oracle | **L10** | Oracle L1-L10 integration suites, including XA and mTLS coverage. |
+| **C++ ODBC** | DB2 | **L10** | DB2 L1-L10 integration suites, including XA and mTLS coverage. |
+| **C++ ODBC** | CockroachDB | **L8** | CockroachDB L1-L8 coverage; XA is not supported. |
+| **Node.js** | H2 | **L9** | `ojp-node-driver/test/integration.h2.l1.test.ts` through `integration.h2.l9.test.ts` cover cumulative CRUD through XA. |
+| **Node.js** | PostgreSQL | **L10** | PostgreSQL L1-L9 suites plus `integration.postgres.l10.test.ts` cover combined SQL/XA behavior and mTLS. |
 | **Node.js** | SQL Server | **L10** | `ojp-node-driver/test/integration.sqlServerL10.test.ts` combines SQL and XA outcomes, stateless failover/recovery, sticky-session and XA affinity failures over two mTLS endpoints, and missing/untrusted certificate rejection. Existing SQL Server suites provide the full L1-L9 cumulative coverage. |
-| **Node.js** | MariaDB | **L8** | `ojp-node-driver/test/integration.mariadb.l1.test.ts` through `integration.mariadb.l8.test.ts` cover CRUD, types, cursors, transactions, LOBs, affinity and multinode recovery. |
-| **Node.js** | MySQL | **L8** | `ojp-node-driver/test/integration.mysql.l1.test.ts` through `integration.mysql.l8.test.ts` cover CRUD, types, cursors, transactions, LOBs, affinity and multinode recovery. |
+| **Node.js** | MariaDB | **L10** | `ojp-node-driver/test/mysqlMariaDbL10Suite.ts` and `integration.mariadb.l10.test.ts` cover cumulative SQL/XA behavior and mTLS. |
+| **Node.js** | MySQL | **L10** | `ojp-node-driver/test/mysqlMariaDbL10Suite.ts` and `integration.mysql.l10.test.ts` cover cumulative SQL/XA behavior and mTLS. |
+| **Node.js** | Oracle | **L10** | Oracle L1-L9 suites plus `integration.oracle.l10.test.ts` cover cumulative SQL/XA behavior and mTLS. |
+| **Node.js** | DB2 | **L10** | DB2 L1-L9 suites plus `integration.db2.l10.test.ts` cover cumulative SQL/XA behavior and mTLS. |
+| **Node.js** | CockroachDB | **L8** | CockroachDB L1-L8 suites cover CRUD through multinode recovery; XA is not supported. |
 | **Go** | H2 | **L3** | L1-L3 real-server integration coverage: `ojp-client-go-database-sql/client/h2_l1_integration_test.go`, `h2_l2_integration_test.go`, `h2_l3_integration_test.go`, and `h2_l3_fetch_integration_test.go`. |
 | **Dart** | H2 | **L1** | `ojp-client-dart-drift/test/h2_l1_integration_test.dart` |
-| **.NET ADO.NET** | H2 | **L1** | `ojp-client-dotnet-ado-net/tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` |
+| **.NET ADO.NET** | H2 | **Not yet confirmed** | The opt-in `ojp-client-dotnet-ado-net/tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` suite exists, but CI does not yet confirm it. |
 | **PHP PDO-compatible** | H2 | **L1** | `ojp-client-php-pdo/tests/h2_l1_integration.php` |
-| **Python DB-API 2.0** | H2 | **L4** | `ojp-client-python-dbapi/tests/test_h2.py` and `tests/test_database.py`; cumulative L1-L4 plus L2 typed parameters, statements, generated keys and update-result routing. |
-| **Python DB-API 2.0** | PostgreSQL | **L4** | `ojp-client-python-dbapi/tests/test_database.py`; cumulative CRUD, L2 type/statement coverage, pagination and transaction/savepoint cases. |
-| **Python DB-API 2.0** | MySQL / MariaDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, generated-key and database-specific type suites. |
-| **Python DB-API 2.0** | Oracle | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, NUMBER/RAW/DATE and generated-key suites. |
-| **Python DB-API 2.0** | SQL Server | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BIT/VARBINARY/DATETIME2 and OUTPUT suites. |
-| **Python DB-API 2.0** | DB2 | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, Boolean/binary/time and FINAL TABLE suites. |
-| **Python DB-API 2.0** | CockroachDB | **L2** | `ojp-client-python-dbapi/tests/test_database.py`; CSV-backed L2 scalar, BYTES/Boolean/time and RETURNING suites. |
+| **Python DB-API 2.0** | H2 | **L9** | `ojp-client-python-dbapi/tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L9 behavior. |
+| **Python DB-API 2.0** | PostgreSQL | **L10** | Cumulative L1-L9 suites plus two-server mTLS; SQL, transaction, XA and recovery outcomes are covered. |
+| **Python DB-API 2.0** | MySQL / MariaDB | **L10** | Cumulative L1-L9 suites plus two-server mTLS; SQL, transaction, XA and recovery outcomes are covered. |
+| **Python DB-API 2.0** | Oracle | **L10** | Cumulative L1-L9 suites plus two-server mTLS; SQL, transaction, XA and recovery outcomes are covered. |
+| **Python DB-API 2.0** | SQL Server | **L10** | Cumulative L1-L9 suites plus two-server mTLS; SQL, transaction, XA and recovery outcomes are covered. |
+| **Python DB-API 2.0** | DB2 | **L10** | Cumulative L1-L9 suites plus two-server mTLS; SQL, transaction, XA and recovery outcomes are covered. |
+| **Python DB-API 2.0** | CockroachDB | **L8** | Cumulative L1-L8 suites; XA is not supported. |
 | **Ruby DBI** | H2 | **L1** | `ojp-client-ruby-dbi/test/integration/h2_l1_test.rb` |
 
 PostgreSQL L5 is assessed against the PostgreSQL Java JDBC reference's
@@ -150,7 +165,7 @@ When publishing a new language client, report:
 - database-by-database achieved level,
 - explicit gaps by level (for example: “L9 missing for MySQL and DB2”).
 
-## 5) Non-Java Client Implementations
+## 6) Non-Java Client Implementations
 
 The following table records the implemented target level and its real-server integration suite for each non-Java client module. A passing CI run is required before treating the level as test-proven.
 
@@ -160,22 +175,35 @@ The following table records the implemented target level and its real-server int
 | **C++ ODBC** | SQL Server | **L10** | `ojp-client-cpp-odbc/tests/sqlserver_l10_integration_test.cpp`: combined operational/XA behavior over mTLS, with successful authentication and missing/untrusted certificate rejection on every endpoint. |
 | **C++ ODBC** | PostgreSQL | **L10** | `ojp-client-cpp-odbc/tests/postgresql_l10_integration_test.cpp`: combined operational/XA behavior over mTLS, with successful authentication and missing/untrusted certificate rejection on every endpoint. |
 | **C++ ODBC** | MariaDB / MySQL | **L10** | `ojp-client-cpp-odbc/tests/mariadb_l10_integration_test.cpp`: combined operational/XA behavior over mTLS for both CSV rows, with certificate authentication/rejection on every endpoint. |
-| **Node.js** | PostgreSQL | **L9** | `ojp-node-driver/test/integration.postgres.l1.test.ts` through `integration.postgres.l8.test.ts`; L5 exercises the JDBC-compatible hydrated `BYTEA`/`TEXT` path, L6 validates PostgreSQL session affinity, L7 validates multinode operations and safe pool recovery, and L8 validates failover/recovery, redistribution, and non-replay of unsafe/resource-exhausted operations. `ojp-node-driver/test/integration.xa.postgres.test.ts` covers the XA lifecycle, recovery, resource-manager identity, timeout behavior, and multinode affinity/failover. |
+| **C++ ODBC** | Oracle | **L10** | Oracle cumulative L1-L10 integration suites. |
+| **C++ ODBC** | DB2 | **L10** | DB2 cumulative L1-L10 integration suites. |
+| **C++ ODBC** | CockroachDB | **L8** | CockroachDB cumulative L1-L8 suites; XA is not supported. |
+| **Node.js** | H2 | **L9** | `ojp-node-driver/test/integration.h2.l9.test.ts` covers cumulative L1-L9 behavior, including XA. |
+| **Node.js** | PostgreSQL | **L10** | `ojp-node-driver/test/integration.postgres.l1.test.ts` through `integration.postgres.l8.test.ts`; L5 exercises the JDBC-compatible hydrated `BYTEA`/`TEXT` path, L6 validates PostgreSQL session affinity, L7 validates multinode operations and safe pool recovery, and L8 validates failover/recovery, redistribution, and non-replay of unsafe/resource-exhausted operations. `ojp-node-driver/test/integration.xa.postgres.test.ts` covers XA; `integration.postgres.l10.test.ts` combines cumulative SQL/XA behavior with mTLS. |
 | **Node.js** | SQL Server | **L10** | `ojp-node-driver/test/integration.sqlServerL10.test.ts` covers combined SQL/XA behavior, stateless failover/recovery, sticky and XA affinity failures, and required-client-certificate authentication/rejection across two OJP servers. The existing `integration.sqlServerXA.test.ts`, `integration.sqlServerL8.test.ts`, and SQL Server L1-L7 suites provide cumulative coverage. |
-| **Node.js** | MariaDB | **L8** | `ojp-node-driver/test/integration.mariadb.l8.test.ts` exercises failover, recovery, redistribution and overload safety with a real database. |
-| **Node.js** | MySQL | **L8** | `ojp-node-driver/test/integration.mysql.l8.test.ts` exercises failover, recovery, redistribution and overload safety with a real database. |
-| **Go (`database/sql`)** | H2 | **L1** | `ojp-client-go-database-sql/client/h2_l1_integration_test.go` |
+| **Node.js** | MariaDB | **L10** | `ojp-node-driver/test/integration.mariadb.l10.test.ts` and `mysqlMariaDbL10Suite.ts` cover cumulative L1-L10 behavior over mTLS. |
+| **Node.js** | MySQL | **L10** | `ojp-node-driver/test/integration.mysql.l10.test.ts` and `mysqlMariaDbL10Suite.ts` cover cumulative L1-L10 behavior over mTLS. |
+| **Node.js** | Oracle | **L10** | `ojp-node-driver/test/integration.oracle.l10.test.ts` covers cumulative L1-L10 behavior over mTLS. |
+| **Node.js** | DB2 | **L10** | `ojp-node-driver/test/integration.db2.l10.test.ts` covers cumulative L1-L10 behavior over mTLS. |
+| **Node.js** | CockroachDB | **L8** | CockroachDB L1-L8 suites cover cumulative behavior; XA is not supported. |
+| **Go (`database/sql`)** | H2 | **L3** | `ojp-client-go-database-sql/client/h2_l1_integration_test.go`, `h2_l2_integration_test.go`, `h2_l3_integration_test.go`, and `h2_l3_fetch_integration_test.go`. |
 | **Dart (Drift)** | H2 | **L1** | `ojp-client-dart-drift/test/h2_l1_integration_test.dart` |
 | **.NET (ADO.NET)** | H2 | **L1** | `ojp-client-dotnet-ado-net/tests/Ojp.Client.IntegrationTests/H2L1IntegrationTests.cs` |
 | **PHP (`PDO`-compatible)** | H2 | **L1** | `ojp-client-php-pdo/tests/h2_l1_integration.php` |
-| **Python (DB-API 2.0)** | H2 | **L1** | `ojp-client-python-dbapi/tests/test_h2.py` |
+| **Python (DB-API 2.0)** | H2 | **L9** | `ojp-client-python-dbapi/tests/test_h2.py` and `tests/test_database.py` cover cumulative L1-L9 behavior. |
+| **Python (DB-API 2.0)** | PostgreSQL | **L10** | Cumulative L1-L9 database suite plus two-server mTLS L10. |
+| **Python (DB-API 2.0)** | MySQL / MariaDB | **L10** | Cumulative L1-L9 database suite plus two-server mTLS L10. |
+| **Python (DB-API 2.0)** | Oracle | **L10** | Cumulative L1-L9 database suite plus two-server mTLS L10. |
+| **Python (DB-API 2.0)** | SQL Server | **L10** | Cumulative L1-L9 database suite plus two-server mTLS L10. |
+| **Python (DB-API 2.0)** | DB2 | **L10** | Cumulative L1-L9 database suite plus two-server mTLS L10. |
+| **Python (DB-API 2.0)** | CockroachDB | **L8** | Cumulative L1-L8 database suite; XA is not supported. |
 | **Ruby DBI** | H2 | **L1** | `ojp-client-ruby-dbi/test/integration/h2_l1_test.rb` |
 
 The PHP client currently exposes the L1 operations through a userland `PDO` subclass; it is not a native PDO driver. It targets a single OJP endpoint and does not implement L2+ behavior.
 
 ---
 
-## 6) Certification Test Requirements by Level
+## 7) Certification Test Requirements by Level
 
 Use this checklist to certify the **tested-achieved** level of a client. A level is cumulative: to claim L*n* for a database, the client must pass the required coverage for every level from L1 through L*n* against that database. A passing test for one database does not certify another database.
 

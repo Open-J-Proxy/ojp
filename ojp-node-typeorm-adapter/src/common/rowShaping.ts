@@ -2,7 +2,7 @@
  * Recursively-flat helper shared by the Postgres and SQL Server shims to reshape decoded
  * result rows before handing them back to TypeORM.
  *
- * `@ojp/node-driver` intentionally decodes LONG/BIGINT column values as a native JS
+ * `@openjproxy/node-driver` intentionally decodes LONG/BIGINT column values as a native JS
  * `bigint` (exact, no float rounding), since a JS `number` cannot safely hold the full
  * 64-bit range. Both real drivers TypeORM targets stringify that same value for the exact
  * same precision-safety reason — `pg` returns `int8`/`bigint` columns as `string` (its

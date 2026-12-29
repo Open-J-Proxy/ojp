@@ -30,6 +30,6 @@ fi
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$action_dir/validate_h2_fixtures.py" --root "$repo_root" --clients all
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$action_dir" python3 -m unittest -v \
-    test_validate_h2_fixtures test_verify_dotnet_trx test_verify_dart_report
+    test_validate_h2_fixtures test_verify_dotnet_trx test_verify_dart_report test_run_go_h2_test
 
 echo "Release H2 gate input validation tests passed."

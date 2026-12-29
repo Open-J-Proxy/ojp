@@ -72,7 +72,7 @@ cleanup() {
         echo "::error::Release H2 gate failed${current_target:+ during $current_target}." >&2
         for log in "$work_dir"/*-server.log "$work_dir"/*-tests.log \
             "$work_dir"/*-configure.log "$work_dir"/*-build.log \
-            "$work_dir"/*-report.json "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
+            "$work_dir"/*-report.json "$work_dir"/*-report.jsonl "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
             [[ -f "$log" ]] || continue
             printf '\n===== %s =====\n' "$log" >&2
             cat "$log" >&2
@@ -84,7 +84,7 @@ cleanup() {
         if mkdir -p "$results_dir"; then
             for log in "$work_dir"/*-server.log "$work_dir"/*-tests.log \
                 "$work_dir"/*-configure.log "$work_dir"/*-build.log \
-                "$work_dir"/*-report.json "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
+                "$work_dir"/*-report.json "$work_dir"/*-report.jsonl "$work_dir"/*-report.xml "$work_dir"/*-report.trx; do
                 [[ -f "$log" ]] || continue
                 if ! cp -- "$log" "$results_dir/"; then
                     echo "::error::Failed to save release H2 test results." >&2
@@ -328,20 +328,9 @@ run_odbc() {
 
 run_go() {
     local log_file="$work_dir/$current_target-go-tests.log"
-    run_timed "Go H2 L1 integration test" "$log_file" bash -c \
-        'cd "$1/ojp-client-go-database-sql" && OJP_TEST_H2=true OJP_TEST_H2_ADDR=localhost:1059 go test -count=1 -json ./client -run "^TestH2DatabaseShouldSupportL1CRUDAndLifecycle$"' \
-        _ "$repo_root"
-    python3 - "$log_file" <<'PY'
-import json
-import sys
-
-events = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
-test = "TestH2DatabaseShouldSupportL1CRUDAndLifecycle"
-if not any(event.get("Test") == test and event.get("Action") == "pass" for event in events):
-    raise SystemExit("Go H2 L1 test did not report a pass event")
-if any(event.get("Test", "").startswith(test) and event.get("Action") in {"skip", "fail"} for event in events):
-    raise SystemExit("Go H2 L1 test was skipped or failed")
-PY
+    local report="$work_dir/$current_target-go-report.jsonl"
+    run_timed "Go H2 L1 integration test" "$log_file" \
+        bash "$action_dir/run_go_h2_test.sh" "$repo_root" "$report"
 }
 
 run_python() {

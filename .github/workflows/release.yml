@@ -176,7 +176,7 @@ jobs:
       version: ${{ inputs.release_version }}
       dry_run: true
     permissions:
-      contents: read
+      contents: write
       # The reusable workflow declares this for its separate publish job.
       id-token: write
 
@@ -189,7 +189,7 @@ jobs:
       version: ${{ needs.plan-odbc.outputs.version }}
       dry_run: true
     permissions:
-      contents: read
+      contents: write
 
   release:
     name: Release OJP

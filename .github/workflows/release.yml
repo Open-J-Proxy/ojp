@@ -109,16 +109,16 @@ on:
         required: false
         default: 'false'
         type: boolean
+      include_python:
+        description: 'Release OJP Python client to PyPI'
+        required: false
+        default: 'false'
+        type: boolean
       release_version:
         description: 'Optional temporary release version. Leave blank to release the committed POM version and advance it after success.'
         required: false
         default: ''
         type: string
-      include_python:
-        description: 'Also publish the Python distribution version from pyproject.toml to PyPI'
-        required: false
-        default: 'false'
-        type: boolean
 
 jobs:
   plan-odbc:

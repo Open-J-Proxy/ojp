@@ -40,14 +40,17 @@ Set `-Dojp.server.terminationAdmissionWaitMillis=250` on the server JVM or set t
 whole milliseconds from 0 to 2,147,483,647 and defaults to 1,000. Negative 32-bit integers
 fail startup. Malformed or out-of-range values log a warning and use the default.
 
-A positive value allows contending termination requests to wait in a bounded FIFO backlog when the global
-RPC cap is greater than one. The backlog holds at most the smaller of the global limit and 64 requests.
-Waiting calls occupy neither RPC execution slots nor platform-thread workers. Complete unary requests
-join the backlog in the order they become ready. The head can use the next available termination slot
-while other terminations are still executing. Handlers may finish in a different order. The wait starts
-when the server defers the call for admission. An earlier client deadline or cancellation can end the wait.
-The setting controls admission only. Graceful shutdown allows waiting calls to drain. Forced shutdown
-stops queued admission before the transport cancels outstanding calls.
+A positive value allows contending termination requests to wait for admission when the global RPC cap
+is greater than one. At most the smaller of the global limit and 64 requests can wait. Waiting uses a
+dedicated Virtual Thread per contending request and keeps shared RPC workers and execution slots
+available. Once a unary request is complete, it competes for capacity using fair timed semaphore
+acquisition. An available slot can admit a waiter while other terminations are still executing.
+Ordering applies to callers queued at each semaphore. Arrival, handler start and completion can occur
+in different orders. Ordinary RPCs can still acquire a shared slot within their own limit.
+
+The admission budget starts when the server defers the call. An earlier client deadline or cancellation
+can end the wait. Graceful shutdown lets waiting calls drain. Before forcing the transport to shut
+down, the server stops admitting new terminations and interrupts any remaining waiters.
 
 Longer waits give more contending requests a chance to release their resources and can increase termination
 latency. A full backlog or an expired admission wait returns `RESOURCE_EXHAUSTED`. With `0`, the server

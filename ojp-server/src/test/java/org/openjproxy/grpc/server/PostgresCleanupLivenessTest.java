@@ -41,7 +41,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -134,6 +133,7 @@ class PostgresCleanupLivenessTest {
         var firstEntered = new CountDownLatch(1);
         var releaseFirst = new CountDownLatch(1);
         var secondSubmitted = new CountDownLatch(1);
+        var readyContenders = new CountDownLatch(LIMIT);
         var firstOwner = new AtomicReference<String>();
         var submittedOwner = Context.<Boolean>key("close-contender");
         var service = new StatementServiceImpl(sessions,
@@ -164,7 +164,10 @@ class PostgresCleanupLivenessTest {
                     }
                 }
                 super.terminateSession(request, observer);
-                if (Boolean.TRUE.equals(submittedOwner.get())) secondSubmitted.countDown();
+                if (Boolean.TRUE.equals(submittedOwner.get())) {
+                    secondSubmitted.countDown();
+                    readyContenders.countDown();
+                }
             }
         };
         var context = (ActionContext) readField(StatementServiceImpl.class, service, "actionContext");
@@ -220,7 +223,6 @@ class PostgresCleanupLivenessTest {
             var contenderChannel = NettyChannelBuilder.forAddress("127.0.0.1", server.getPort()).usePlaintext().build();
             var contender = StatementServiceGrpc.newBlockingStub(contenderChannel)
                     .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
-            var pendingTerminations = (Queue<?>) readField(throttle, "pendingTerminations");
             try (var clientContext = Context.current().withCancellation()) {
                 var secondClose = clients.submit(() -> clientContext.call(() -> contender
                         .withDeadlineAfter(closeCase == CloseCase.DEADLINE ? 600 : 3500, TimeUnit.MILLISECONDS)
@@ -240,7 +242,8 @@ class PostgresCleanupLivenessTest {
                         for (int i = 1; i < LIMIT; i++) {
                             otherContenders.add(clients.submit(() -> terminate(contender, second)));
                         }
-                        await(() -> pendingCount(throttle, pendingTerminations) == LIMIT, "backlog did not fill");
+                        assertTrue(readyContenders.await(2, TimeUnit.SECONDS), "complete requests did not fill the wait");
+                        assertEquals(LIMIT, throttle.getWaitingTerminationCount());
                         var rejection = assertThrows(StatusRuntimeException.class, () -> terminate(contender, second));
                         assertEquals(Status.Code.RESOURCE_EXHAUSTED, rejection.getStatus().getCode());
                         releaseFirst.countDown();
@@ -278,11 +281,8 @@ class PostgresCleanupLivenessTest {
                             assertEquals(Status.Code.RESOURCE_EXHAUSTED, code);
                         }
                         assertEquals(closeCase == CloseCase.DISABLED_WAIT ? 1 : 0, secondSubmitted.getCount());
-                        await(() -> pendingCount(throttle, pendingTerminations) == 0, "abandoned wait did not drain");
-                        synchronized (throttle) {
-                            assertEquals(0, readField(throttle, "reservedBacklogEntries"));
-                            assertEquals(LIMIT, throttle.getCurrentInFlightRequests());
-                        }
+                        await(() -> throttle.getWaitingTerminationCount() == 0, "abandoned wait did not drain");
+                        assertEquals(LIMIT, throttle.getCurrentInFlightRequests());
                         releaseFirst.countDown();
                         held.get(3, TimeUnit.SECONDS);
                         await(() -> throttle.getCurrentInFlightRequests() == LIMIT - 1, "remaining RPCs did not settle");
@@ -303,6 +303,7 @@ class PostgresCleanupLivenessTest {
             }
             for (var normal : normalCalls) normal.get(3, TimeUnit.SECONDS);
             await(() -> throttle.getCurrentInFlightRequests() == 0, "RPCs did not drain");
+            assertEquals(0, throttle.getWaitingTerminationCount());
             assertEquals(0, sessions.getAllSessions().size());
             assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
             assertEquals(0, slots.getActiveFastOperations());
@@ -393,12 +394,6 @@ class PostgresCleanupLivenessTest {
             for (var session : new ArrayList<>(sessions.getAllSessions())) sessions.terminateSession(session.getSessionInfo());
             for (var pool : context.getDatasourceMap().values()) if (pool instanceof HikariDataSource hikari) hikari.close();
             service.shutdown();
-        }
-    }
-
-    private static int pendingCount(ConcurrencyThrottleInterceptor throttle, Queue<?> pendingTerminations) {
-        synchronized (throttle) {
-            return pendingTerminations.size();
         }
     }
 

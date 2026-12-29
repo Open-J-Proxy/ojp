@@ -70,6 +70,7 @@ jobs:
         run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USER }}" --password-stdin
 
       - name: Build and validate Docker images
+        id: images
         env:
           IMAGE_REPOSITORY: ${{ inputs.repository }}
           IMAGE_TAG: ${{ inputs.tag }}
@@ -81,6 +82,24 @@ jobs:
           python3 scripts/test-image-variants.py "$IMAGE" "$IMAGE-full" \
             eclipse-temurin:25-jdk-alpine "ojp-server/target/ojp-server-${VERSION}.jar"
           docker tag "$IMAGE" "$IMAGE-slim"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Test clients against every server target
+        uses: ./.github/actions/release-h2-gate
+        with:
+          clients: all
+          server-jar: ojp-server/target/ojp-server-${{ steps.images.outputs.version }}.jar
+          h2-driver-dir: ojp-server/ojp-libs
+          standard-image: ${{ inputs.repository }}/ojp:${{ inputs.tag }}
+          slim-image: ${{ inputs.repository }}/ojp:${{ inputs.tag }}-slim
+          full-image: ${{ inputs.repository }}/ojp:${{ inputs.tag }}-full
+
+      - name: Push tested images
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.repository }}
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: |
+          IMAGE="${IMAGE_REPOSITORY}/ojp:${IMAGE_TAG}"
           docker push "$IMAGE"
           docker push "$IMAGE-slim"
           docker push "$IMAGE-full"

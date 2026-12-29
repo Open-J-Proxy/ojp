@@ -65,6 +65,17 @@ unprotected `release-publish` environment for npm OIDC; configure it and update
 both packages' main-release trusted publishers as described in
 [Releasing the Node client](../../ojp-node-driver/RELEASING.md#one-time-registry-setup).
 
+Before publishing, the release workflow runs H2 in-memory CRUD integration
+tests against the generated server JAR and each of the standard, `-slim`, and
+`-full` images. A JDBC-only release runs the JDBC tests; a release including
+Node, ODBC, or Docker runs the selected smoke tests for every client. The
+standalone Node and ODBC workflows run only their respective client tests.
+The standalone Docker workflow runs every client test. Any failure blocks
+publication. These smoke tests do not replace database-specific integration
+testing. The Maven deployment restores the tested server JAR and checks its
+SHA-256 before deployment, so packaging cannot silently replace it after the
+gate. Logs and test reports are retained as workflow artifacts.
+
 ODBC releases use the same version as the server and JDBC driver and are
 published to the separate
 [ojp-odbc-releases repository](https://github.com/Open-J-Proxy/ojp-odbc-releases).
@@ -239,15 +250,34 @@ and server. API callers must use `release_maven_central: true`; the old
 ### What the Workflow Does
 
 ```
-checkout → configure Git identity → real branch/tag push preflight
-  → validate selected destinations' secrets and Docker credentials → set up Java
-  → compute versions → set release version in all poms
-  → build JARs → download JDBC drivers → build Docker image locally
-  → smoke-test both executable JARs and the Docker image
-  → deploy to Maven Central and/or push the tested Docker image if selected
-  → create and push the release tag → create GitHub Release
-  → publish selected Node and ODBC releases
-  → for an automatic release only, commit and push the next development versions
+1. AUTHORIZE AND PLAN
+   Approve the release; check branch/tag write access, version rules,
+   selected destination credentials, and the optional ODBC version.
+                              |
+                              v
+2. BUILD AND CHECK ARTIFACTS
+   Run release-logic tests; use Java 25 to build Maven modules, the executable
+   server JAR, and Docker images. Check the JAR manifest/dependencies/services
+   and startup; check image contents, startup, and compatibility.
+                              |
+                              v
+3. RUN THE H2 CLIENT GATE
+   Validate H2 fixtures and run CRUD integration tests against the server JAR
+   and standard, slim, and full images. Test JDBC alone, or all nine clients
+   when Node, ODBC, or Docker is selected. Any failure blocks publication.
+   Record the JAR checksum and retain test reports/logs.
+                              |
+                              v
+4. PUBLISH SELECTED RELEASES
+   Publish Maven artifacts and/or tested Docker images. Verify the preserved
+   server JAR checksum during Maven packaging. Create the tag and GitHub
+   Release, then run selected Node and ODBC release workflows and their
+   package/archive checks.
+                              |
+                              v
+5. FINALIZE
+   After every selected release succeeds, confirm the branch has not moved
+   and advance development versions. Dry runs skip publication and pushes.
 ```
 
 Detailed steps in the workflow file: `.github/workflows/release.yml`.

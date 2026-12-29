@@ -148,10 +148,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  h2-gate:
+    name: Test ODBC against every server target
+    needs: [authorize, plan]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.authorize.outputs.trusted_caller != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build server targets
+        id: h2-targets
+        run: bash scripts/build-release-h2-targets.sh
+      - uses: ./.github/actions/release-h2-gate
+        with:
+          clients: odbc
+          server-jar: ${{ steps.h2-targets.outputs.server-jar }}
+          h2-driver-dir: ojp-server/ojp-libs
+          standard-image: ojp-release-gate:standard
+          slim-image: ojp-release-gate:slim
+          full-image: ojp-release-gate:full
+
   publish:
     name: Publish ODBC release
-    needs: [plan, verify]
-    if: ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' && needs.verify.result == 'success' }}
+    needs: [authorize, plan, verify, h2-gate]
+    if: ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' && needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -236,8 +264,8 @@ jobs:
 
   summary:
     name: ODBC release summary
-    needs: [plan, build, verify, publish, next-development]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' }}
+    needs: [authorize, plan, build, verify, h2-gate, publish, next-development]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

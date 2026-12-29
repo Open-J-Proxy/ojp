@@ -21,6 +21,7 @@
         <slf4j.version>2.0.20</slf4j.version>
         <maven.compiler.source>25</maven.compiler.source>
         <maven.compiler.target>25</maven.compiler.target>
+        <ojp.shade.skip>false</ojp.shade.skip>
     </properties>
 
     <dependencyManagement>
@@ -313,6 +314,7 @@
                 <artifactId>maven-shade-plugin</artifactId>
                 <version>3.5.1</version>
                 <configuration>
+                    <skip>${ojp.shade.skip}</skip>
                     <createDependencyReducedPom>false</createDependencyReducedPom>
                     <filters>
                         <filter>
@@ -437,6 +439,48 @@
     <description>OJP Server (Open J Proxy)</description>
 
     <profiles>
+        <profile>
+            <id>verify-tested-server</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.5.1</version>
+                        <executions>
+                            <execution>
+                                <id>restore-tested-server</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>cp</executable>
+                                    <arguments>
+                                        <argument>${ojp.tested.server.path}</argument>
+                                        <argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>verify-tested-server-checksum</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>sha256sum</executable>
+                                    <arguments>
+                                        <argument>--check</argument>
+                                        <argument>${ojp.tested.server.checksum}</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- Opt-in profile: builds the Docker image and runs OjpDockerImageIT.
              Requires ojp-libs/ to be populated and Docker daemon to be running.
              Usage: mvn verify -pl ojp-server -am -Pdocker-build -->

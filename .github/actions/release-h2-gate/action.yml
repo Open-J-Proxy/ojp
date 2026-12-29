@@ -1,0 +1,130 @@
+name: Release H2 integration gate
+description: Run real H2 L1 CRUD tests against the exact server JAR and local standard, full, and slim images.
+inputs:
+  clients:
+    description: 'Client suite to run: jdbc, node, odbc, or all.'
+    required: true
+  server-jar:
+    description: Path to the already-built OJP server JAR, absolute or relative to the repository.
+    required: true
+  standard-image:
+    description: Local standard OJP server image tag.
+    required: true
+  full-image:
+    description: Local full OJP server image tag.
+    required: true
+  slim-image:
+    description: Local slim OJP server image tag.
+    required: true
+  h2-driver-dir:
+    description: Directory containing the H2 JDBC driver JAR, absolute or relative to the repository.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: maven
+        overwrite-settings: 'false'
+
+    - if: ${{ inputs.clients == 'all' || inputs.clients == 'node' }}
+      uses: actions/setup-node@v5
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: ojp-node-driver/package-lock.json
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.27.0'
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.3'
+        extensions: grpc
+        coverage: none
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.2'
+        bundler-cache: false
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: dart-lang/setup-dart@v1.8.1
+      with:
+        sdk: '3.13.5'
+
+    - if: ${{ inputs.clients == 'all' }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - if: ${{ inputs.clients == 'all' || inputs.clients == 'odbc' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y build-essential cmake ninja-build \
+          libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc \
+          unixodbc-dev
+
+    - if: ${{ inputs.clients == 'all' || inputs.clients == 'odbc' }}
+      uses: actions/checkout@v5
+      with:
+        repository: googleapis/googleapis
+        ref: 6567f8c52f3efe3d02fa971c9233c2a0c7fca190
+        path: .github/actions/release-h2-gate/.dependencies-${{ github.run_id }}-${{ github.job }}/googleapis
+        persist-credentials: false
+
+    - if: ${{ inputs.clients == 'all' || inputs.clients == 'node' }}
+      shell: bash
+      working-directory: ojp-node-driver
+      run: npm ci --no-audit --no-fund
+
+    - if: ${{ inputs.clients == 'all' }}
+      shell: bash
+      working-directory: ojp-client-python-dbapi
+      run: python -m pip install .
+
+    - if: ${{ inputs.clients == 'all' }}
+      shell: bash
+      working-directory: ojp-client-php-pdo
+      run: composer install --no-interaction --prefer-dist --no-progress
+
+    - if: ${{ inputs.clients == 'all' }}
+      shell: bash
+      working-directory: ojp-client-ruby-dbi
+      run: bundle install
+
+    - if: ${{ inputs.clients == 'all' }}
+      shell: bash
+      working-directory: ojp-client-dart-drift
+      run: dart pub get
+
+    - shell: bash
+      env:
+        OJP_RELEASE_GATE_CLIENTS: ${{ inputs.clients }}
+        OJP_RELEASE_GATE_SERVER_JAR: ${{ inputs.server-jar }}
+        OJP_RELEASE_GATE_STANDARD_IMAGE: ${{ inputs.standard-image }}
+        OJP_RELEASE_GATE_FULL_IMAGE: ${{ inputs.full-image }}
+        OJP_RELEASE_GATE_SLIM_IMAGE: ${{ inputs.slim-image }}
+        OJP_RELEASE_GATE_H2_DRIVER_DIR: ${{ inputs.h2-driver-dir }}
+      run: bash "$GITHUB_ACTION_PATH/run_release_h2_gate.sh"
+
+    - if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: release-h2-results-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/ojp-release-h2-results
+        if-no-files-found: warn
+        retention-days: 7

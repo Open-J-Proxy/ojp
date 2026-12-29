@@ -15,8 +15,8 @@ JDBC driver installed.
 The [package config](../../ojp-client-python-dbapi/pyproject.toml) already
 builds a `py3-none-any` wheel with the generated gRPC bindings and `py.typed`.
 The wheel installed and imported on Linux with Python 3.12. The
-[existing release workflow](../../.github/workflows/release.yml) does not
-publish it. OJP needs only one wheel, but `grpcio` uses native wheels, so
+[release workflows](../../ojp-client-python-dbapi/RELEASING.md) can publish
+it explicitly after approval. OJP needs only one wheel, but `grpcio` uses native wheels, so
 check that the pinned version installs on every platform and Python version
 we plan to support.
 
@@ -31,24 +31,21 @@ python -m build
 python -m twine check --strict dist/*
 ```
 
-**Before publishing:** Fix the Markdown-style table in `README.rst`.
-It makes the metadata check fail for both files. Also include the repository's
-[Apache 2.0 license text](../../LICENSE) in both files; the current build
-declares the license in metadata but does not include the text.
+The README uses reStructuredText and the distribution includes the
+[Apache 2.0 license text](../../LICENSE).
 
 ## Release plan
 
-1. Keep the Python version in `pyproject.toml`, separate from Maven. Release
-   from a matching protected tag, for example `python-v0.1.0`.
-2. In GitHub Actions, check the generated bindings with
-   `ojp-generate-proto --check` using the `dev` extra. Build once, check both
-   files, and install the wheel in clean environments on supported Linux,
-   macOS, and Windows targets. Run a query through a real OJP server with H2
-   using the installed wheel.
-3. Upload the checked files to TestPyPI first. To try the TestPyPI wheel,
+1. Keep the Python version in `pyproject.toml`, separate from Maven. Follow
+   the [release guide](../../ojp-client-python-dbapi/RELEASING.md) to release
+   from protected `main`.
+2. The release build checks generated bindings, builds once, checks both
+   files, and installs and unit-tests each on Linux outside the checkout.
+   Additional platform and real-server integration coverage remains valuable.
+3. Use a separate TestPyPI release first. To try the TestPyPI wheel,
    install its dependencies from regular PyPI, then install the wheel with
    `--no-deps` using TestPyPI as the only index.
-4. Publish the same files to PyPI from an approval-protected GitHub Actions
+4. Publish to PyPI from an approval-protected GitHub Actions
    environment. Use [Trusted Publishing][publishing] (short-lived credentials,
    no stored API token). Configure it separately on each index, using a pending
    publisher for a new project. If a release needs a fix, publish a new version.

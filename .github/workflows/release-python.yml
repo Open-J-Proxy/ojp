@@ -1,0 +1,75 @@
+name: Release Python client
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version in Python pyproject.toml
+        required: true
+        type: string
+      dry_run:
+        description: Build and verify only (no registry publication)
+        default: true
+        type: boolean
+      registry:
+        description: Registry for a non-dry run
+        type: choice
+        options:
+          - testpypi
+          - pypi
+        default: testpypi
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict publishing to main and the release owner
+        if: ${{ !inputs.dry_run && (github.repository != 'Open-J-Proxy/ojp' || github.ref != 'refs/heads/main' || github.actor != 'rrobetti') }}
+        run: |
+          echo "::error::Publishing requires main in Open-J-Proxy/ojp and actor rrobetti."
+          exit 1
+
+  build:
+    needs: authorize
+    uses: ./.github/workflows/python-release-build.yml
+    with:
+      version: ${{ inputs.version }}
+    permissions:
+      contents: read
+
+  publish-testpypi:
+    needs: build
+    if: ${{ !inputs.dry_run && inputs.registry == 'testpypi' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/ojp-client-python-dbapi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: build
+    if: ${{ !inputs.dry_run && inputs.registry == 'pypi' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ojp-client-python-dbapi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

@@ -114,6 +114,11 @@ on:
         required: false
         default: ''
         type: string
+      include_python:
+        description: 'Also publish the Python distribution version from pyproject.toml to PyPI'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   plan-odbc:
@@ -157,6 +162,12 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Authorize optional Python publication
+        if: ${{ inputs.include_python && !inputs.dry_run && (github.repository != 'Open-J-Proxy/ojp' || github.ref != 'refs/heads/main' || github.actor != 'rrobetti') }}
+        run: |
+          echo "::error::Python publication requires main in Open-J-Proxy/ojp and actor rrobetti."
+          exit 1
+
   verify-node:
     name: Verify Node release before publishing
     if: ${{ inputs.include_node == true }}
@@ -182,11 +193,13 @@ jobs:
 
   release:
     name: Release OJP
-    needs: [plan-odbc, verify-node, verify-odbc]
+    needs: [plan-odbc, verify-node, verify-odbc, build-python]
     if: >-
       ${{ !cancelled() && needs.plan-odbc.result == 'success' &&
           (inputs.include_node == false || needs.verify-node.result == 'success') &&
-          (inputs.include_odbc == false || needs.verify-odbc.result == 'success') }}
+          (inputs.include_odbc == false || needs.verify-odbc.result == 'success') &&
+          (needs.build-python.result == 'success' ||
+          (inputs.include_python == false && needs.build-python.result == 'skipped')) }}
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.versions.outputs.release }}
@@ -445,7 +458,7 @@ jobs:
       - name: Test release clients against every server target
         uses: ./.github/actions/release-h2-gate
         with:
-          clients: ${{ (inputs.include_node || inputs.include_odbc || inputs.release_docker_hub) && 'all' || 'jdbc' }}
+          clients: ${{ (inputs.include_node || inputs.include_odbc || inputs.include_python || inputs.release_docker_hub) && 'all' || 'jdbc' }}
           server-jar: ojp-server/target/ojp-server-${{ steps.versions.outputs.release }}.jar
           h2-driver-dir: ojp-server/ojp-libs
           standard-image: rrobetti/ojp:${{ steps.versions.outputs.release }}
@@ -657,6 +670,7 @@ jobs:
           echo "| Docker Hub release requested | \`${{ inputs.release_docker_hub }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ODBC release requested | \`${{ inputs.include_odbc }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Node release requested | \`${{ inputs.include_node }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Python release requested | \`${{ inputs.include_python }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
 
   release-node:
@@ -685,14 +699,40 @@ jobs:
     permissions:
       contents: write
 
+  build-python:
+    name: Build and verify optional Python release
+    needs: plan-odbc
+    if: ${{ inputs.include_python }}
+    uses: ./.github/workflows/python-release-build.yml
+    permissions:
+      contents: read
+
+  publish-python:
+    name: Publish Python to PyPI
+    needs: [build-python, release]
+    if: ${{ inputs.include_python && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-publish
+      url: https://pypi.org/p/ojp-client-python-dbapi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
   advance-development:
     name: Advance development versions
-    needs: [release, release-node, release-odbc]
+    needs: [release, release-node, release-odbc, publish-python]
     if: >-
       ${{ !cancelled() && inputs.dry_run == false && inputs.release_version == '' &&
           needs.release.result == 'success' &&
           (inputs.include_node == false || needs.release-node.result == 'success') &&
-          (inputs.include_odbc == false || needs.release-odbc.result == 'success') }}
+          (inputs.include_odbc == false || needs.release-odbc.result == 'success') &&
+          (inputs.include_python == false || needs.publish-python.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -39,7 +39,10 @@ class ReleaseApprovalTest(unittest.TestCase):
         for publication in ("- name: Deploy to Maven Central", "- name: Push tested Docker image",
                             "- name: Create GitHub Release"):
             self.assertLess(gate, release.index(publication))
-        self.assertIn("inputs.include_node || inputs.include_odbc || inputs.release_docker_hub", release)
+        self.assertIn(
+            "inputs.include_node || inputs.include_odbc || inputs.include_python || inputs.release_docker_hub",
+            release,
+        )
         self.assertIn("&& 'all' || 'jdbc'", release)
         self.assertIn("-Prelease,verify-tested-server", release)
         self.assertIn("-Dojp.shade.skip=true", release)
@@ -75,6 +78,7 @@ class ReleaseApprovalTest(unittest.TestCase):
             ("release_docker_hub", "Release images to Docker Hub"),
             ("include_odbc", "Release ODBC to ojp-odbc-releases"),
             ("include_node", "Release OJP node client to NPM"),
+            ("include_python", "Also publish the Python distribution version from pyproject.toml to PyPI"),
         ):
             with self.subTest(key=key):
                 block = re.split(r"\n      (?=\S)", inputs.split(f"      {key}:\n", 1)[1], maxsplit=1)[0]
@@ -91,9 +95,16 @@ class ReleaseApprovalTest(unittest.TestCase):
             with self.subTest(step=step):
                 block = WORKFLOW.split(f"      - name: {step}\n", 1)[1].split("\n      - name:", 1)[0]
                 self.assertIn(f"if: ${{{{ inputs.dry_run == false && {condition} == true }}}}", block)
-        for job, condition in (("release-node", "include_node"), ("release-odbc", "include_odbc")):
+        for job, condition in (
+            ("release-node", "include_node"),
+            ("release-odbc", "include_odbc"),
+            ("build-python", "include_python"),
+        ):
             block = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
-            self.assertIn(f"if: ${{{{ inputs.{condition} == true && inputs.dry_run == false }}}}", block)
+            expected = f"if: ${{{{ inputs.{condition} == true && inputs.dry_run == false }}}}"
+            if job == "build-python":
+                expected = "if: ${{ inputs.include_python }}"
+            self.assertIn(expected, block)
         self.assertIn("inputs.dry_run == false && inputs.release_maven_central && secrets.GPG_PRIVATE_KEY", WORKFLOW)
         self.assertIn("if (${{ inputs.release_maven_central }})", WORKFLOW)
         self.assertIn("if (${{ inputs.release_docker_hub }})", WORKFLOW)
@@ -161,6 +172,10 @@ class ReleaseApprovalTest(unittest.TestCase):
         self.assertIn("needs: release", node)
         odbc = WORKFLOW.split("\n  release-odbc:\n", 1)[1].split("\n  advance-development:", 1)[0]
         self.assertIn("needs: [plan-odbc, release]", odbc)
+        python = WORKFLOW.split("\n  publish-python:\n", 1)[1].split("\n  advance-development:", 1)[0]
+        self.assertIn("needs: [build-python, release]", python)
+        self.assertIn("if: ${{ inputs.include_python && !inputs.dry_run }}", python)
+        self.assertIn("name: pypi-publish", python)
         workflow = (ROOT / ".github/workflows/release-odbc.yml").read_text()
         approval = workflow.split("\n  approval:\n", 1)[1].split("\n  plan:", 1)[0]
         self.assertIn("needs.authorize.outputs.trusted_caller != 'true'", approval)
@@ -168,7 +183,9 @@ class ReleaseApprovalTest(unittest.TestCase):
 
     def test_selected_package_checks_gate_every_publication(self):
         release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
-        self.assertIn("needs: [plan-odbc, verify-node, verify-odbc]", release)
+        self.assertIn("needs: [plan-odbc, verify-node, verify-odbc, build-python]", release)
+        self.assertIn("needs.build-python.result == 'success'", release)
+        self.assertIn("inputs.include_python == false && needs.build-python.result == 'skipped'", release)
         for client in ("node", "odbc"):
             verification = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  verify-{client}:\n", 1)[1], maxsplit=1)[0]
             self.assertIn(f"inputs.include_{client} == true", verification)
@@ -182,16 +199,18 @@ class ReleaseApprovalTest(unittest.TestCase):
         release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
         expression = re.search(r"(?s)    if: >-\n\s+\$\{\{ (.*?) \}\}", release).group(1)
         statuses = ("success", "failure", "skipped", "cancelled")
-        for node, odbc, node_result, odbc_result, plan_result, cancelled in itertools.product(
-            (False, True), (False, True), statuses, statuses, statuses, (False, True)
+        for node, odbc, python, node_result, odbc_result, python_result, plan_result, cancelled in itertools.product(
+            (False, True), (False, True), (False, True), statuses, statuses, statuses, statuses, (False, True)
         ):
             values = {
                 "!cancelled()": not cancelled,
                 "needs.plan-odbc.result": plan_result,
                 "inputs.include_node": node,
                 "inputs.include_odbc": odbc,
+                "inputs.include_python": python,
                 "needs.verify-node.result": node_result,
                 "needs.verify-odbc.result": odbc_result,
+                "needs.build-python.result": python_result,
             }
             condition = expression
             for name, value in values.items():
@@ -201,7 +220,8 @@ class ReleaseApprovalTest(unittest.TestCase):
             actual = eval(f"({condition})", {"__builtins__": {}}, {})
             expected = (not cancelled and plan_result == "success"
                         and (not node or node_result == "success")
-                        and (not odbc or odbc_result == "success"))
+                        and (not odbc or odbc_result == "success")
+                        and (python_result == "success" or (not python and python_result == "skipped")))
             self.assertEqual(actual, expected, values)
 
     def test_publish_only_reuses_verified_artifacts_and_requires_trusted_caller(self):
@@ -283,6 +303,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "needs.release.result == 'success'",
             "inputs.include_node == false || needs.release-node.result == 'success'",
             "inputs.include_odbc == false || needs.release-odbc.result == 'success'",
+            "inputs.include_python == false || needs.publish-python.result == 'success'",
         ):
             self.assertIn(condition, job)
         verify = step_script("Verify release branch has not advanced")

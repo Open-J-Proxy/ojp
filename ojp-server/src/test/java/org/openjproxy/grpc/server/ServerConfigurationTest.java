@@ -6,16 +6,69 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Tests for ServerConfiguration class.
  */
 class ServerConfigurationTest {
+    private static final String TERMINATION_WAIT = "ojp.server.terminationAdmissionWaitMillis";
+
+    @ParameterizedTest
+    @CsvSource({"1000, 1000", "125, 125", "0, 0", "2147483647, 2147483647",
+            "2147483648, 1000", "9223372036854775807, 1000", "not-a-number, 1000"})
+    void shouldLoadTerminationAdmissionWait(String configured, int expected) {
+        System.setProperty(TERMINATION_WAIT, configured);
+        assertEquals(expected, new ServerConfiguration().getTerminationAdmissionWaitMillis());
+    }
+
+    @Test
+    void shouldRejectNegativeTerminationAdmissionWait() {
+        System.setProperty(TERMINATION_WAIT, "-1");
+        var error = assertThrows(IllegalArgumentException.class, ServerConfiguration::new);
+        assertTrue(error.getMessage().contains(TERMINATION_WAIT));
+    }
+
+    @Test
+    void shouldPreferJvmTerminationAdmissionWaitOverEnvironment() throws Exception {
+        assertEquals(250, readTerminationAdmissionWaitInChild(null));
+        assertEquals(0, readTerminationAdmissionWaitInChild("0"));
+    }
+
+    private static int readTerminationAdmissionWaitInChild(String jvmValue) throws Exception {
+        var command = new ArrayList<String>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        if (jvmValue != null) {
+            command.add("-D" + TERMINATION_WAIT + "=" + jvmValue);
+        }
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), TerminationWaitProbe.class.getName()));
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().put("OJP_SERVER_TERMINATIONADMISSIONWAITMILLIS", "250");
+        var process = builder.start();
+        try {
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "configuration probe did not finish");
+            var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(0, process.exitValue(), output);
+            return Integer.parseInt(output.lines().filter(line -> line.startsWith("termination-wait="))
+                    .findFirst().orElseThrow().substring("termination-wait=".length()));
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    public static class TerminationWaitProbe {
+        public static void main(String[] args) {
+            System.out.println("termination-wait=" + new ServerConfiguration().getTerminationAdmissionWaitMillis());
+        }
+    }
 
     @AfterEach
     void cleanup() {
@@ -34,6 +87,7 @@ class ServerConfigurationTest {
         System.clearProperty("ojp.telemetry.circuitbreaker.enabled");
         System.clearProperty("ojp.server.circuitBreakerTimeout");
         System.clearProperty("ojp.server.maxConcurrentRequests");
+        System.clearProperty(TERMINATION_WAIT);
         System.clearProperty("ojp.server.admissionControl.maxQueueDepth");
         System.clearProperty("ojp.server.slowQuerySegregation.maxQueueDepth");
         System.clearProperty("ojp.server.slowQuerySegregation.classificationMode");
@@ -68,6 +122,7 @@ class ServerConfigurationTest {
         assertEquals(ServerConfiguration.DEFAULT_TELEMETRY_CIRCUIT_BREAKER_ENABLED,
                 config.isTelemetryCircuitBreakerMetricsEnabled());
         assertEquals(ServerConfiguration.DEFAULT_MAX_CONCURRENT_REQUESTS, config.getMaxConcurrentRequests());
+        assertEquals(1000, config.getTerminationAdmissionWaitMillis());
         assertEquals(ServerConfiguration.DEFAULT_ADMISSION_CONTROL_MAX_QUEUE_DEPTH, config.getAdmissionControlMaxQueueDepth());
         assertEquals(ServerConfiguration.DEFAULT_SLOW_QUERY_CLASSIFICATION_MODE, config.getSlowQueryClassificationMode());
         assertEquals(ServerConfiguration.DEFAULT_SLOW_QUERY_THRESHOLD_MS, config.getSlowQueryThresholdMs());

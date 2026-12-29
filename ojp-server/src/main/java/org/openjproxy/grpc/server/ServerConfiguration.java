@@ -1,5 +1,6 @@
 package org.openjproxy.grpc.server;
 
+import lombok.Getter;
 import org.openjproxy.constants.CommonConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +47,7 @@ public class ServerConfiguration {
     private static final String ADMISSION_CONTROL_MAX_QUEUE_DEPTH_KEY = "ojp.server.admissionControl.maxQueueDepth";
     private static final String LEGACY_SLOW_QUERY_MAX_QUEUE_DEPTH_KEY = "ojp.server.slowQuerySegregation.maxQueueDepth";
     private static final String MAX_CONCURRENT_REQUESTS_KEY = "ojp.server.maxConcurrentRequests";
+    private static final String TERMINATION_ADMISSION_WAIT_MILLIS_KEY = "ojp.server.terminationAdmissionWaitMillis";
     private static final String DRIVERS_PATH_KEY = "ojp.libs.path";
     private static final String SQL_ENHANCER_ENABLED_KEY = "ojp.sql.enhancer.enabled";
     private static final String SQL_ENHANCER_MODE_KEY = "ojp.sql.enhancer.mode";
@@ -141,6 +143,7 @@ public class ServerConfiguration {
             QueryPerformanceMonitor.DEFAULT_BASELINE_REFRESH_INTERVAL_SECONDS;
     public static final int DEFAULT_ADMISSION_CONTROL_MAX_QUEUE_DEPTH = 0; // 0 means auto-calculate from total slots
     public static final int DEFAULT_MAX_CONCURRENT_REQUESTS = 200;
+    public static final int DEFAULT_TERMINATION_ADMISSION_WAIT_MILLIS = 1000;
     public static final String DEFAULT_DRIVERS_PATH = "./ojp-libs"; // Default external libraries directory path
 
     // SQL Enhancer default values
@@ -238,6 +241,8 @@ public class ServerConfiguration {
     private final long slowQueryBaselineRefreshIntervalSeconds;
     private final int admissionControlMaxQueueDepth;
     private final int maxConcurrentRequests;
+    @Getter
+    private final int terminationAdmissionWaitMillis;
     private final String driversPath;
     private final boolean sqlEnhancerEnabled;
     private final String sqlEnhancerMode;
@@ -340,6 +345,11 @@ public class ServerConfiguration {
         this.admissionControlMaxQueueDepth = getNonNegativeIntProperty(ADMISSION_CONTROL_MAX_QUEUE_DEPTH_KEY,
                 getNonNegativeIntProperty(LEGACY_SLOW_QUERY_MAX_QUEUE_DEPTH_KEY, DEFAULT_ADMISSION_CONTROL_MAX_QUEUE_DEPTH));
         this.maxConcurrentRequests = getNonNegativeIntProperty(MAX_CONCURRENT_REQUESTS_KEY, DEFAULT_MAX_CONCURRENT_REQUESTS);
+        this.terminationAdmissionWaitMillis = getIntProperty(TERMINATION_ADMISSION_WAIT_MILLIS_KEY,
+                DEFAULT_TERMINATION_ADMISSION_WAIT_MILLIS);
+        if (terminationAdmissionWaitMillis < 0) {
+            throw new IllegalArgumentException(TERMINATION_ADMISSION_WAIT_MILLIS_KEY + " must be non-negative");
+        }
         this.driversPath = getStringProperty(DRIVERS_PATH_KEY, DEFAULT_DRIVERS_PATH);
         this.sqlEnhancerEnabled = getBooleanProperty(SQL_ENHANCER_ENABLED_KEY, DEFAULT_SQL_ENHANCER_ENABLED);
         this.sqlEnhancerMode = getStringProperty(SQL_ENHANCER_MODE_KEY, DEFAULT_SQL_ENHANCER_MODE);
@@ -610,6 +620,7 @@ public class ServerConfiguration {
         }
         logger.info("  Admission Control Max Queue Depth: {} (0 means auto)", admissionControlMaxQueueDepth);
         logger.info("  Max Concurrent Requests: {} (0 means unlimited)", maxConcurrentRequests);
+        logger.info("  Termination Admission Wait: {} ms (0 disables waiting)", terminationAdmissionWaitMillis);
         logger.info("  External Libraries Path: {}", driversPath);
         logger.info("  SQL Enhancer Enabled: {}", sqlEnhancerEnabled);
         logger.info("  SQL Enhancer Mode: {}", sqlEnhancerMode);

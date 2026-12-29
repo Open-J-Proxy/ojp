@@ -45,7 +45,7 @@ merge unnoticed.
 ```json
 {
   "dependencies": {
-    "@openjproxy/grpc-contract": "1.0.0"
+    "@openjproxy/grpc-contract": "1.1.0"
   }
 }
 ```

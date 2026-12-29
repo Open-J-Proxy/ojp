@@ -72,7 +72,11 @@ func TestMetadataUsesPrefetchedColumnAttributes(t *testing.T) {
 }
 
 func TestMetadataFallsBackForAbsentOrPartialPrefetch(t *testing.T) {
-	for _, prefetched := range [][]*pb.ResultColumnMetadata{nil, {{}}} {
+	for _, test := range []struct {
+		prefetched []*pb.ResultColumnMetadata
+		calls      int
+	}{{nil, 6}, {[]*pb.ResultColumnMetadata{{}}, 5}, {[]*pb.ResultColumnMetadata{nil}, 5},
+		{[]*pb.ResultColumnMetadata{{}, {}}, 6}} {
 		calls := 0
 		rpc := &sqlTestRPC{callResource: func(request *pb.CallResourceRequest) (*pb.CallResourceResponse, error) {
 			calls++
@@ -100,12 +104,80 @@ func TestMetadataFallsBackForAbsentOrPartialPrefetch(t *testing.T) {
 			session: &pb.SessionInfo{},
 		}
 		columns, err := connection.Metadata(context.Background(), &MetadataRequest{
-			ResultSetUUID: "rs", Columns: []string{"original"}, prefetched: prefetched,
+			ResultSetUUID: "rs", Columns: []string{"original"}, prefetched: test.prefetched,
 		})
 		if err != nil || len(columns) != 1 || columns[0].Name != "alias" ||
-			columns[0].SQLType != 4 || calls != 6 {
+			columns[0].SQLType != 4 || calls != test.calls {
 			t.Fatalf("unexpected fallback: columns=%+v calls=%d err=%v", columns, calls, err)
 		}
+	}
+}
+
+func TestMetadataFetchesOnlyMissingAttribute(t *testing.T) {
+	label, typeName := "", ""
+	jdbcType, nullable, readOnly := int32(0), int32(2), false
+	for _, missing := range []string{"ColumnLabel", "ColumnTypeName", "ColumnType", "Nullable", "ReadOnly"} {
+		t.Run(missing, func(t *testing.T) {
+			cached := &pb.ResultColumnMetadata{Label: &label, TypeName: &typeName, JdbcType: &jdbcType,
+				Nullable: &nullable, ReadOnly: &readOnly}
+			switch missing {
+			case "ColumnLabel":
+				cached.Label = nil
+			case "ColumnTypeName":
+				cached.TypeName = nil
+			case "ColumnType":
+				cached.JdbcType = nil
+			case "Nullable":
+				cached.Nullable = nil
+			case "ReadOnly":
+				cached.ReadOnly = nil
+			}
+			calls := 0
+			rpc := &sqlTestRPC{callResource: func(request *pb.CallResourceRequest) (*pb.CallResourceResponse, error) {
+				calls++
+				call := request.GetTarget().GetNextCall()
+				if call.GetResourceName() != missing || len(call.GetParams()) != 1 ||
+					call.GetParams()[0].GetIntValue() != 2 {
+					t.Fatalf("unexpected metadata request: %v", call)
+				}
+				var value *pb.ParameterValue
+				switch missing {
+				case "ColumnLabel", "ColumnTypeName":
+					value = &pb.ParameterValue{Value: &pb.ParameterValue_StringValue{StringValue: "fallback"}}
+				case "ColumnType", "Nullable":
+					value = &pb.ParameterValue{Value: &pb.ParameterValue_IntValue{IntValue: 1}}
+				default:
+					value = &pb.ParameterValue{Value: &pb.ParameterValue_BoolValue{BoolValue: true}}
+				}
+				return &pb.CallResourceResponse{Values: []*pb.ParameterValue{value}}, nil
+			}}
+			full := &pb.ResultColumnMetadata{Label: &label, TypeName: &typeName, JdbcType: &jdbcType,
+				Nullable: &nullable, ReadOnly: &readOnly}
+			connection := &rpcConnection{client: newRPCClientWithRPC(rpc, func() error { return nil }),
+				session: &pb.SessionInfo{}}
+			columns, err := connection.Metadata(context.Background(), &MetadataRequest{
+				ResultSetUUID: "rs", Columns: []string{"a", "b"}, prefetched: []*pb.ResultColumnMetadata{full, cached},
+			})
+			if err != nil || calls != 1 || len(columns) != 2 {
+				t.Fatalf("unexpected metadata: columns=%+v calls=%d err=%v", columns, calls, err)
+			}
+			expected := ColumnMetadata{}
+			switch missing {
+			case "ColumnLabel":
+				expected.Name = "fallback"
+			case "ColumnTypeName":
+				expected.TypeName = "fallback"
+			case "ColumnType":
+				expected.SQLType = 1
+			case "Nullable":
+				expected.Nullable, expected.NullableKnown = true, true
+			case "ReadOnly":
+				expected.ReadOnly = true
+			}
+			if columns[0] != (ColumnMetadata{}) || columns[1] != expected {
+				t.Fatalf("unexpected metadata values: %+v", columns)
+			}
+		})
 	}
 }
 

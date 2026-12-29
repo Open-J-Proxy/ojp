@@ -10,6 +10,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
@@ -33,6 +34,38 @@ std::string describe(const proto::ParameterValue& value) {
         case proto::ParameterValue::kDoubleValue: return std::to_string(value.double_value());
         case proto::ParameterValue::kStringValue: return "'" + value.string_value() + "'";
         default: return std::string("<other>");
+    }
+}
+
+void populate_query(const std::string& sql, proto::OpQueryResultProto* query) {
+    query->add_labels("first");
+    query->add_labels("second");
+    if (sql.find("legacy") != std::string::npos) {
+        return;
+    }
+    auto* first = query->add_column_metadata();
+    first->set_jdbc_type(3);
+    first->set_precision(12);
+    first->set_scale(0);
+    first->set_nullable(0);
+    if (sql.find("zero") != std::string::npos) {
+        first->set_jdbc_type(0);
+        first->set_precision(0);
+    }
+    if (sql.find("mismatch") != std::string::npos) {
+        return;
+    }
+    auto* second = query->add_column_metadata();
+    if (sql.find("complete") != std::string::npos) {
+        second->set_jdbc_type(12);
+        second->set_precision(20);
+        second->set_scale(0);
+        second->set_nullable(1);
+    } else if (sql.find("zero") != std::string::npos) {
+        second->set_nullable(0);
+    } else {
+        second->set_jdbc_type(3);
+        second->set_scale(0);
     }
 }
 
@@ -118,8 +151,28 @@ public:
                 return grpc::Status(grpc::StatusCode::CANCELLED, "cancelled by client");
             }
         }
+        if (update_result_set && request->sql().find("metadata_case") != std::string::npos) {
+            if (request->sql().find("throttled") != std::string::npos) {
+                throttled_.store(false);
+            }
+            response->set_flag("UPDATE_RESULT_SET");
+            response->set_uuid("update-" + request->sql());
+            return grpc::Status::OK;
+        }
         response->set_type(proto::INTEGER);
         response->set_int_value(1);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status executeQuery(grpc::ServerContext*, const proto::StatementRequest* request,
+                              grpc::ServerWriter<proto::OpResult>* writer) override {
+        const std::string sql = request->sql();
+        report("executeQuery " + sql);
+        proto::OpResult result;
+        auto* query = result.mutable_query_result();
+        query->set_resultsetuuid("query-" + sql);
+        populate_query(sql, query);
+        writer->Write(result);
         return grpc::Status::OK;
     }
 
@@ -151,6 +204,32 @@ public:
         if (request->resourcetype() == proto::RES_RESULT_SET &&
             request->target().calltype() == proto::CALL_CLOSE) {
             report("closeResultSet " + request->resourceuuid());
+            return grpc::Status::OK;
+        }
+        if (request->resourcetype() == proto::RES_RESULT_SET &&
+            request->target().resourcename() == "MetaData" &&
+            request->target().has_nextcall()) {
+            const auto& call = request->target().nextcall();
+            const int column = call.params(0).int_value();
+            const std::string id = request->resourceuuid();
+            report("column " + id + " " + call.resourcename() + " " + std::to_string(column));
+            if (id.find("throttled") != std::string::npos && !throttled_.exchange(true)) {
+                return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "throttled");
+            }
+            if (id.find("failure") != std::string::npos && call.resourcename() == "Nullable") {
+                return grpc::Status(grpc::StatusCode::INTERNAL, "metadata unavailable");
+            }
+            int value = 0;
+            if (call.resourcename() == "ColumnType") {
+                value = column == 1 ? 3 : 12;
+            } else if (call.resourcename() == "Precision") {
+                value = column == 1 ? 12 : 20;
+            } else if (call.resourcename() == "Scale") {
+                value = 2;
+            } else if (call.resourcename() == "Nullable") {
+                value = 1;
+            }
+            response->add_values()->set_int_value(value);
             return grpc::Status::OK;
         }
         if (request->resourcetype() == proto::RES_CONNECTION &&
@@ -194,6 +273,15 @@ public:
     // Returns the rows of the last metadata call on the first fetch.
     grpc::Status fetchNextRows(grpc::ServerContext*, const proto::ResultSetFetchRequest* request,
                                proto::OpResult* response) override {
+        if (request->resultsetuuid().rfind("update-", 0) == 0) {
+            auto* query = response->mutable_query_result();
+            populate_query(request->resultsetuuid(), query);
+            auto* row = query->add_rows();
+            row->add_columns()->set_int_value(123);
+            row->add_columns()->set_string_value("example");
+            response->set_flag("RESULT_SET_LAST_BLOCK");
+            return grpc::Status::OK;
+        }
         std::string method;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -522,6 +610,7 @@ private:
     bool commit_failed_ = false;
     bool rollback_failed_ = false;
     bool enable_failed_ = false;
+    std::atomic<bool> throttled_{false};
     std::string pending_metadata_;
     std::string callable_sql_;
     std::map<int, int> callable_values_;

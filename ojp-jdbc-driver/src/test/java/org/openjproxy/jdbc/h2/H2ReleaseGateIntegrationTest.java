@@ -12,12 +12,15 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class H2ReleaseGateIntegrationTest {
 
     @ParameterizedTest
     @CsvFileSource(resources = "/release_h2_gate_connection.csv")
     void shouldRunL1CrudAgainstRealH2Server(String url, String username, String password) throws Exception {
+        assumeTrue(Boolean.parseBoolean(System.getProperty("enableH2Tests", "false")),
+                "H2 integration tests are disabled");
         assertTrue(url.startsWith("jdbc:ojp[localhost:1059]_h2:mem:"),
                 "The release smoke fixture must use the OJP JDBC driver and an in-memory H2 database.");
         String table = "ojp_jdbc_release_l1_" + UUID.randomUUID().toString().replace("-", "");

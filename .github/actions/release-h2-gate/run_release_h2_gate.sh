@@ -271,7 +271,7 @@ run_jdbc() {
     run_timed "JDBC H2 L1 CRUD test" "$log_file" \
         ./mvnw --batch-mode --no-transfer-progress -pl ojp-jdbc-driver -am \
         -Dtest=H2ReleaseGateIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false \
-        -Duser.timezone=UTC test
+        -DenableH2Tests=true -Duser.timezone=UTC test
     python3 - "$surefire_report" <<'PY' >"$report"
 import sys
 import xml.etree.ElementTree as ET

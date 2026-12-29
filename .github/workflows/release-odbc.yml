@@ -24,6 +24,10 @@ on:
         required: false
         default: false
         type: boolean
+      publish_only:
+        description: Publish archives verified earlier in the main release run
+        type: boolean
+        default: false
 
 jobs:
   authorize:
@@ -53,6 +57,11 @@ jobs:
           else
             echo "standalone=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Restrict publishing previously verified archives
+        if: ${{ inputs.publish_only == true && steps.caller.outputs.trusted_caller != 'true' }}
+        run: |
+          echo "::error::Only the main release workflow can publish previously verified archives."
+          exit 1
 
   approval:
     name: Approve standalone ODBC release
@@ -114,7 +123,7 @@ jobs:
     name: Build ODBC archives
     needs: plan
     # Approval is intentionally skipped for integrated releases and dry runs.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.publish_only != true }}
     uses: ./.github/workflows/odbc-release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -151,7 +160,7 @@ jobs:
   h2-gate:
     name: Test ODBC against every server target
     needs: [authorize, plan]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.authorize.outputs.trusted_caller != 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.publish_only != true && needs.authorize.outputs.trusted_caller != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -179,7 +188,10 @@ jobs:
   publish:
     name: Publish ODBC release
     needs: [authorize, plan, verify, h2-gate]
-    if: ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' && needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success') }}
+    if: >-
+      ${{ !cancelled() && inputs.dry_run == false && needs.plan.result == 'success' &&
+          ((needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success')) ||
+           (inputs.publish_only == true && needs.authorize.outputs.trusted_caller == 'true' && needs.verify.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,7 +201,10 @@ jobs:
           name: odbc-release-verified
           path: ${{ runner.temp }}/odbc-release
       - name: Verify checksums artifact
-        run: test -s "$RUNNER_TEMP/odbc-release/SHA256SUMS"
+        run: |
+          cd "$RUNNER_TEMP/odbc-release"
+          test -s SHA256SUMS
+          sha256sum --check SHA256SUMS
       - name: Require destination repository token
         env:
           ODBC_RELEASES_TOKEN: ${{ secrets.ODBC_RELEASES_TOKEN }}
@@ -265,7 +280,7 @@ jobs:
   summary:
     name: ODBC release summary
     needs: [authorize, plan, build, verify, h2-gate, publish, next-development]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success') }}
+    if: ${{ !cancelled() && inputs.publish_only != true && needs.plan.result == 'success' && needs.build.result == 'success' && needs.verify.result == 'success' && (needs.authorize.outputs.trusted_caller == 'true' || needs.h2-gate.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

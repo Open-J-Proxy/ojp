@@ -25,7 +25,7 @@ class ReleaseApprovalTest(unittest.TestCase):
         }
         for name, required in dependencies.items():
             with self.subTest(job=name):
-                condition = re.search(r"(?m)^    if: (.*)$", jobs[name])
+                condition = re.search(r"(?ms)^    if: (.*?)(?=^    [a-z][a-z-]*:)", jobs[name])
                 self.assertIsNotNone(condition)
                 condition = condition.group(1)
                 # A status function prevents GitHub adding implicit success(),

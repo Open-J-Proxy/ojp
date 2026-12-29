@@ -6,7 +6,7 @@
 # --------
 # This workflow automates the full release cycle for all OJP modules:
 #
-#   1. Checks out the repository and verifies branch/tag pushes before release work
+#   1. Builds and verifies selected Node and ODBC packages before release work
 #   2. Validates required secrets are configured
 #   3. Validates Docker Hub credentials (fast-fail before any version changes)
 #   4. Sets up JDK and Maven settings
@@ -17,7 +17,7 @@
 #   8. Optionally deploys all modules to Maven Central after both startup gates pass
 #   9. Optionally pushes the already-tested OJP Server Docker image to Docker Hub
 #   10. Creates a Git tag and a GitHub Release
-#   11. Publishes any selected Node and ODBC releases
+#   11. Publishes the previously verified Node and ODBC packages when selected
 #   12. Advances development versions only after all selected releases succeed
 #      (based on merged PRs since the previous tag, categorised by label
 #       as defined in .github/release.yml)
@@ -157,9 +157,36 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  verify-node:
+    name: Verify Node release before publishing
+    if: ${{ inputs.include_node == true }}
+    uses: ./.github/workflows/release-node.yml
+    with:
+      version: ${{ inputs.release_version }}
+      dry_run: true
+    permissions:
+      contents: read
+      # The reusable workflow declares this for its separate publish job.
+      id-token: write
+
+  verify-odbc:
+    name: Verify ODBC release before publishing
+    needs: plan-odbc
+    if: ${{ inputs.include_odbc == true }}
+    uses: ./.github/workflows/release-odbc.yml
+    with:
+      version: ${{ needs.plan-odbc.outputs.version }}
+      dry_run: true
+    permissions:
+      contents: read
+
   release:
     name: Release OJP
-    needs: plan-odbc
+    needs: [plan-odbc, verify-node, verify-odbc]
+    if: >-
+      ${{ !cancelled() && needs.plan-odbc.result == 'success' &&
+          (inputs.include_node == false || needs.verify-node.result == 'success') &&
+          (inputs.include_odbc == false || needs.verify-odbc.result == 'success') }}
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.versions.outputs.release }}
@@ -635,11 +662,12 @@ jobs:
   release-node:
     name: Release Node client
     needs: release
-    if: ${{ inputs.include_node == true }}
+    if: ${{ inputs.include_node == true && inputs.dry_run == false }}
     uses: ./.github/workflows/release-node.yml
     with:
       version: ${{ inputs.release_version }}
       dry_run: ${{ inputs.dry_run }}
+      publish_only: true
     permissions:
       contents: write
       id-token: write
@@ -647,11 +675,12 @@ jobs:
   release-odbc:
     name: Release ODBC
     needs: [plan-odbc, release]
-    if: ${{ inputs.include_odbc == true }}
+    if: ${{ inputs.include_odbc == true && inputs.dry_run == false }}
     uses: ./.github/workflows/release-odbc.yml
     with:
       version: ${{ needs.release.outputs.release_version }}
       dry_run: ${{ inputs.dry_run }}
+      publish_only: true
     secrets: inherit
     permissions:
       contents: write

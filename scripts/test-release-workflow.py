@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the release tag and post-publication Git steps locally."""
 
+import itertools
 import os
 import re
 import subprocess
@@ -50,6 +51,8 @@ class ReleaseApprovalTest(unittest.TestCase):
         node = (ROOT / ".github/workflows/release-node.yml").read_text()
         self.assertLess(node.index("- name: Test Node against every server target"),
                         node.index("- name: Publish contract if this version is new"))
+        self.assertLess(node.index("- name: Verify published contract compatibility"),
+                        node.index("name: node-release-packages"))
         self.assertIn("needs.authorize.outputs.environment != 'release-publish'", node)
         self.assertIn("clients: node", node)
 
@@ -90,7 +93,7 @@ class ReleaseApprovalTest(unittest.TestCase):
                 self.assertIn(f"if: ${{{{ inputs.dry_run == false && {condition} == true }}}}", block)
         for job, condition in (("release-node", "include_node"), ("release-odbc", "include_odbc")):
             block = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
-            self.assertIn(f"if: ${{{{ inputs.{condition} == true }}}}", block)
+            self.assertIn(f"if: ${{{{ inputs.{condition} == true && inputs.dry_run == false }}}}", block)
         self.assertIn("inputs.dry_run == false && inputs.release_maven_central && secrets.GPG_PRIVATE_KEY", WORKFLOW)
         self.assertIn("if (${{ inputs.release_maven_central }})", WORKFLOW)
         self.assertIn("if (${{ inputs.release_docker_hub }})", WORKFLOW)
@@ -122,7 +125,7 @@ class ReleaseApprovalTest(unittest.TestCase):
     def test_node_reuses_only_the_main_release_approval(self):
         workflow = (ROOT / ".github/workflows/release-node.yml").read_text()
         script = textwrap.dedent(workflow.split("        id: caller\n        run: |\n", 1)[1]
-                                 .split("\n  build:", 1)[0])
+                                 .split("\n      - name:", 1)[0])
         cases = (
             ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release.yml", "refs/heads/main", "release-publish"),
             ("workflow_dispatch", "Open-J-Proxy/ojp/.github/workflows/release.yml", "refs/heads/lts/1.0", "release-publish"),
@@ -143,10 +146,11 @@ class ReleaseApprovalTest(unittest.TestCase):
                 self.assertEqual(output.read_text(), f"environment={environment}\n")
 
         self.assertIn("environment: ${{ steps.caller.outputs.environment }}", workflow)
-        build = workflow.split("\n  build:\n", 1)[1].split("\n  advance-versions:", 1)[0]
+        build = workflow.split("\n  build:\n", 1)[1].split("\n  publish:", 1)[0]
         self.assertIn("needs: authorize", build)
         self.assertIn("environment: ${{ needs.authorize.outputs.environment }}", build)
-        self.assertIn("id-token: write", build)
+        publish = workflow.split("\n  publish:\n", 1)[1].split("\n  advance-versions:", 1)[0]
+        self.assertIn("id-token: write", publish)
 
     def test_children_wait_for_the_approved_parent(self):
         parent = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
@@ -161,6 +165,58 @@ class ReleaseApprovalTest(unittest.TestCase):
         approval = workflow.split("\n  approval:\n", 1)[1].split("\n  plan:", 1)[0]
         self.assertIn("needs.authorize.outputs.trusted_caller != 'true'", approval)
         self.assertIn("environment: release", approval)
+
+    def test_selected_package_checks_gate_every_publication(self):
+        release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
+        self.assertIn("needs: [plan-odbc, verify-node, verify-odbc]", release)
+        for client in ("node", "odbc"):
+            verification = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  verify-{client}:\n", 1)[1], maxsplit=1)[0]
+            self.assertIn(f"inputs.include_{client} == true", verification)
+            self.assertIn("dry_run: true", verification)
+            self.assertIn(f"inputs.include_{client} == false || needs.verify-{client}.result == 'success'", release)
+            publication = re.split(r"\n  (?=\S)", WORKFLOW.split(f"\n  release-{client}:\n", 1)[1], maxsplit=1)[0]
+            self.assertIn("publish_only: true", publication)
+            self.assertIn("inputs.dry_run == false", publication)
+
+    def test_release_gate_only_allows_successful_selected_checks(self):
+        release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
+        expression = re.search(r"(?s)    if: >-\n\s+\$\{\{ (.*?) \}\}", release).group(1)
+        statuses = ("success", "failure", "skipped", "cancelled")
+        for node, odbc, node_result, odbc_result, plan_result, cancelled in itertools.product(
+            (False, True), (False, True), statuses, statuses, statuses, (False, True)
+        ):
+            values = {
+                "!cancelled()": not cancelled,
+                "needs.plan-odbc.result": plan_result,
+                "inputs.include_node": node,
+                "inputs.include_odbc": odbc,
+                "needs.verify-node.result": node_result,
+                "needs.verify-odbc.result": odbc_result,
+            }
+            condition = expression
+            for name, value in values.items():
+                condition = condition.replace(name, repr(value))
+            condition = condition.replace("false", "False").replace("true", "True")
+            condition = condition.replace("&&", " and ").replace("||", " or ")
+            actual = eval(f"({condition})", {"__builtins__": {}}, {})
+            expected = (not cancelled and plan_result == "success"
+                        and (not node or node_result == "success")
+                        and (not odbc or odbc_result == "success"))
+            self.assertEqual(actual, expected, values)
+
+    def test_publish_only_reuses_verified_artifacts_and_requires_trusted_caller(self):
+        for client, artifact in (("node", "node-release-packages"), ("odbc", "odbc-release-verified")):
+            with self.subTest(client=client):
+                workflow = (ROOT / f".github/workflows/release-{client}.yml").read_text()
+                self.assertIn("Only the main release workflow can publish previously verified", workflow)
+                self.assertIn(f"name: {artifact}", workflow)
+                build = re.split(r"\n  (?=\S)", workflow.split("\n  build:\n", 1)[1], maxsplit=1)[0]
+                self.assertIn("inputs.publish_only != true", build)
+                publish = re.split(r"\n  (?=\S)", workflow.split("\n  publish:\n", 1)[1], maxsplit=1)[0]
+                self.assertIn("inputs.publish_only == true", publish)
+                self.assertIn("needs.", publish)
+                self.assertIn(f"name: {artifact}", publish)
+                self.assertIn("inputs.dry_run == false", publish)
 
 
 class ReleaseWorkflowTest(unittest.TestCase):

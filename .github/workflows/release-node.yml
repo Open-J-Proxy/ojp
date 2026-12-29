@@ -19,6 +19,10 @@ on:
       dry_run:
         type: boolean
         required: true
+      publish_only:
+        description: Publish packages verified earlier in the main release run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,16 +55,21 @@ jobs:
           else
             echo "environment=release" >> "$GITHUB_OUTPUT"
           fi
+      - name: Restrict publishing previously verified packages
+        if: ${{ inputs.publish_only == true && steps.caller.outputs.environment != 'release-publish' }}
+        run: |
+          echo "::error::Only the main release workflow can publish previously verified packages."
+          exit 1
 
   build:
     name: Build and test npm packages
     needs: authorize
+    if: ${{ inputs.publish_only != true }}
     runs-on: ubuntu-latest
-    # The main release already passed review; keep an environment for npm OIDC.
+    # Standalone builds use the release approval environment.
     environment: ${{ needs.authorize.outputs.environment }}
     permissions:
       contents: read
-      id-token: write
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -83,6 +92,7 @@ jobs:
           npm test -- --runInBand
           npm run build
           node --test scripts/prepare-release.test.js
+          python3 scripts/test_contract_registry.py
       - name: Pack and install the release artifacts
         env:
           NODE_RELEASE_VERSION: ${{ inputs.version }}
@@ -134,40 +144,61 @@ jobs:
           cp ojp-node-driver/scripts/release-smoke.js "$RUNNER_TEMP/node-consumer/smoke.js"
           cd "$RUNNER_TEMP/node-consumer"
           node smoke.js
+      - name: Verify published contract compatibility
+        run: |
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
+          test -f "$contract"
+          bash ojp-node-driver/scripts/check-contract-registry.sh "$contract"
       - uses: actions/upload-artifact@v4
         with:
           name: node-release-packages
           path: ${{ runner.temp }}/node-artifacts/*.tgz
           if-no-files-found: error
           retention-days: 7
-      - name: Publish contract if this version is new
-        if: ${{ inputs.dry_run == false }}
+
+  publish:
+    name: Publish verified npm packages
+    needs: [authorize, build]
+    if: >-
+      ${{ !cancelled() && inputs.dry_run == false && needs.authorize.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (inputs.publish_only == true && needs.authorize.outputs.environment == 'release-publish' &&
+            needs.build.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ needs.authorize.outputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-release-packages
+          path: ${{ runner.temp }}/node-artifacts
+      - name: Recheck contract registry before publishing
+        id: contract-registry
         run: |
           set -euo pipefail
           contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
           test -f "$contract"
-          mkdir "$RUNNER_TEMP/local-contract" "$RUNNER_TEMP/registry-contract"
-          tar -xzf "$contract" -C "$RUNNER_TEMP/local-contract"
-          version=$(node -p "require(process.argv[1]).version" "$RUNNER_TEMP/local-contract/package/package.json")
-          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            "https://registry.npmjs.org/@openjproxy%2fgrpc-contract/$version")
-          if [[ "$status" == 200 ]]; then
-            npm pack "@openjproxy/grpc-contract@$version" --ignore-scripts --pack-destination "$RUNNER_TEMP/registry-contract"
-            remote=$(find "$RUNNER_TEMP/registry-contract" -maxdepth 1 -name '*.tgz' -print)
-            tar -xzf "$remote" -C "$RUNNER_TEMP/registry-contract"
-            diff -r "$RUNNER_TEMP/local-contract/package/proto" "$RUNNER_TEMP/registry-contract/package/proto"
-            diff "$RUNNER_TEMP/local-contract/package/CONTRACT_HASH.json" "$RUNNER_TEMP/registry-contract/package/CONTRACT_HASH.json"
-            echo "Contract $version already exists with identical protocol files."
-          elif [[ "$status" == 404 ]]; then
-            tag=latest
-            [[ "$version" == *-* ]] && tag=next
-            npm publish "$contract" --access public --tag "$tag"
-          else
-            echo "::error::npm registry returned HTTP $status for the contract."
-            exit 1
-          fi
+          bash ojp-node-driver/scripts/check-contract-registry.sh "$contract"
+      - name: Publish contract if this version is new
+        if: ${{ steps.contract-registry.outputs.exists == 'false' }}
+        run: |
+          set -euo pipefail
+          contract=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-grpc-contract-*.tgz' -print)
+          test -f "$contract"
+          version=$(tar -xOzf "$contract" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
+          tag=latest
+          [[ "$version" == *-* ]] && tag=next
+          npm publish "$contract" --access public --tag "$tag"
       - name: Publish driver
-        if: ${{ inputs.dry_run == false }}
         run: |
           set -euo pipefail
           driver=$(find "$RUNNER_TEMP/node-artifacts" -maxdepth 1 -name 'openjproxy-node-driver-*.tgz' -print)
@@ -179,7 +210,7 @@ jobs:
 
   advance-versions:
     name: Advance Node development versions
-    needs: build
+    needs: publish
     # Reusable workflows inherit the caller's event and workflow ref. Only the
     # standalone dispatch owns this commit; release.yml finalizes all clients together.
     if: >-

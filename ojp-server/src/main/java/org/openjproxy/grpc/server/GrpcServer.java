@@ -115,6 +115,11 @@ public class GrpcServer {
 
         ExecutorService grpcExecutor = createGrpcExecutor(config);
 
+        var concurrencyThrottle = ConcurrencyThrottleInterceptor.withTerminationBacklog(
+                config.getMaxConcurrentRequests(),
+                config.isVirtualThreadsEnabled() ? Integer.MAX_VALUE : config.getThreadPoolSize(),
+                config.getTerminationAdmissionWaitMillis());
+
         NettyServerBuilder serverBuilder = NettyServerBuilder
                 .forPort(config.getServerPort())
                 .executor(grpcExecutor)
@@ -123,9 +128,7 @@ public class GrpcServer {
                 .addService(statementService)
                 .addService(OjpHealthManager.getHealthStatusManager().getHealthService())
                 .intercept(new IpWhitelistingInterceptor(config.getAllowedIps()))
-                .intercept(ConcurrencyThrottleInterceptor.withTerminationBacklog(config.getMaxConcurrentRequests(),
-                        config.isVirtualThreadsEnabled() ? Integer.MAX_VALUE : config.getThreadPoolSize(),
-                        config.getTerminationAdmissionWaitMillis()))
+                .intercept(concurrencyThrottle)
                 .intercept(grpcTelemetry.createServerInterceptor());
 
         // Configure TLS if enabled
@@ -210,10 +213,12 @@ public class GrpcServer {
             try {
                 if (!server.awaitTermination(30, TimeUnit.SECONDS)) {
                     logger.warn("Server did not terminate gracefully, forcing shutdown");
+                    concurrencyThrottle.stopTerminationWaiting();
                     server.shutdownNow();
                 }
             } catch (InterruptedException e) {
                 logger.warn("Interrupted while waiting for server shutdown");
+                concurrencyThrottle.stopTerminationWaiting();
                 server.shutdownNow();
                 Thread.currentThread().interrupt();
             }

@@ -42,9 +42,12 @@ fail startup. Malformed or out-of-range values log a warning and use the default
 
 A positive value allows contending termination requests to wait in a bounded FIFO backlog when the global
 RPC cap is greater than one. The backlog holds at most the smaller of the global limit and 64 requests.
-Waiting calls occupy neither RPC execution slots nor platform-thread workers. The wait starts when the
-server defers the call for admission. An earlier client deadline or cancellation can end the wait.
-The setting controls admission only. The termination handler has its own execution behaviour.
+Waiting calls occupy neither RPC execution slots nor platform-thread workers. Complete unary requests
+join the backlog in the order they become ready. The head can use the next available termination slot
+while other terminations are still executing. Handlers may finish in a different order. The wait starts
+when the server defers the call for admission. An earlier client deadline or cancellation can end the wait.
+The setting controls admission only. Graceful shutdown allows waiting calls to drain. Forced shutdown
+stops queued admission before the transport cancels outstanding calls.
 
 Longer waits give more contending requests a chance to release their resources and can increase termination
 latency. A full backlog or an expired admission wait returns `RESOURCE_EXHAUSTED`. With `0`, the server

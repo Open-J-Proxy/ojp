@@ -178,6 +178,78 @@ class ConcurrencyCleanupReservationTest {
         assertEquals(0, interceptor.getCurrentInFlightRequests());
     }
 
+    @Test
+    void shouldAdmitWaitingTerminationWhileAnotherTerminationRemainsActive() throws Exception {
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(3, 3, 1_000);
+        var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
+        ServerCallHandler<SessionInfo, SessionTerminationStatus> accept =
+                (call, headers) -> new ServerCall.Listener<>() { };
+        var ordinary = interceptor.interceptCall(call(normalMethod()), new Metadata(), accept);
+        var retained = interceptor.interceptCall(call(cleanup), new Metadata(), accept);
+        var released = interceptor.interceptCall(call(cleanup), new Metadata(), accept);
+        var pending = call(cleanup);
+        var waiter = new AtomicReference<Thread>();
+        var finished = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            finished.countDown();
+            return null;
+        }).when(pending).close(any(Status.class), any(Metadata.class));
+
+        try {
+            interceptor.interceptCall(pending, new Metadata(), (tracked, headers) -> {
+                ConcurrencyThrottleInterceptor.runTermination(() -> {
+                    waiter.set(Thread.currentThread());
+                    tracked.close(Status.OK, new Metadata());
+                });
+                return new ServerCall.Listener<>() { };
+            });
+            assertEquals(3, interceptor.getCurrentInFlightRequests());
+            released.onCancel();
+            assertTrue(finished.await(2, TimeUnit.SECONDS));
+            verify(pending).close(argThat(status -> status.getCode() == Status.Code.OK), any(Metadata.class));
+            assertTrue(waiter.get().join(Duration.ofSeconds(2)));
+            assertEquals(2, interceptor.getCurrentInFlightRequests());
+        } finally {
+            released.onCancel();
+            retained.onCancel();
+            ordinary.onCancel();
+        }
+        assertEquals(0, interceptor.getCurrentInFlightRequests());
+    }
+
+    @Test
+    void shouldStopWaitingTerminationsBeforeForcedShutdown() throws Exception {
+        var interceptor = ConcurrencyThrottleInterceptor.withTerminationBacklog(2, 2, 1_000);
+        var cleanup = StatementServiceGrpc.getTerminateSessionMethod();
+        var active = interceptor.interceptCall(call(cleanup), new Metadata(),
+                (tracked, headers) -> new ServerCall.Listener<>() { });
+        var pending = call(cleanup);
+        var executions = new AtomicInteger();
+        var waiter = new AtomicReference<Thread>();
+        var finished = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            waiter.set(Thread.currentThread());
+            finished.countDown();
+            return null;
+        }).when(pending).close(any(Status.class), any(Metadata.class));
+
+        try {
+            interceptor.interceptCall(pending, new Metadata(), (tracked, headers) -> {
+                ConcurrencyThrottleInterceptor.runTermination(() -> executions.incrementAndGet());
+                return new ServerCall.Listener<>() { };
+            });
+            interceptor.stopTerminationWaiting();
+        } finally {
+            active.onCancel();
+        }
+
+        assertTrue(finished.await(2, TimeUnit.SECONDS));
+        verify(pending).close(argThat(status -> status.getCode() == Status.Code.UNAVAILABLE), any(Metadata.class));
+        assertTrue(waiter.get().join(Duration.ofSeconds(2)));
+        assertEquals(0, executions.get());
+        assertEquals(0, interceptor.getCurrentInFlightRequests());
+    }
+
     private static MethodDescriptor<SessionInfo, SessionTerminationStatus> normalMethod() {
         return StatementServiceGrpc.getTerminateSessionMethod().toBuilder()
                 .setFullMethodName("test.Service/normal").build();

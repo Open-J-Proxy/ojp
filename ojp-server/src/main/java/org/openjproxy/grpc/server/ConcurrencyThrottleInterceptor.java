@@ -37,6 +37,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     private int currentInFlightRequests;
     private int normalInFlightRequests;
     private int reservedBacklogEntries;
+    private boolean terminationWaitingStopped;
 
     public ConcurrencyThrottleInterceptor(int maxConcurrentRequests) {
         this(maxConcurrentRequests, Integer.MAX_VALUE);
@@ -169,7 +170,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
                         if (terminate != null) {
                             terminate.run();
                         } else {
-                            trackingCall.close(OVERLOADED, new Metadata());
+                            trackingCall.close(unavailableTerminationStatus(), new Metadata());
                         }
                     }
                 } catch (InterruptedException interrupted) {
@@ -195,7 +196,7 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
     }
 
     private synchronized DeferredTermination reserveBacklogEntry() {
-        if (reservedBacklogEntries >= maxPendingTerminations) {
+        if (terminationWaitingStopped || reservedBacklogEntries >= maxPendingTerminations) {
             return null;
         }
         reservedBacklogEntries++;
@@ -212,14 +213,14 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
 
     private synchronized Runnable awaitTerminationSlot(DeferredTermination pending, long expires)
             throws InterruptedException {
-        while (pending.reserved) {
+        while (pending.reserved && !terminationWaitingStopped) {
             long remaining = expires - System.nanoTime();
             if (remaining <= 0) {
                 discardBacklogEntry(pending);
                 return null;
             }
-            // Only complete requests compete in FIFO order. Drain the overflow through the reserved slot.
-            if (pendingTerminations.peekFirst() == pending && currentInFlightRequests == normalInFlightRequests
+            // Only complete requests compete in FIFO order.
+            if (pendingTerminations.peekFirst() == pending
                     && hasTerminationRoom()) {
                 currentInFlightRequests++;
                 discardBacklogEntry(pending);
@@ -237,6 +238,15 @@ public class ConcurrencyThrottleInterceptor implements ServerInterceptor {
             pendingTerminations.remove(pending);
             notifyAll();
         }
+    }
+
+    synchronized void stopTerminationWaiting() {
+        terminationWaitingStopped = true;
+        notifyAll();
+    }
+
+    private synchronized Status unavailableTerminationStatus() {
+        return terminationWaitingStopped ? Status.UNAVAILABLE.withDescription("Server shutting down") : OVERLOADED;
     }
 
     private synchronized void releaseDeferredExecution() {

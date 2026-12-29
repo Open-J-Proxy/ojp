@@ -25,6 +25,7 @@ permissions:
 jobs:
   authorize:
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - name: Restrict publishing to main and the release owner
         if: ${{ !inputs.dry_run && (github.repository != 'Open-J-Proxy/ojp' || github.ref != 'refs/heads/main' || github.actor != 'rrobetti') }}

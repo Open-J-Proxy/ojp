@@ -76,5 +76,8 @@ Both distributions are built once, checked with `twine check --strict`, and
 installed independently into clean virtual environments outside the checkout.
 Their installed metadata, dependencies and unit tests are checked before the
 same distributions are uploaded as a workflow artifact for the publish job.
-These unit tests do not replace the client/server integration suite. No workflow
-automatically publishes to a registry on a push or tag.
+Each installed distribution also runs the existing single-server H2 integration
+tests against a locally built OJP server, including transaction and XA tests.
+Multinode, mTLS and other database tests run separately in CI. Dry runs perform
+these checks but skip every registry publication. No workflow automatically
+publishes to a registry on a push or tag.

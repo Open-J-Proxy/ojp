@@ -40,11 +40,13 @@ builds only and has no OIDC permission. See the
 
 ## Release
 
-Set `[project].version` in `pyproject.toml` to the intended canonical PEP 440
-version and merge that change into `main` first. The standalone input must
-match it exactly; the workflow never rewrites version metadata. Registry
-versions are immutable, so use a new version for each upload. Python and Maven
-versions are independent, including in an integrated release.
+The release workflow applies the requested version to `[project].version` in
+the runner's checkout before building, without committing changes to
+`pyproject.toml`. Versions are normalized to PEP 440 for PyPI; for example,
+`1.2.0` remains `1.2.0`, `1.2.0-M1` becomes `1.2.0a1`, and `1.2.0-RC1`
+becomes `1.2.0rc1`. Unsupported qualifiers (including `SNAPSHOT`) and local
+versions are rejected. Registry versions are immutable, so each publication
+to a registry must use a new normalized version.
 
 In **Actions → Release Python client**, select `main`, enter the version and
 leave **dry_run** enabled to build and verify without publishing. For a test
@@ -56,9 +58,10 @@ disable **dry_run**, and approve the `pypi` environment after the build. Only
 use other refs.
 
 Alternatively, in **Release to Maven Central & Docker Hub**, explicitly select
-**Include Python**. The default is off. The build reads the Python version
-from `pyproject.toml` at the selected ref, independently of the Maven/ODBC
-release version. The Python build and validation finish before the main
+**Include Python**. The default is off. The Python build uses the same
+planned release version as Maven and ODBC, normalized for PyPI. When a
+release-version override is not supplied, this is the release version planned
+from the POM. The Python build and validation finish before the main
 `release` job, which waits for approval from its configured environment
 reviewers before running (including on dry runs). If `rrobetti` dispatches the
 workflow and self-review is prevented, another configured reviewer must

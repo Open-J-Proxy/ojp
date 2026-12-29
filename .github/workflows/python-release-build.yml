@@ -4,9 +4,8 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Optional expected Python version; defaults to pyproject.toml
-        required: false
-        default: ''
+        description: Release version to apply to Python artifacts (normalized to PEP 440)
+        required: true
         type: string
 
 permissions:
@@ -31,7 +30,7 @@ jobs:
         run: python -m pip install build twine
       - name: Check release workflow
         run: python scripts/test-python-release-version.py
-      - name: Validate version
+      - name: Set Python release version
         id: version
         working-directory: ojp-client-python-dbapi
         env:
@@ -39,17 +38,37 @@ jobs:
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
+          import re
+          import sys
           import tomllib
-          from packaging.version import Version
+          from pathlib import Path
+          from packaging.version import InvalidVersion, Version
 
-          expected = os.environ["RELEASE_VERSION"]
-          with open("pyproject.toml", "rb") as f:
-              actual = tomllib.load(f)["project"]["version"]
-          if str(Version(actual)) != actual:
-              raise SystemExit(f"Project version {actual!r} must be canonical PEP 440")
-          if expected and actual != expected:
-              raise SystemExit(f"Release version {expected!r} must exactly match the project version {actual!r}")
-          print(f"version={actual}")
+          requested = os.environ["RELEASE_VERSION"]
+          # OJP Maven milestones are represented by Python alpha releases.
+          milestone = re.fullmatch(r"(\d+\.\d+\.\d+)-M(\d+)", requested, re.IGNORECASE)
+          candidate = f"{milestone[1]}a{milestone[2]}" if milestone else requested
+          try:
+              version = Version(candidate)
+          except InvalidVersion:
+              raise SystemExit(f"Invalid Python release version: {requested!r}")
+          if version.local is not None:
+              raise SystemExit("PyPI does not accept local version identifiers")
+          normalized = str(version)
+
+          # Update only the runner's checkout; no version commit is necessary.
+          path = Path("pyproject.toml")
+          original = path.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'(?m)^version[ \t]*=[ \t]*"[^"\r\n]*"[ \t]*$',
+              f'version = "{normalized}"',
+              original,
+          )
+          if count != 1 or tomllib.loads(updated)["project"]["version"] != normalized:
+              raise SystemExit("Could not update [project].version unambiguously")
+          path.write_text(updated, encoding="utf-8")
+          print(f"Python release version: {requested} -> {normalized}", file=sys.stderr)
+          print(f"version={normalized}")
           PY
       - name: Check generated bindings
         working-directory: ojp-client-python-dbapi

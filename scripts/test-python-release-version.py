@@ -2,7 +2,9 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import tempfile
 import textwrap
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -13,38 +15,52 @@ MAIN = (ROOT / ".github/workflows/release.yml").read_text()
 STANDALONE = (ROOT / ".github/workflows/release-python.yml").read_text()
 
 
-def validate(version, expected):
+def apply_version(requested, original="0.1.0"):
     snippet = BUILD.split("          python - <<'PY' >> \"$GITHUB_OUTPUT\"\n", 1)[1].split(
         "\n          PY", 1
     )[0]
-    pyproject = io.BytesIO(f'[project]\nversion = "{version}"\n'.encode())
     output = io.StringIO()
-    with patch.dict(os.environ, {"RELEASE_VERSION": expected}), patch(
-        "builtins.open", return_value=pyproject
-    ), contextlib.redirect_stdout(output):
-        exec(textwrap.dedent(snippet), {})
-    return output.getvalue()
+    with tempfile.TemporaryDirectory() as directory:
+        pyproject = Path(directory) / "pyproject.toml"
+        pyproject.write_text(f'[project]\nname = "ojp-client-python-dbapi"\nversion = "{original}"\n')
+        with contextlib.chdir(directory), patch.dict(os.environ, {"RELEASE_VERSION": requested}), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            exec(textwrap.dedent(snippet), {})
+        project = tomllib.loads(pyproject.read_text())["project"]
+        assert project["name"] == "ojp-client-python-dbapi"
+        return output.getvalue(), project["version"]
 
 
 class PythonReleaseVersionTests(unittest.TestCase):
-    def test_integrated_release_reads_python_version_independently(self):
+    def test_integrated_release_uses_planned_ojp_version(self):
         job = MAIN.split("\n  build-python:\n", 1)[1].split("\n  publish-python:\n", 1)[0]
         release_job = MAIN.split("\n  release:\n", 1)[1].split("\n  release-odbc:\n", 1)[0]
-        self.assertNotIn("version:", job)
+        self.assertIn("version: ${{ needs.plan-odbc.outputs.version }}", job)
         self.assertRegex(release_job, r"needs:.*\bbuild-python\b")
         self.assertIn("needs.build-python.result == 'success'", release_job)
+        self.assertIn("inputs.include_odbc || inputs.include_python", release_job)
         self.assertIn("RELEASE_VERSION: ${{ steps.version.outputs.version }}", BUILD)
-        self.assertEqual(validate("0.1.0", ""), "version=0.1.0\n")
-        self.assertEqual(validate("2.3.4", ""), "version=2.3.4\n")
 
-    def test_standalone_expected_version_must_match(self):
-        self.assertEqual(validate("0.1.0", "0.1.0"), "version=0.1.0\n")
-        with self.assertRaises(SystemExit):
-            validate("0.1.0", "0.2.0")
+    def test_standalone_applies_requested_version(self):
+        self.assertIn("version: ${{ inputs.version }}", STANDALONE)
+        self.assertEqual(apply_version("1.2.0"), ("version=1.2.0\n", "1.2.0"))
+        self.assertEqual(apply_version("2.3.4", "1.2.0"), ("version=2.3.4\n", "2.3.4"))
 
-    def test_noncanonical_python_version_is_rejected(self):
-        with self.assertRaises(SystemExit):
-            validate("0.1.0-RC1", "")
+    def test_milestones_and_prereleases_are_normalized(self):
+        for requested, normalized in (
+            ("1.2.0-M1", "1.2.0a1"),
+            ("1.2.0-M2", "1.2.0a2"),
+            ("1.2.0-RC1", "1.2.0rc1"),
+            ("1.2.0-beta", "1.2.0b0"),
+            ("1.2.0b2", "1.2.0b2"),
+        ):
+            with self.subTest(requested=requested):
+                self.assertEqual(apply_version(requested), (f"version={normalized}\n", normalized))
+
+    def test_invalid_or_unpublishable_versions_are_rejected(self):
+        for requested in ("", "1.2.0-SNAPSHOT", "1.2.0+build", "not-a-version"):
+            with self.subTest(requested=requested), self.assertRaises(SystemExit):
+                apply_version(requested)
 
     def test_release_checks_installed_distributions_against_h2(self):
         self.assertIn("OJP_TEST_H2: 'true'", BUILD)

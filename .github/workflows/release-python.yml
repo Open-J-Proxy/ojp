@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact version in Python pyproject.toml
+        description: Version to publish (e.g. 1.2.0 or 1.2.0-M1, normalized for PyPI)
         required: true
         type: string
       dry_run:

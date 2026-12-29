@@ -250,15 +250,34 @@ and server. API callers must use `release_maven_central: true`; the old
 ### What the Workflow Does
 
 ```
-checkout → configure Git identity → real branch/tag push preflight
-  → validate selected destinations' secrets and Docker credentials → set up Java
-  → compute versions → set release version in all poms
-  → build JARs → download JDBC drivers → build Docker image locally
-  → smoke-test both executable JARs and the Docker image
-  → deploy to Maven Central and/or push the tested Docker image if selected
-  → create and push the release tag → create GitHub Release
-  → publish selected Node and ODBC releases
-  → for an automatic release only, commit and push the next development versions
+1. AUTHORIZE AND PLAN
+   Approve the release; check branch/tag write access, version rules,
+   selected destination credentials, and the optional ODBC version.
+                              |
+                              v
+2. BUILD AND CHECK ARTIFACTS
+   Run release-logic tests; use Java 25 to build Maven modules, the executable
+   server JAR, and Docker images. Check the JAR manifest/dependencies/services
+   and startup; check image contents, startup, and compatibility.
+                              |
+                              v
+3. RUN THE H2 CLIENT GATE
+   Validate H2 fixtures and run CRUD integration tests against the server JAR
+   and standard, slim, and full images. Test JDBC alone, or all nine clients
+   when Node, ODBC, or Docker is selected. Any failure blocks publication.
+   Record the JAR checksum and retain test reports/logs.
+                              |
+                              v
+4. PUBLISH SELECTED RELEASES
+   Publish Maven artifacts and/or tested Docker images. Verify the preserved
+   server JAR checksum during Maven packaging. Create the tag and GitHub
+   Release, then run selected Node and ODBC release workflows and their
+   package/archive checks.
+                              |
+                              v
+5. FINALIZE
+   After every selected release succeeds, confirm the branch has not moved
+   and advance development versions. Dry runs skip publication and pushes.
 ```
 
 Detailed steps in the workflow file: `.github/workflows/release.yml`.

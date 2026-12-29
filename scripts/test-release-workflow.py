@@ -27,6 +27,11 @@ def step_script(name):
 
 
 class ReleaseApprovalTest(unittest.TestCase):
+    def test_composite_dart_setup_disables_problem_matcher(self):
+        action = (ROOT / ".github/actions/release-h2-gate/action.yml").read_text()
+        dart = action.split("uses: dart-lang/setup-dart@v1.8.1\n", 1)[1].split("\n    - ", 1)[0]
+        self.assertIn("problem-matcher: false", dart)
+
     def test_h2_gate_precedes_publication_and_selects_clients(self):
         release = WORKFLOW.split("\n  release:\n", 1)[1].split("\n  release-node:", 1)[0]
         gate = release.index("- name: Test release clients against every server target")

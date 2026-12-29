@@ -63,6 +63,7 @@ runs:
       uses: dart-lang/setup-dart@v1.8.1
       with:
         sdk: '3.13.5'
+        problem-matcher: false
 
     - if: ${{ inputs.clients == 'all' }}
       uses: actions/setup-dotnet@v4

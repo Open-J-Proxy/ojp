@@ -131,9 +131,9 @@ if (enabled && !process.env.OJP_TEST_H2_ADDR) {
         'ID', 'LABEL', 'AMOUNT', 'ENABLED', 'EVENT_DATE', 'EVENT_TIME', 'EVENT_TIMESTAMP', 'PAYLOAD',
         'TINY_VALUE', 'SMALL_VALUE', 'INT_VALUE', 'FLOAT_VALUE', 'DOUBLE_VALUE', 'STREAM_TEXT', 'STREAM_BINARY',
       ]);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 15,
-        columns: result.columns.map((label, index) => ({ index: index + 1, label })),
+        columns: result.columns.map((name, index) => ({ index: index + 1, name, label: name.toLowerCase() })),
       });
       expect(result.rows).toHaveLength(2);
       expect(result.rows[0]).toMatchObject({
@@ -473,11 +473,11 @@ if (enabled && !process.env.OJP_TEST_H2_ADDR) {
       );
       expect(result.rows).toEqual([]);
       expect(result.columns).toEqual(['ID', 'LABEL']);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [
-          { index: 1, label: 'ID' },
-          { index: 2, label: 'LABEL' },
+          { index: 1, name: 'ID', label: 'id', jdbcType: -5, typeName: 'BIGINT' },
+          { index: 2, name: 'LABEL', label: 'label', jdbcType: 12, typeName: 'CHARACTER VARYING' },
         ],
       });
     }, 15_000);
@@ -494,9 +494,12 @@ if (enabled && !process.env.OJP_TEST_H2_ADDR) {
           throw new Error('H2 data-changing table expression did not return rows.');
         }
         expect(direct.result.rows).toEqual([{ ID: 41n, LABEL: 'direct returning' }]);
-        expect(direct.result.metadata).toEqual({
+        expect(direct.result.metadata).toMatchObject({
           columnCount: 2,
-          columns: [{ index: 1, label: 'ID' }, { index: 2, label: 'LABEL' }],
+          columns: [
+            { index: 1, name: 'ID', label: 'ID', jdbcType: -5 },
+            { index: 2, name: 'LABEL', label: 'LABEL', jdbcType: 12 },
+          ],
         });
       } finally {
         await statement.close();

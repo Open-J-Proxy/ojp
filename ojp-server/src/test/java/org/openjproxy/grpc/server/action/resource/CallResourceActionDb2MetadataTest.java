@@ -27,6 +27,31 @@ import static org.mockito.Mockito.when;
 
 class CallResourceActionDb2MetadataTest {
     @Test
+    void shouldDiscardPrefetchMarkerWhenResultSetIsClosed() throws Exception {
+        SessionInfo session = SessionInfo.newBuilder().setConnHash("h2").build();
+        ActionContext context = mock(ActionContext.class);
+        SessionManager sessions = mock(SessionManager.class);
+        ResultSet resultSet = mock(ResultSet.class);
+        @SuppressWarnings("unchecked")
+        StreamObserver<CallResourceResponse> observer = mock(StreamObserver.class);
+        when(context.getDbNameMap()).thenReturn(Map.of("h2", DbName.H2));
+        when(context.getSessionManager()).thenReturn(sessions);
+        when(sessions.getResultSet(session, "rs")).thenReturn(resultSet);
+
+        CallResourceRequest request = CallResourceRequest.newBuilder()
+                .setSession(session)
+                .setResourceType(ResourceType.RES_RESULT_SET)
+                .setResourceUUID("rs")
+                .setTarget(TargetCall.newBuilder().setCallType(CallType.CALL_CLOSE))
+                .build();
+        CallResourceAction.getInstance().execute(context, request, observer);
+
+        verify(resultSet).close();
+        verify(sessions).removeAttr(session, "rsMetadataSent|rs");
+        verify(observer).onCompleted();
+    }
+
+    @Test
     void shouldCaptureMetadataForUnfetchedDb2ResultSet() throws Exception {
         SessionInfo session = SessionInfo.newBuilder().setConnHash("db2").build();
         ActionContext context = mock(ActionContext.class);

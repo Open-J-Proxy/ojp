@@ -4,10 +4,17 @@ using System.Data.Common;
 
 namespace Ojp.Client;
 
-public sealed class OjpDataReader(IReadOnlyList<string> columns, IReadOnlyList<object?[]> rows) : DbDataReader
+public sealed class OjpDataReader(
+    IReadOnlyList<string> columns,
+    IReadOnlyList<object?[]> rows,
+    IReadOnlyList<OjpColumnMetadata>? metadata) : DbDataReader
 {
     private int rowIndex = -1;
     private bool isClosed;
+    public IReadOnlyList<OjpColumnMetadata> ColumnMetadata { get; } = metadata ?? [];
+
+    public OjpDataReader(IReadOnlyList<string> columns, IReadOnlyList<object?[]> rows)
+        : this(columns, rows, null) { }
 
     public override int Depth => 0;
 
@@ -55,7 +62,9 @@ public sealed class OjpDataReader(IReadOnlyList<string> columns, IReadOnlyList<o
         return count;
     }
 
-    public override string GetDataTypeName(int ordinal) => GetFieldType(ordinal).Name;
+    public override string GetDataTypeName(int ordinal) =>
+        ordinal >= 0 && ordinal < ColumnMetadata.Count && ColumnMetadata[ordinal].TypeName is { } name
+            ? name : GetFieldType(ordinal).Name;
 
     public override DateTime GetDateTime(int ordinal) => Convert.ToDateTime(GetValue(ordinal));
 

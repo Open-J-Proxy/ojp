@@ -153,7 +153,7 @@ describeIfEnabled.each(connections)('OjpClient - SQL Server: %s', (jdbcUrl, OJP_
     const empty = await client.executeQuery(`SELECT id, label FROM ${tableName} WHERE id = ?`, [-1]);
     expect(empty.rows).toHaveLength(0);
     expect(empty.columns.map((column) => column.toLowerCase())).toEqual(['id', 'label']);
-    expect(empty.metadata).toEqual({
+    expect(empty.metadata).toMatchObject({
       columnCount: 2,
       columns: [
         { index: 1, label: empty.columns[0] },
@@ -170,7 +170,7 @@ describeIfEnabled.each(connections)('OjpClient - SQL Server: %s', (jdbcUrl, OJP_
     );
     expect(output.columns.map((column) => column.toLowerCase())).toEqual(['id', 'label']);
     expect(output.rows).toEqual([{ id, label: 'plain output' }]);
-    expect(output.metadata).toEqual({
+    expect(output.metadata).toMatchObject({
       columnCount: 2,
       columns: [
         { index: 1, label: output.columns[0] },

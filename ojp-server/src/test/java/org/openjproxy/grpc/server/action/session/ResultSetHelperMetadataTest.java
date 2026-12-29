@@ -73,14 +73,14 @@ class ResultSetHelperMetadataTest {
     }
 
     @Test
-    void shouldReadNamesWithoutResolvingTypesWhenResultIsEmpty() throws SQLException {
+    void shouldPrefetchMetadataWhenResultIsEmpty() throws SQLException {
         ResultSetHelper.handleResultSet(context, SESSION, RESULT_ID, observer);
 
         verify(metadata).getColumnName(1);
         verify(metadata).getColumnName(2);
         for (int column = 1; column <= 2; column++) {
-            verify(metadata, never()).getColumnType(column);
-            verify(metadata, never()).getColumnTypeName(column);
+            verify(metadata).getColumnType(column);
+            verify(metadata).getColumnTypeName(column);
         }
         verify(observer).onNext(any());
         verify(observer).onCompleted();

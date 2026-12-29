@@ -100,7 +100,7 @@ const endpoint = process.env.OJP_TEST_SERVER_ENDPOINT ?? 'localhost:1059';
           'id', 'label', 'amount', 'enabled', 'event_date', 'event_time', 'event_timestamp', 'payload',
           'small_value', 'integer_value', 'real_value', 'double_value', 'stream_text', 'stream_binary',
         ]);
-        expect(metadata).toEqual({
+        expect(metadata).toMatchObject({
           columnCount: 14,
           columns: columns.map((label, index) => ({ index: index + 1, label })),
         });
@@ -232,7 +232,7 @@ const endpoint = process.env.OJP_TEST_SERVER_ENDPOINT ?? 'localhost:1059';
       }
       const direct = directExecution.result;
       expect(direct.rows).toEqual([{ id: 41n, label: 'direct returning' }]);
-      expect(direct.metadata).toEqual({
+      expect(direct.metadata).toMatchObject({
         columnCount: 2,
         columns: direct.columns.map((label, index) => ({ index: index + 1, label })),
       });

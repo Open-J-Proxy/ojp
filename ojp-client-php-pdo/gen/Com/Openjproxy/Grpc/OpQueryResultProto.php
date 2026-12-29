@@ -28,6 +28,10 @@ class OpQueryResultProto extends \Google\Protobuf\Internal\Message
      * Generated from protobuf field <code>repeated .com.openjproxy.grpc.ResultRow rows = 3;</code>
      */
     private $rows;
+    /**
+     * Generated from protobuf field <code>repeated .com.openjproxy.grpc.ResultColumnMetadata column_metadata = 4;</code>
+     */
+    private $column_metadata;
 
     /**
      * Constructor.
@@ -38,6 +42,7 @@ class OpQueryResultProto extends \Google\Protobuf\Internal\Message
      *     @type string $resultSetUUID
      *     @type string[] $labels
      *     @type \Com\Openjproxy\Grpc\ResultRow[] $rows
+     *     @type \Com\Openjproxy\Grpc\ResultColumnMetadata[] $column_metadata
      * }
      */
     public function __construct($data = NULL) {
@@ -107,6 +112,28 @@ class OpQueryResultProto extends \Google\Protobuf\Internal\Message
     {
         $arr = GPBUtil::checkRepeatedField($var, \Google\Protobuf\Internal\GPBType::MESSAGE, \Com\Openjproxy\Grpc\ResultRow::class);
         $this->rows = $arr;
+
+        return $this;
+    }
+
+    /**
+     * Generated from protobuf field <code>repeated .com.openjproxy.grpc.ResultColumnMetadata column_metadata = 4;</code>
+     * @return RepeatedField<\Com\Openjproxy\Grpc\ResultColumnMetadata>
+     */
+    public function getColumnMetadata()
+    {
+        return $this->column_metadata;
+    }
+
+    /**
+     * Generated from protobuf field <code>repeated .com.openjproxy.grpc.ResultColumnMetadata column_metadata = 4;</code>
+     * @param \Com\Openjproxy\Grpc\ResultColumnMetadata[] $var
+     * @return $this
+     */
+    public function setColumnMetadata(array|RepeatedField $var)
+    {
+        $arr = GPBUtil::checkRepeatedField($var, \Google\Protobuf\Internal\GPBType::MESSAGE, \Com\Openjproxy\Grpc\ResultColumnMetadata::class);
+        $this->column_metadata = $arr;
 
         return $this;
     }

@@ -3,6 +3,7 @@ package org.openjproxy.grpc.server.resultset;
 import com.openjproxy.grpc.OpQueryResultProto;
 import com.openjproxy.grpc.OpResult;
 import com.openjproxy.grpc.ResultRow;
+import com.openjproxy.grpc.ResultColumnMetadata;
 import com.openjproxy.grpc.ResultType;
 import com.openjproxy.grpc.SessionInfo;
 
@@ -27,6 +28,7 @@ public class ResultSetWrapper {
     public static OpResult wrapResults(SessionInfo sessionInfo,
                                        List<ResultRow> rows,
                                        List<String> labels,
+                                       List<ResultColumnMetadata> columnMetadata,
                                        String resultSetUUID, String resultSetMode) {
 
         OpResult.Builder resultsBuilder = OpResult.newBuilder();
@@ -37,6 +39,9 @@ public class ResultSetWrapper {
                 .setResultSetUUID(resultSetUUID != null ? resultSetUUID : "");
         if (labels != null) {
             queryResultBuilder.addAllLabels(labels);
+        }
+        if (columnMetadata != null) {
+            queryResultBuilder.addAllColumnMetadata(columnMetadata);
         }
         queryResultBuilder.addAllRows(rows);
 

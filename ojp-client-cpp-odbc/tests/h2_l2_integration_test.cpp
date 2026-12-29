@@ -337,6 +337,14 @@ int run_connection(const DatabaseConfig& config,
             data_type != SQL_BIGINT) {
             throw std::runtime_error("basic result metadata returned the wrong ID column");
         }
+        require_success(SQLDescribeCol(statement, 2, column_name, sizeof(column_name),
+                                       &name_length, &data_type, &column_size,
+                                       &decimal_digits, &nullable),
+                        "SQLDescribeCol(amount)", SQL_HANDLE_STMT, statement);
+        if (data_type != SQL_DECIMAL || column_size != 12 || decimal_digits != 3 ||
+            nullable != SQL_NO_NULLS) {
+            throw std::runtime_error("decimal result metadata is incorrect");
+        }
         require_success(SQLFetch(statement), "SQLFetch(select)", SQL_HANDLE_STMT, statement);
         SQLBIGINT selected_id = 0;
         SQLLEN selected_id_length = 0;

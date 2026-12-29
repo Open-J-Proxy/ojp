@@ -102,7 +102,10 @@ Application-side connection pools should not be used with OJP. This client uses 
 
 ### L1 Scope
 
-The client supports one endpoint and forward-only, fully buffered results. Named parameters, transactions, LOBs, metadata, generated keys, multinode routing/failover, and advanced PDO options are not implemented. L1 is not a claim of full PDO driver compatibility.
+`getColumnMeta()` exposes available first-block column labels, native type names,
+precision, and scale; older servers may omit these attributes.
+
+The client supports one endpoint and forward-only, fully buffered results. Named parameters, transactions, LOBs, general metadata RPCs, generated keys, multinode routing/failover, and advanced PDO options are not implemented. L1 is not a claim of full PDO driver compatibility.
 
 ## Experimental ODBC alternative: `PDO_ODBC`
 

@@ -102,6 +102,7 @@ public sealed class OjpCommand : DbCommand
                 using var call = currentConnection.RpcClient.executeQuery(
                     CreateRequest(currentConnection), deadline: GetDeadline());
                 var columns = new List<string>();
+                var metadata = new List<OjpColumnMetadata>();
                 var rows = new List<object?[]>();
                 while (call.ResponseStream.MoveNext().GetAwaiter().GetResult())
                 {
@@ -116,6 +117,16 @@ public sealed class OjpCommand : DbCommand
                     if (columns.Count == 0)
                     {
                         columns.AddRange(query.Labels);
+                        metadata.AddRange(query.ColumnMetadata.Select(column => new OjpColumnMetadata(
+                            column.HasName ? column.Name : null,
+                            column.HasLabel ? column.Label : null,
+                            column.HasJdbcType ? column.JdbcType : null,
+                            column.HasTypeName ? column.TypeName : null,
+                            column.HasPrecision ? column.Precision : null,
+                            column.HasScale ? column.Scale : null,
+                            column.HasDisplaySize ? column.DisplaySize : null,
+                            column.HasNullable ? column.Nullable : null,
+                            column.HasReadOnly ? column.ReadOnly : null)));
                     }
 
                     foreach (var row in query.Rows)
@@ -129,7 +140,7 @@ public sealed class OjpCommand : DbCommand
                     }
                 }
 
-                return new OjpDataReader(columns, rows);
+                return new OjpDataReader(columns, rows, metadata);
             }
             catch (RpcException exception)
             {

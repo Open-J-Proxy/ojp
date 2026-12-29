@@ -219,12 +219,18 @@ struct UuidCell {
 using Cell = std::variant<std::monostate, bool, std::int32_t, std::int64_t, double, std::string,
                           std::vector<std::uint8_t>, UuidCell>;
 
+constexpr unsigned int kMetadataType = 1U;
+constexpr unsigned int kMetadataPrecision = 2U;
+constexpr unsigned int kMetadataScale = 4U;
+constexpr unsigned int kMetadataNullable = 8U;
+
 // Actual column metadata (java.sql.ResultSetMetaData) retrieved from the OJP server.
 struct ColumnMetadata {
     int jdbc_type = 0;
     int precision = 0;
     int scale = 0;
     int nullable = SQL_NULLABLE_UNKNOWN;
+    unsigned int present = 0;
 };
 
 struct DescriptorHandle final : HandleBase {
@@ -3546,6 +3552,25 @@ SQLRETURN close_result_set(ConnectionHandle* connection, const std::string& resu
     return fail(statement, "OJP resource close retries were exhausted", "08S01");
 }
 
+void capture_column_metadata(StatementHandle* statement, const OpQueryResultProto& query) {
+    if (query.column_metadata_size() != query.labels_size() || query.labels_size() == 0) {
+        return;
+    }
+    std::vector<ColumnMetadata> metadata;
+    for (const auto& column : query.column_metadata()) {
+        metadata.push_back(ColumnMetadata{column.jdbc_type(), column.precision(),
+            column.scale(), column.has_nullable() ? column.nullable() : SQL_NULLABLE_UNKNOWN,
+            (column.has_jdbc_type() ? kMetadataType : 0U) |
+            (column.has_precision() ? kMetadataPrecision : 0U) |
+            (column.has_scale() ? kMetadataScale : 0U) |
+            (column.has_nullable() ? kMetadataNullable : 0U)});
+    }
+    statement->column_meta = std::move(metadata);
+}
+
+void load_column_metadata(ConnectionHandle* connection, StatementHandle* statement,
+                          const std::string& result_set_uuid);
+
 SQLRETURN fetch_update_result_set(ConnectionHandle* connection, StatementHandle* statement,
                                   const std::string& result_set_uuid) {
     bool decoded_all = true;
@@ -3574,6 +3599,7 @@ SQLRETURN fetch_update_result_set(ConnectionHandle* connection, StatementHandle*
         const auto& query = result.query_result();
         if (statement->columns.empty()) {
             statement->columns.assign(query.labels().begin(), query.labels().end());
+            capture_column_metadata(statement, query);
         }
         for (const auto& row : query.rows()) {
             std::vector<Cell> decoded;
@@ -3593,6 +3619,10 @@ SQLRETURN fetch_update_result_set(ConnectionHandle* connection, StatementHandle*
         }
     }
 
+    // Older servers omit inline metadata; retain the update path's value-inference fallback.
+    if (!statement->column_meta.empty()) {
+        load_column_metadata(connection, statement, result_set_uuid);
+    }
     const auto close_result = close_result_set(connection, result_set_uuid, statement);
     if (!SQL_SUCCEEDED(close_result)) {
         return close_result;
@@ -4010,8 +4040,7 @@ void reset_data_at_execution(StatementHandle* statement) {
     }
 }
 
-// Reads getColumnType/getPrecision/getScale/isNullable for each column while the ResultSet is still
-// open on the server. Failure is not fatal: the driver falls back to inferring the type from the values.
+// Reads missing metadata while the ResultSet is open. On failure, retain only prefetched values.
 void load_column_metadata(ConnectionHandle* connection, StatementHandle* statement,
                           const std::string& result_set_uuid) {
     using com::openjproxy::grpc::CallResourceRequest;
@@ -4022,12 +4051,13 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
         CallType call_type;
         const char* name;
         int ColumnMetadata::*field;
+        unsigned int presence;
     };
     static const Attribute kAttributes[] = {
-        {com::openjproxy::grpc::CALL_GET, "ColumnType", &ColumnMetadata::jdbc_type},
-        {com::openjproxy::grpc::CALL_GET, "Precision", &ColumnMetadata::precision},
-        {com::openjproxy::grpc::CALL_GET, "Scale", &ColumnMetadata::scale},
-        {com::openjproxy::grpc::CALL_IS, "Nullable", &ColumnMetadata::nullable},
+        {com::openjproxy::grpc::CALL_GET, "ColumnType", &ColumnMetadata::jdbc_type, kMetadataType},
+        {com::openjproxy::grpc::CALL_GET, "Precision", &ColumnMetadata::precision, kMetadataPrecision},
+        {com::openjproxy::grpc::CALL_GET, "Scale", &ColumnMetadata::scale, kMetadataScale},
+        {com::openjproxy::grpc::CALL_IS, "Nullable", &ColumnMetadata::nullable, kMetadataNullable},
     };
     constexpr std::size_t kAttributeCount = sizeof(kAttributes) / sizeof(kAttributes[0]);
     // Each attribute is a callResource call; they are issued in parallel (async gRPC)
@@ -4042,11 +4072,24 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
         std::unique_ptr<grpc::ClientAsyncResponseReader<CallResourceResponse>> reader;
     };
     std::vector<ColumnMetadata> metadata;
-    const std::size_t total = statement->columns.size() * kAttributeCount;
+    std::vector<ColumnMetadata> prefetched = statement->column_meta;
+    prefetched.resize(statement->columns.size());
+    std::vector<std::size_t> missing;
+    for (std::size_t column = 0; column < prefetched.size(); ++column) {
+        for (std::size_t attribute = 0; attribute < kAttributeCount; ++attribute) {
+            if ((prefetched[column].present & kAttributes[attribute].presence) == 0) {
+                missing.push_back(column * kAttributeCount + attribute);
+            }
+        }
+    }
+    const std::size_t total = missing.size();
+    if (total == 0) {
+        return;
+    }
     std::string failure;
     bool throttled = false;
     auto load = [&](std::size_t max_in_flight) {
-        metadata.assign(statement->columns.size(), ColumnMetadata{});
+        metadata = prefetched;
         failure.clear();
         throttled = false;
         for (std::size_t batch_start = 0; batch_start < total && failure.empty(); batch_start += max_in_flight) {
@@ -4055,7 +4098,8 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
             grpc::CompletionQueue queue;
             std::vector<std::unique_ptr<Pending>> pending;
             pending.reserve(batch_end - batch_start);
-            for (std::size_t call = batch_start; call < batch_end; ++call) {
+            for (std::size_t index = batch_start; index < batch_end; ++index) {
+                const std::size_t call = missing[index];
                 const Attribute& attribute = kAttributes[call % kAttributeCount];
                 CallResourceRequest request;
                 request.mutable_session()->CopyFrom(connection->session);
@@ -4082,9 +4126,10 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
                     break;
                 }
                 auto* item = static_cast<Pending*>(tag);
-                const std::size_t call = batch_start + static_cast<std::size_t>(
+                const std::size_t index = batch_start + static_cast<std::size_t>(
                     std::find_if(pending.begin(), pending.end(),
                                  [item](const auto& entry) { return entry.get() == item; }) - pending.begin());
+                const std::size_t call = missing[index];
                 const Attribute& attribute = kAttributes[call % kAttributeCount];
                 const std::size_t column = call / kAttributeCount;
                 if (!ok || !item->status.ok()) {
@@ -4115,6 +4160,10 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
                     failure = std::string(attribute.name) + " of column " + std::to_string(column + 1) +
                               " returned an unexpected value type " + std::to_string(value.value_case());
                 }
+                if (value.value_case() == ParameterValue::kIntValue ||
+                    value.value_case() == ParameterValue::kLongValue) {
+                    metadata[column].present |= attribute.presence;
+                }
             }
             queue.Shutdown();
             void* tag = nullptr;
@@ -4129,7 +4178,7 @@ void load_column_metadata(ConnectionHandle* connection, StatementHandle* stateme
     }
     if (!failure.empty()) {
         log_message(LogLevel::warn, "result-set metadata unavailable (" + failure +
-                    "); column types will be inferred from the data");
+                    "); using prefetched metadata or inferring types from the data");
         return;
     }
     statement->column_meta = std::move(metadata);
@@ -4547,6 +4596,7 @@ SQLRETURN execute_statement(StatementHandle* statement) {
             }
             if (statement->columns.empty()) {
                 statement->columns.assign(query.labels().begin(), query.labels().end());
+                capture_column_metadata(statement, query);
             }
             for (const auto& row : query.rows()) {
                 std::vector<Cell> decoded;

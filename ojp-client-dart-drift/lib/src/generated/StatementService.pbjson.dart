@@ -608,6 +608,14 @@ const OpQueryResultProto$json = {
       '6': '.com.openjproxy.grpc.ResultRow',
       '10': 'rows'
     },
+    {
+      '1': 'column_metadata',
+      '3': 4,
+      '4': 3,
+      '5': 11,
+      '6': '.com.openjproxy.grpc.ResultColumnMetadata',
+      '10': 'columnMetadata'
+    },
   ],
 };
 
@@ -615,7 +623,94 @@ const OpQueryResultProto$json = {
 final $typed_data.Uint8List opQueryResultProtoDescriptor = $convert.base64Decode(
     'ChJPcFF1ZXJ5UmVzdWx0UHJvdG8SJAoNcmVzdWx0U2V0VVVJRBgBIAEoCVINcmVzdWx0U2V0VV'
     'VJRBIWCgZsYWJlbHMYAiADKAlSBmxhYmVscxIyCgRyb3dzGAMgAygLMh4uY29tLm9wZW5qcHJv'
-    'eHkuZ3JwYy5SZXN1bHRSb3dSBHJvd3M=');
+    'eHkuZ3JwYy5SZXN1bHRSb3dSBHJvd3MSUgoPY29sdW1uX21ldGFkYXRhGAQgAygLMikuY29tLm'
+    '9wZW5qcHJveHkuZ3JwYy5SZXN1bHRDb2x1bW5NZXRhZGF0YVIOY29sdW1uTWV0YWRhdGE=');
+
+@$core.Deprecated('Use resultColumnMetadataDescriptor instead')
+const ResultColumnMetadata$json = {
+  '1': 'ResultColumnMetadata',
+  '2': [
+    {'1': 'name', '3': 1, '4': 1, '5': 9, '9': 0, '10': 'name', '17': true},
+    {'1': 'label', '3': 2, '4': 1, '5': 9, '9': 1, '10': 'label', '17': true},
+    {
+      '1': 'jdbc_type',
+      '3': 3,
+      '4': 1,
+      '5': 5,
+      '9': 2,
+      '10': 'jdbcType',
+      '17': true
+    },
+    {
+      '1': 'type_name',
+      '3': 4,
+      '4': 1,
+      '5': 9,
+      '9': 3,
+      '10': 'typeName',
+      '17': true
+    },
+    {
+      '1': 'precision',
+      '3': 5,
+      '4': 1,
+      '5': 5,
+      '9': 4,
+      '10': 'precision',
+      '17': true
+    },
+    {'1': 'scale', '3': 6, '4': 1, '5': 5, '9': 5, '10': 'scale', '17': true},
+    {
+      '1': 'display_size',
+      '3': 7,
+      '4': 1,
+      '5': 5,
+      '9': 6,
+      '10': 'displaySize',
+      '17': true
+    },
+    {
+      '1': 'nullable',
+      '3': 8,
+      '4': 1,
+      '5': 5,
+      '9': 7,
+      '10': 'nullable',
+      '17': true
+    },
+    {
+      '1': 'read_only',
+      '3': 9,
+      '4': 1,
+      '5': 8,
+      '9': 8,
+      '10': 'readOnly',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_name'},
+    {'1': '_label'},
+    {'1': '_jdbc_type'},
+    {'1': '_type_name'},
+    {'1': '_precision'},
+    {'1': '_scale'},
+    {'1': '_display_size'},
+    {'1': '_nullable'},
+    {'1': '_read_only'},
+  ],
+};
+
+/// Descriptor for `ResultColumnMetadata`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List resultColumnMetadataDescriptor = $convert.base64Decode(
+    'ChRSZXN1bHRDb2x1bW5NZXRhZGF0YRIXCgRuYW1lGAEgASgJSABSBG5hbWWIAQESGQoFbGFiZW'
+    'wYAiABKAlIAVIFbGFiZWyIAQESIAoJamRiY190eXBlGAMgASgFSAJSCGpkYmNUeXBliAEBEiAK'
+    'CXR5cGVfbmFtZRgEIAEoCUgDUgh0eXBlTmFtZYgBARIhCglwcmVjaXNpb24YBSABKAVIBFIJcH'
+    'JlY2lzaW9uiAEBEhkKBXNjYWxlGAYgASgFSAVSBXNjYWxliAEBEiYKDGRpc3BsYXlfc2l6ZRgH'
+    'IAEoBUgGUgtkaXNwbGF5U2l6ZYgBARIfCghudWxsYWJsZRgIIAEoBUgHUghudWxsYWJsZYgBAR'
+    'IgCglyZWFkX29ubHkYCSABKAhICFIIcmVhZE9ubHmIAQFCBwoFX25hbWVCCAoGX2xhYmVsQgwK'
+    'Cl9qZGJjX3R5cGVCDAoKX3R5cGVfbmFtZUIMCgpfcHJlY2lzaW9uQggKBl9zY2FsZUIPCg1fZG'
+    'lzcGxheV9zaXplQgsKCV9udWxsYWJsZUIMCgpfcmVhZF9vbmx5');
 
 @$core.Deprecated('Use transactionInfoDescriptor instead')
 const TransactionInfo$json = {

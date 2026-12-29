@@ -13,6 +13,7 @@ import org.openjproxy.grpc.server.ConnectionSessionDTO;
 import org.openjproxy.grpc.server.HydratedResultSetMetadata;
 import org.openjproxy.grpc.server.action.Action;
 import org.openjproxy.grpc.server.action.ActionContext;
+import org.openjproxy.grpc.server.action.session.ResultSetHelper;
 import org.openjproxy.grpc.server.action.util.ProcessClusterHealthAction;
 import org.openjproxy.grpc.server.utils.MethodNameGenerator;
 import org.openjproxy.grpc.server.utils.MethodReflectionUtils;
@@ -213,6 +214,11 @@ public class CallResourceAction implements Action<CallResourceRequest, CallResou
                 resultFirstLevel = method.invoke(resource, paramsReceived.toArray());
             } else {
                 resultFirstLevel = method.invoke(resource);
+            }
+            if (request.getResourceType() == ResourceType.RES_RESULT_SET
+                    && request.getTarget().getCallType() == CallType.CALL_CLOSE
+                    && request.getTarget().getResourceName().isBlank()) {
+                ResultSetHelper.clearSentMetadata(context, request.getSession(), request.getResourceUUID());
             }
             resultFirstLevel = registerProxiedResult(context, responseBuilder, resultFirstLevel);
             if (resource instanceof Array && "Array".equalsIgnoreCase(request.getTarget().getResourceName())

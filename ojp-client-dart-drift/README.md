@@ -175,6 +175,8 @@ the backend JDBC driver.
 L1 implements `connect`, `executeQuery`, `executeUpdate`, and `terminateSession`.
 It propagates the latest `SessionInfo` on each request and maps nulls, booleans,
 integers, floating-point numbers, strings, bytes, and timestamps.
+`OjpQueryResult.metadata` exposes available first-block column attributes;
+it is empty when an older server does not send them.
 
 - Only one OJP endpoint is supported; multinode routing, health checks, and
   failover are not implemented.

@@ -49,11 +49,11 @@ if (enabled && !process.env.OJP_TEST_H2_ADDR) {
 
       expect(result.columns).toEqual(['ID', 'LABEL']);
       expect(result.rows).toEqual([]);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [
-          { index: 1, label: 'ID' },
-          { index: 2, label: 'LABEL' },
+          { index: 1, name: 'ID', label: 'ID', jdbcType: 4 },
+          { index: 2, name: 'LABEL', label: 'LABEL', jdbcType: 12 },
         ],
       });
       await expect(collectRows(client.executeQueryStream(`SELECT id, label FROM ${table} WHERE id < 0`)))
@@ -82,11 +82,11 @@ if (enabled && !process.env.OJP_TEST_H2_ADDR) {
       const result = await client.executeQuery(`SELECT id, label FROM ${table} ORDER BY id`);
 
       expect(result.columns).toEqual(['ID', 'LABEL']);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [
-          { index: 1, label: 'ID' },
-          { index: 2, label: 'LABEL' },
+          { index: 1, name: 'ID', label: 'ID', jdbcType: 4 },
+          { index: 2, name: 'LABEL', label: 'LABEL', jdbcType: 12 },
         ],
       });
       expect(result.rows).toHaveLength(totalRows);

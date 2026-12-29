@@ -2,6 +2,7 @@ package org.openjproxy.grpc.server.action.session;
 
 import com.openjproxy.grpc.DbName;
 import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.ResultColumnMetadata;
 import com.openjproxy.grpc.ResultRow;
 import com.openjproxy.grpc.SessionInfo;
 import io.grpc.Context;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Utility class for processing JDBC {@link ResultSet}s and streaming query
@@ -44,7 +46,12 @@ import java.util.UUID;
 public class ResultSetHelper {
 
     private static final String RESULT_SET_METADATA_ATTR_PREFIX = "rsMetadata|";
+    private static final String RESULT_SET_METADATA_SENT_ATTR_PREFIX = "rsMetadataSent|";
     private static final List<String> INPUT_STREAM_TYPES = Arrays.asList("RAW", "BINARY VARYING", "BYTEA");
+
+    public static void clearSentMetadata(ActionContext context, SessionInfo session, String resultSetUUID) {
+        context.getSessionManager().removeAttr(session, RESULT_SET_METADATA_SENT_ATTR_PREFIX + resultSetUUID);
+    }
 
     /**
      * Private constructor to prevent instantiation.
@@ -114,6 +121,9 @@ public class ResultSetHelper {
         for (int i = 0; i < columnCount; i++) {
             labels.add(metadata.getColumnName(i + 1));
         }
+        String metadataSentKey = RESULT_SET_METADATA_SENT_ATTR_PREFIX + resultSetUUID;
+        List<ResultColumnMetadata> columnMetadata = sessionManager.getAttr(session, metadataSentKey) == null
+                ? collectColumnMetadata(metadata, labels) : null;
 
         List<ResultRow> results = new ArrayList<>();
         int row = 0;
@@ -154,8 +164,11 @@ public class ResultSetHelper {
             ResultRow.Builder rowBuilder = ResultRow.newBuilder();
             for (int i = 0; i < columnCount; i++) {
                 if (row == 1) {
-                    columnTypes[i] = metadata.getColumnType(i + 1);
-                    columnTypeNames[i] = metadata.getColumnTypeName(i + 1);
+                    ResultColumnMetadata prefetched = columnMetadata == null ? null : columnMetadata.get(i);
+                    columnTypes[i] = prefetched != null && prefetched.hasJdbcType()
+                            ? prefetched.getJdbcType() : metadata.getColumnType(i + 1);
+                    columnTypeNames[i] = prefetched != null && prefetched.hasTypeName()
+                            ? prefetched.getTypeName() : metadata.getColumnTypeName(i + 1);
                 }
                 int colType = columnTypes[i];
                 String colTypeName = columnTypeNames[i];
@@ -281,9 +294,13 @@ public class ResultSetHelper {
                 SessionInfo enrichedSession = org.openjproxy.grpc.server.utils.SessionInfoUtils
                         .enrichWithThrottle(session, context);
                 // Send a block of records
-                responseObserver.onNext(ResultSetWrapper.wrapResults(enrichedSession, results, labels,
+                if (columnMetadata != null) {
+                    sessionManager.registerAttr(session, metadataSentKey, Boolean.TRUE);
+                }
+                responseObserver.onNext(ResultSetWrapper.wrapResults(enrichedSession, results, labels, columnMetadata,
                         resultSetUUID, resultSetMode));
                 labels = null; // Labels only included in the first block
+                columnMetadata = null;
                 results = new ArrayList<>();
             }
             if (row >= maxRowsPerCall) {
@@ -304,14 +321,52 @@ public class ResultSetHelper {
                         ? CommonConstants.RESULT_SET_LAST_BLOCK_FLAG
                         : resultSetMode + "|" + CommonConstants.RESULT_SET_LAST_BLOCK_FLAG;
             }
+            if (columnMetadata != null) {
+                sessionManager.registerAttr(session, metadataSentKey, Boolean.TRUE);
+            }
             responseObserver.onNext(
-                    ResultSetWrapper.wrapResults(enrichedSession, results, labels, resultSetUUID, resultSetFlag));
+                    ResultSetWrapper.wrapResults(enrichedSession, results, labels, columnMetadata, resultSetUUID, resultSetFlag));
         }
 
         if (!rpcContext.isCancelled()) {
             responseObserver.onCompleted();
         }
 
+    }
+
+    private static List<ResultColumnMetadata> collectColumnMetadata(ResultSetMetaData metadata, List<String> labels) {
+        List<ResultColumnMetadata> columns = new ArrayList<>(labels.size());
+        for (int i = 1; i <= labels.size(); i++) {
+            final int column = i;
+            ResultColumnMetadata.Builder builder = ResultColumnMetadata.newBuilder().setName(labels.get(i - 1));
+            readMetadataAttribute(() -> metadata.getColumnLabel(column), builder::setLabel, column, "label");
+            readMetadataAttribute(() -> metadata.getColumnType(column), builder::setJdbcType, column, "type");
+            readMetadataAttribute(() -> metadata.getColumnTypeName(column), builder::setTypeName, column, "type name");
+            readMetadataAttribute(() -> metadata.getPrecision(column), builder::setPrecision, column, "precision");
+            readMetadataAttribute(() -> metadata.getScale(column), builder::setScale, column, "scale");
+            readMetadataAttribute(() -> metadata.getColumnDisplaySize(column), builder::setDisplaySize, column, "display size");
+            readMetadataAttribute(() -> metadata.isNullable(column), builder::setNullable, column, "nullability");
+            readMetadataAttribute(() -> metadata.isReadOnly(column), builder::setReadOnly, column, "read-only");
+            columns.add(builder.build());
+        }
+        return columns;
+    }
+
+    private interface MetadataReader<T> {
+        T read() throws SQLException;
+    }
+
+    private static <T> void readMetadataAttribute(MetadataReader<T> reader, Consumer<T> setter,
+            int column, String attribute) {
+        try {
+            T value = reader.read();
+            if (value != null) {
+                setter.accept(value);
+            }
+        } catch (SQLException e) {
+            log.debug("Unable to prefetch result-set metadata {} for column {}; clients may request it later",
+                    attribute, column, e);
+        }
     }
 
     /**

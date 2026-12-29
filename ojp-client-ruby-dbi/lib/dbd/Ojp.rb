@@ -101,6 +101,7 @@ module DBI
           @sql = sql
           @bindings = {}
           @columns = []
+          @metadata = []
           @rows = []
           @position = 0
           @affected_rows = 0
@@ -116,7 +117,7 @@ module DBI
         def execute
           raise DBI::InterfaceError, "statement is finished" if @finished
 
-          @columns, @rows, @affected_rows = @client.execute(
+          @columns, @rows, @affected_rows, @metadata = @client.execute(
             @sql,
             (1..@bindings.keys.max.to_i).map { |index| @bindings[index] }
           )
@@ -150,13 +151,14 @@ module DBI
         end
 
         def column_info
-          @columns.map do |name|
+          @columns.each_with_index.map do |name, index|
+            metadata = @metadata && @metadata[index]
             DBI::ColumnInfo.new(
-              name: name,
+              name: metadata && metadata.has_label? ? metadata.label : name,
               dbi_type: NativeValue,
-              precision: nil,
-              scale: nil,
-              nullable: true
+              precision: metadata && metadata.has_precision? ? metadata.precision : nil,
+              scale: metadata && metadata.has_scale? ? metadata.scale : nil,
+              nullable: metadata && metadata.has_nullable? ? metadata.nullable != 0 : true
             )
           end
         end

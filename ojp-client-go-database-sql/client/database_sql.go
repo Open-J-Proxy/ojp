@@ -301,6 +301,7 @@ func newSQLRows(ctx context.Context, connection *rpcConnection, result *queryRes
 		metadata, err := connection.Metadata(ctx, &MetadataRequest{
 			ResultSetUUID: result.resultSetUUID,
 			Columns:       result.Columns,
+			prefetched:    result.columnMetadata,
 		})
 		if err != nil {
 			_ = rows.Close()
@@ -583,6 +584,7 @@ func (c *sqlConn) PrepareContext(_ context.Context, query string) (driver.Stmt, 
 type MetadataRequest struct {
 	ResultSetUUID string
 	Columns       []string
+	prefetched    []*pb.ResultColumnMetadata
 }
 
 type ColumnMetadata struct {
@@ -595,52 +597,83 @@ type ColumnMetadata struct {
 }
 
 func (c *rpcConnection) Metadata(ctx context.Context, req *MetadataRequest) ([]ColumnMetadata, error) {
-	countValue, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnCount", pb.CallType_CALL_GET, 0)
-	if err != nil {
-		return nil, err
-	}
-	count, ok := metadataInteger(countValue)
-	if !ok || count < 0 {
-		return nil, fmt.Errorf("OJP server returned an invalid metadata column count: %v", countValue)
+	prefetched := req.prefetched
+	count := len(prefetched)
+	if count == 0 || count != len(req.Columns) {
+		prefetched = nil
+		countValue, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnCount", pb.CallType_CALL_GET, 0)
+		if err != nil {
+			return nil, err
+		}
+		value, ok := metadataInteger(countValue)
+		if !ok || value < 0 {
+			return nil, fmt.Errorf("OJP server returned an invalid metadata column count: %v", countValue)
+		}
+		count = int(value)
 	}
 	columns := make([]ColumnMetadata, 0, count)
-	for index := 1; index <= int(count); index++ {
+	for index := 1; index <= count; index++ {
 		column := ColumnMetadata{}
+		var cached *pb.ResultColumnMetadata
+		if prefetched != nil {
+			cached = prefetched[index-1]
+		}
 		if index <= len(req.Columns) {
 			column.Name = req.Columns[index-1]
 		}
-		name, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnLabel", pb.CallType_CALL_GET, index)
-		if err != nil {
-			return nil, err
+		if cached != nil && cached.Label != nil {
+			column.Name = cached.GetLabel()
+		} else {
+			name, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnLabel", pb.CallType_CALL_GET, index)
+			if err != nil {
+				return nil, err
+			}
+			if value, ok := name.(string); ok {
+				column.Name = value
+			}
 		}
-		if value, ok := name.(string); ok {
-			column.Name = value
+		if cached != nil && cached.TypeName != nil {
+			column.TypeName = cached.GetTypeName()
+		} else {
+			typeName, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnTypeName", pb.CallType_CALL_GET, index)
+			if err != nil {
+				return nil, err
+			}
+			column.TypeName, _ = typeName.(string)
 		}
-		typeName, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnTypeName", pb.CallType_CALL_GET, index)
-		if err != nil {
-			return nil, err
+		if cached != nil && cached.JdbcType != nil {
+			column.SQLType = cached.GetJdbcType()
+		} else {
+			sqlType, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnType", pb.CallType_CALL_GET, index)
+			if err != nil {
+				return nil, err
+			}
+			if value, ok := metadataInteger(sqlType); ok {
+				column.SQLType = value
+			}
 		}
-		column.TypeName, _ = typeName.(string)
-		sqlType, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ColumnType", pb.CallType_CALL_GET, index)
-		if err != nil {
-			return nil, err
+		if cached != nil && cached.Nullable != nil {
+			column.Nullable = cached.GetNullable() == 1
+			column.NullableKnown = cached.GetNullable() != 2
+		} else {
+			nullable, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "Nullable", pb.CallType_CALL_IS, index)
+			if err != nil {
+				return nil, err
+			}
+			if value, ok := metadataInteger(nullable); ok {
+				column.Nullable = value == 1
+				column.NullableKnown = value != 2
+			}
 		}
-		if value, ok := metadataInteger(sqlType); ok {
-			column.SQLType = value
+		if cached != nil && cached.ReadOnly != nil {
+			column.ReadOnly = cached.GetReadOnly()
+		} else {
+			readOnly, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ReadOnly", pb.CallType_CALL_IS, index)
+			if err != nil {
+				return nil, err
+			}
+			column.ReadOnly, _ = readOnly.(bool)
 		}
-		nullable, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "Nullable", pb.CallType_CALL_IS, index)
-		if err != nil {
-			return nil, err
-		}
-		if value, ok := metadataInteger(nullable); ok {
-			column.Nullable = value == 1
-			column.NullableKnown = value != 2
-		}
-		readOnly, err := c.resultSetMetadataValue(ctx, req.ResultSetUUID, "ReadOnly", pb.CallType_CALL_IS, index)
-		if err != nil {
-			return nil, err
-		}
-		column.ReadOnly, _ = readOnly.(bool)
 		columns = append(columns, column)
 	}
 	return columns, nil

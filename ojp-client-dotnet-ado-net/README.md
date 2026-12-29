@@ -69,9 +69,10 @@ Level definitions: [`CLIENT_IMPLEMENTATION_LEVELS.md`](../documents/multi-langua
 - The latest `SessionInfo` is sent on each request and replaced from each response.
 - Positional `?` parameters support null, Boolean, byte/short/int/long, float/double, string, byte arrays, and basic date/time/timestamp values. `CommandTimeout` is enforced as a gRPC deadline; zero disables the deadline.
 - Query responses are fully buffered in memory before returning the reader.
+- `OjpDataReader.ColumnMetadata` exposes available first-block column attributes; `GetDataTypeName` uses the database type name when present. Older servers may omit the metadata.
 - OJP SQL error trailers are surfaced as `OjpSqlException`, including SQL state and vendor error code.
 
-The client supports one endpoint and plaintext gRPC only. Transactions, paging/fetch-next-rows, LOBs, metadata, multinode routing/failover, and broader parameter types are outside this L1 implementation. Do not add an application-side connection pool when using OJP.
+The client supports one endpoint and plaintext gRPC only. Transactions, paging/fetch-next-rows, LOBs, general metadata RPCs, multinode routing/failover, and broader parameter types are outside this L1 implementation. Do not add an application-side connection pool when using OJP.
 
 ## Experimental ODBC alternative: `System.Data.Odbc`
 

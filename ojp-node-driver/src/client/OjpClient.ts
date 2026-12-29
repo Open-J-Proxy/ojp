@@ -33,6 +33,7 @@ import {
   PropertyEntry,
   ReadLobRequest,
   ResourceType,
+  ResultColumnMetadata,
   ResultSetFetchRequest,
   SessionInfo,
   SessionTerminationStatus,
@@ -50,6 +51,14 @@ export interface OjpClientStatementOptions {
 export interface QueryColumnMetadata {
   index: number;
   label: string;
+  name?: string;
+  jdbcType?: number;
+  typeName?: string;
+  precision?: number;
+  scale?: number;
+  displaySize?: number;
+  nullable?: number;
+  readOnly?: boolean;
 }
 
 export interface QueryResultMetadata {
@@ -323,6 +332,7 @@ async function* chunkLobInput(input: LobInput, clob: boolean): AsyncGenerator<Bu
 
 interface StreamedRow {
   columns: string[];
+  columnMetadata?: ResultColumnMetadata[];
   row?: Record<string, unknown>;
 }
 
@@ -1074,6 +1084,7 @@ export class OjpClient {
 
   private async fetchResultSet(resultSetUUID: string): Promise<QueryResult> {
     let columns: string[] = [];
+    let columnMetadata: ResultColumnMetadata[] | undefined;
     const rows: Record<string, unknown>[] = [];
     try {
       for (;;) {
@@ -1084,6 +1095,7 @@ export class OjpClient {
         }
         if (query.labels?.length) {
           columns = query.labels;
+          columnMetadata ??= query.columnMetadata;
         }
         for (const row of query.rows ?? []) {
           const record: Record<string, unknown> = {};
@@ -1104,16 +1116,30 @@ export class OjpClient {
         resourceName: '',
       });
     }
-    return this.toQueryResult(columns, rows);
+    return this.toQueryResult(columns, rows, columnMetadata);
   }
 
-  private toQueryResult(columns: string[], rows: Record<string, unknown>[]): QueryResult {
+  private toQueryResult(columns: string[], rows: Record<string, unknown>[],
+    columnMetadata?: ResultColumnMetadata[]): QueryResult {
     return {
       columns,
       rows,
       metadata: {
         columnCount: columns.length,
-        columns: columns.map((label, index) => ({ index: index + 1, label })),
+        columns: columns.map((label, index) => {
+          const column = columnMetadata?.[index];
+          return {
+            index: index + 1, label: column?.label ?? label,
+            ...(column?.name !== undefined && { name: column.name }),
+            ...(column?.jdbcType !== undefined && { jdbcType: column.jdbcType }),
+            ...(column?.typeName !== undefined && { typeName: column.typeName }),
+            ...(column?.precision !== undefined && { precision: column.precision }),
+            ...(column?.scale !== undefined && { scale: column.scale }),
+            ...(column?.displaySize !== undefined && { displaySize: column.displaySize }),
+            ...(column?.nullable !== undefined && { nullable: column.nullable }),
+            ...(column?.readOnly !== undefined && { readOnly: column.readOnly }),
+          };
+        }),
       },
     };
   }
@@ -1360,7 +1386,7 @@ export class OjpClient {
       }
       if (queryResult.labels?.length) {
         columns = queryResult.labels;
-        yield { columns };
+        yield { columns, columnMetadata: queryResult.columnMetadata };
       }
       for (const row of queryResult.rows ?? []) {
         const record: Record<string, unknown> = {};
@@ -1419,14 +1445,16 @@ export class OjpClient {
       return this.executeDmlReturning(sql, params);
     }
     let columns: string[] = [];
+    let columnMetadata: ResultColumnMetadata[] | undefined;
     const rows: Record<string, unknown>[] = [];
     for await (const item of this.queryRows(sql, params, statementUUID)) {
       columns = item.columns;
+      columnMetadata ??= item.columnMetadata;
       if (item.row) {
         rows.push(item.row);
       }
     }
-    return this.toQueryResult(columns, rows);
+    return this.toQueryResult(columns, rows, columnMetadata);
   }
 
   private updateSessionFrom(

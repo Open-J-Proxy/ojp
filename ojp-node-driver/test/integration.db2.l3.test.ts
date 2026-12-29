@@ -48,7 +48,7 @@ const totalRows = 301;
       const result = await client.executeQuery(`SELECT id, label FROM ${table} WHERE id < 0`);
       expect(result.rows).toEqual([]);
       expect(result.columns).toEqual(['ID', 'LABEL']);
-      expect(result.metadata).toEqual({
+      expect(result.metadata).toMatchObject({
         columnCount: 2,
         columns: [{ index: 1, label: 'ID' }, { index: 2, label: 'LABEL' }],
       });

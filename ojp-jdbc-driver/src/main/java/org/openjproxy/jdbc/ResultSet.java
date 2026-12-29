@@ -3,6 +3,7 @@ package org.openjproxy.jdbc;
 import com.openjproxy.grpc.LobReference;
 import com.openjproxy.grpc.LobType;
 import com.openjproxy.grpc.OpResult;
+import com.openjproxy.grpc.ResultColumnMetadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import lombok.Getter;
@@ -57,6 +58,10 @@ public class ResultSet extends RemoteProxyResultSet {
 
     @Getter
     private final Map<String, Integer> labelsMap;
+    @Getter
+    private final int columnCount;
+    @Getter
+    private final List<ResultColumnMetadata> columnMetadata;
 
     private Iterator<OpResult> itResults;//Iterator of blocks of data
     private List<Object[]> currentDataBlock;//Current block of data being processed.
@@ -100,6 +105,8 @@ public class ResultSet extends RemoteProxyResultSet {
             this.currentDataBlock = opQueryResult.getRows();
             this.labelsMap = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);//During tests CockroachDB returned column names capital, this is so that the search for a column to be case insensitive.
             List<String> labels = opQueryResult.getLabels();
+            this.columnCount = labels.size();
+            this.columnMetadata = result.getQueryResult().getColumnMetadataList();
             for (int i = 0; i < labels.size(); i++) {
                 labelsMap.put(labels.get(i).toUpperCase(), i);
             }

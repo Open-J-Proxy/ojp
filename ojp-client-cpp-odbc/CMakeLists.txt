@@ -247,6 +247,13 @@ if(BUILD_TESTING)
         COMMAND ojp_odbc_tables_metadata_test "$<TARGET_FILE:ojp_odbc_fake_server>")
     set_tests_properties(OjpOdbcTablesMetadata PROPERTIES TIMEOUT 120)
 
+    add_executable(ojp_odbc_column_metadata_test tests/column_metadata_test.cpp)
+    target_include_directories(ojp_odbc_column_metadata_test PRIVATE ${ODBC_INCLUDE_DIRS})
+    target_link_libraries(ojp_odbc_column_metadata_test PRIVATE ojp_odbc)
+    add_test(NAME OjpOdbcColumnMetadata
+        COMMAND ojp_odbc_column_metadata_test "$<TARGET_FILE:ojp_odbc_fake_server>")
+    set_tests_properties(OjpOdbcColumnMetadata PROPERTIES TIMEOUT 120)
+
     add_executable(ojp_odbc_driver_api_test tests/driver_api_test.cpp)
     target_include_directories(ojp_odbc_driver_api_test PRIVATE ${ODBC_INCLUDE_DIRS})
     target_link_libraries(ojp_odbc_driver_api_test PRIVATE ojp_odbc)

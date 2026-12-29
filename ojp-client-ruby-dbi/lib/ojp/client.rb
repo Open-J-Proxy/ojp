@@ -116,6 +116,7 @@ module Ojp
     def execute_query(sql, parameters)
       columns = []
       rows = []
+      metadata = []
       @stub.execute_query(Com::Openjproxy::Grpc::StatementRequest.new(
         session: @session,
         sql: sql,
@@ -125,12 +126,15 @@ module Ojp
         query_result = result.query_result
         next unless query_result
 
-        columns = query_result.labels if columns.empty?
+        if columns.empty?
+          columns = query_result.labels
+          metadata = query_result.column_metadata.to_a
+        end
         query_result.rows.each do |row|
           rows << row.columns.map { |value| decode_value(value) }
         end
       end
-      [columns, rows, rows.length]
+      [columns, rows, rows.length, metadata]
     rescue GRPC::BadStatus => error
       raise map_rpc_error(error)
     end

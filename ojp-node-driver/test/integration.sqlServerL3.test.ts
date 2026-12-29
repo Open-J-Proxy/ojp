@@ -37,7 +37,7 @@ describeIfEnabled.each(connections)('OjpClient - SQL Server L3: %s', (jdbcUrl, u
 
     expect(result.columns.map((column) => column.toLowerCase())).toEqual(['id', 'label']);
     expect(result.rows).toEqual([]);
-    expect(result.metadata).toEqual({
+    expect(result.metadata).toMatchObject({
       columnCount: 2,
       columns: result.columns.map((label, index) => ({ index: index + 1, label })),
     });

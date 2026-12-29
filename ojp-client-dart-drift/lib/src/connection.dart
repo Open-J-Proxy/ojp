@@ -76,9 +76,24 @@ class OjpConnection {
       final queryResult = response.queryResult;
       if (result.columns.isEmpty) {
         result.columns.addAll(queryResult.labels);
+        result.metadata.addAll(
+          queryResult.columnMetadata.map(
+            (column) => OjpColumnMetadata(
+              name: column.hasName() ? column.name : null,
+              label: column.hasLabel() ? column.label : null,
+              jdbcType: column.hasJdbcType() ? column.jdbcType : null,
+              typeName: column.hasTypeName() ? column.typeName : null,
+              precision: column.hasPrecision() ? column.precision : null,
+              scale: column.hasScale() ? column.scale : null,
+              displaySize: column.hasDisplaySize() ? column.displaySize : null,
+              nullable: column.hasNullable() ? column.nullable : null,
+              readOnly: column.hasReadOnly() ? column.readOnly : null,
+            ),
+          ),
+        );
       }
       for (final row in queryResult.rows) {
-        if (row.columns.length != queryResult.labels.length) {
+        if (row.columns.length != result.columns.length) {
           throw const FormatException(
             'OJP query result row does not match its labels',
           );
@@ -147,6 +162,31 @@ class OjpConnection {
 class OjpQueryResult {
   final List<String> columns = [];
   final List<List<Object?>> rows = [];
+  final List<OjpColumnMetadata> metadata = [];
+}
+
+class OjpColumnMetadata {
+  const OjpColumnMetadata({
+    this.name,
+    this.label,
+    this.jdbcType,
+    this.typeName,
+    this.precision,
+    this.scale,
+    this.displaySize,
+    this.nullable,
+    this.readOnly,
+  });
+
+  final String? name;
+  final String? label;
+  final int? jdbcType;
+  final String? typeName;
+  final int? precision;
+  final int? scale;
+  final int? displaySize;
+  final int? nullable;
+  final bool? readOnly;
 }
 
 List<ParameterProto> _encodeParameters(List<Object?> values) {

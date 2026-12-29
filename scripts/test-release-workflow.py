@@ -78,7 +78,7 @@ class ReleaseApprovalTest(unittest.TestCase):
             ("release_docker_hub", "Release images to Docker Hub"),
             ("include_odbc", "Release ODBC to ojp-odbc-releases"),
             ("include_node", "Release OJP node client to NPM"),
-            ("include_python", "Also publish the Python distribution version from pyproject.toml to PyPI"),
+            ("include_python", "Release OJP Python client to PyPI using the OJP release version"),
         ):
             with self.subTest(key=key):
                 block = re.split(r"\n      (?=\S)", inputs.split(f"      {key}:\n", 1)[1], maxsplit=1)[0]

@@ -36,8 +36,10 @@ The README uses reStructuredText and the distribution includes the
 
 ## Release plan
 
-1. Keep the Python version in `pyproject.toml`, separate from Maven. Follow
-   the [release guide](../../ojp-client-python-dbapi/RELEASING.md) to release
+1. Supply a release version in the standalone workflow, or use the planned
+   OJP version in the combined workflow. The build applies its PEP 440
+   equivalent automatically. Follow the
+   [release guide](../../ojp-client-python-dbapi/RELEASING.md) to release
    from protected `main`.
 2. The release build checks generated bindings, builds once, checks both
    files, and installs and unit-tests each on Linux outside the checkout.

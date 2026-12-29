@@ -71,6 +71,7 @@
 #   Check "Dry run" to validate the version calculation and build without publishing.
 #   All external releases are disabled by default; select the desired destinations.
 #   ODBC uses the same release version and requires ODBC_RELEASES_TOKEN.
+#   Python uses the same release version, normalized to PEP 440.
 #   Node uses package.json versions unless a Release version override is provided.
 #   A non-dry run still creates a GitHub Release and, without an override,
 #   advances development versions.
@@ -110,7 +111,7 @@ on:
         default: 'false'
         type: boolean
       include_python:
-        description: 'Release OJP Python client to PyPI'
+        description: 'Release OJP Python client to PyPI using the OJP release version'
         required: false
         default: 'false'
         type: boolean
@@ -385,14 +386,14 @@ jobs:
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "is_lts=${LTS_BRANCH}"          >> "$GITHUB_OUTPUT"
 
-      - name: Verify ODBC release version
-        if: ${{ inputs.include_odbc == true }}
+      - name: Verify planned client release version
+        if: ${{ inputs.include_odbc || inputs.include_python }}
         env:
           PLANNED_VERSION: ${{ needs.plan-odbc.outputs.version }}
           RELEASE_VERSION: ${{ steps.versions.outputs.release }}
         run: |
           if [[ "$PLANNED_VERSION" != "$RELEASE_VERSION" ]]; then
-            echo "::error::ODBC and Maven release versions differ; nothing will be published."
+            echo "::error::Planned client and Maven release versions differ; nothing will be published."
             exit 1
           fi
 
@@ -704,6 +705,8 @@ jobs:
     needs: plan-odbc
     if: ${{ inputs.include_python }}
     uses: ./.github/workflows/python-release-build.yml
+    with:
+      version: ${{ needs.plan-odbc.outputs.version }}
     permissions:
       contents: read
 

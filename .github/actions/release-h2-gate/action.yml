@@ -27,6 +27,7 @@ runs:
         distribution: temurin
         java-version: '25'
         cache: maven
+        overwrite-settings: 'false'
 
     - if: ${{ inputs.clients == 'all' || inputs.clients == 'node' }}
       uses: actions/setup-node@v5

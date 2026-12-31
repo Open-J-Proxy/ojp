@@ -168,6 +168,7 @@ ODBC is a separate possible route through `System.Data.Odbc`, `pyodbc`, `PDO_ODB
 
 - [Contributing](../CONTRIBUTING.md) - Contribution workflow
 - [Setup and Testing OJP Source](code-contributions/setup_and_testing_ojp_source.md) - Development setup (use Java 25 for builds/tests)
+- [gRPC Admission Performance Test](code-contributions/GRPC_ADMISSION_PERFORMANCE_TEST.md) - Opt-in check for admission performance regressions
 - [OJP Testcontainers](../ojp-testcontainers/README.md) - Integration testing support
 - [Agent guide](../Agents.md) - Repository-specific coding guidance
 

@@ -8,7 +8,8 @@ import subprocess
 
 
 JAVA_MODULES = (
-    "ojp-grpc-commons", "ojp-jdbc-driver", "ojp-server", "ojp-datasource-api",
+    "ojp-grpc-commons", "ojp-jdbc-driver", "ojp-server", "ojp-extension-api",
+    "ojp-plugin-example", "ojp-plugin-sql-enhancer", "ojp-datasource-api",
     "ojp-datasource-hikari", "ojp-datasource-dbcp", "ojp-xa-pool-commons",
     "ojp-testcontainers", "spring-boot-starter-ojp",
 )

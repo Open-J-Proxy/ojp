@@ -75,7 +75,6 @@ class SessionConnectionHelperAdmissionTimeoutTest {
                 sessionManager,
                 circuitBreakerRegistry,
                 serverConfiguration,
-                null,
                 null);
     }
 

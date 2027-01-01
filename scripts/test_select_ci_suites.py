@@ -23,6 +23,8 @@ class SuiteSelectionTest(unittest.TestCase):
             "pom.xml", "mvnw", "mvnw.cmd", ".mvn/wrapper/maven-wrapper.properties",
             ".mvn/maven.config", ".mvn/extensions.xml",
             "ojp-grpc-contract/proto/StatementService.proto",
+            "ojp-extension-api/src/Extension.java", "ojp-plugin-example/src/Example.java",
+            "ojp-plugin-sql-enhancer/src/Enhancer.java",
             "ojp-server/pom.xml", "ojp-odbc-integration/pom.xml",
             "scripts/odbc-jdbc-drivers/pom.xml", "spring-boot-starter-ojp/pom.xml",
             "scripts/mvn-with-rate-limit-retry.sh", "ojp-server/download-drivers.sh",
@@ -34,6 +36,8 @@ class SuiteSelectionTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assert_full(selector.select([path]))
+        for module in ("ojp-extension-api", "ojp-plugin-example", "ojp-plugin-sql-enhancer"):
+            self.assertIn(module, selector.select([], full=True)["java_modules"].split(","))
 
     def test_scoped_suites_and_documentation(self):
         self.assertFalse(any(selector.select(["README.md", "documents/guides/example.txt"]).values()))

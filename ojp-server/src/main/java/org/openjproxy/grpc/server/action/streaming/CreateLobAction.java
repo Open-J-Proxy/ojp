@@ -223,7 +223,7 @@ public class CreateLobAction implements StreamingAction<LobDataBlock, LobReferen
                 stmtUUID = preparedStatementUUID;
             } else {
                 PreparedStatement ps = dto.getConnection().prepareStatement(sql);
-                stmtUUID = sessionManager.registerPreparedStatement(dto.getSession(), ps);
+                stmtUUID = sessionManager.registerPreparedStatement(dto.getSession(), ps, sql);
             }
 
             // Create and register the binary stream input stream

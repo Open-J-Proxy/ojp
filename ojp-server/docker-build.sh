@@ -42,7 +42,10 @@ echo ""
 # Step 1: Build fat JAR
 echo -e "${GREEN}Step 1: Building fat JAR...${NC}"
 cd "$SCRIPT_DIR/.."
-mvn package -pl ojp-server -am -DskipTests -q
+mvn package -pl ojp-server,ojp-plugin-sql-enhancer -am -DskipTests -q
+mkdir -p "$SCRIPT_DIR/ojp-libs"
+cp "ojp-plugin-sql-enhancer/target/ojp-plugin-sql-enhancer-$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -pl ojp-plugin-sql-enhancer).jar" \
+    "$SCRIPT_DIR/ojp-libs/ojp-plugin-sql-enhancer.jar"
 echo -e "${GREEN}✓ JAR built${NC}"
 echo ""
 

@@ -143,6 +143,7 @@ public class ResultSetHelper {
         while (!rpcContext.isCancelled()) {
             if (!rs.next()) {
                 resultSetExhausted = true;
+                sessionManager.resultSetExhausted(session, resultSetUUID);
                 break;
             }
             justSent = false;

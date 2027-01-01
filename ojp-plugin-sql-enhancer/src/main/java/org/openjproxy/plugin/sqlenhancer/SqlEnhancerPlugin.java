@@ -41,11 +41,24 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
     private int maxDatasourceEngines;
     private boolean closed;
 
+    /**
+     * Returns the ID used to enable and configure this plugin.
+     *
+     * @return the plugin ID
+     */
     @Override
     public String id() {
         return "sql-enhancer";
     }
 
+    /**
+     * Reads the plugin's build version for the server's logs and plugin layout fingerprint.
+     * Maven replaces {@code ${project.version}} in the packaged resource during the build,
+     * so the reported version stays in sync with the plugin artifact.
+     *
+     * @return the packaged plugin version
+     * @throws IllegalStateException if the version resource is missing or invalid
+     */
     @Override
     public String version() {
         try (InputStream input = SqlEnhancerPlugin.class.getResourceAsStream("version.properties")) {
@@ -64,16 +77,37 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         }
     }
 
+    /**
+     * Returns the extension API major version this plugin implements, so the server can
+     * reject incompatible plugins during startup.
+     *
+     * @return the supported API major version
+     */
     @Override
     public int apiMajorVersion() {
         return API_MAJOR_VERSION;
     }
 
+    /**
+     * Initializes the plugin with global settings and no datasource overrides.
+     *
+     * @param configuration global plugin settings
+     */
     @Override
     public void initialize(Map<String, String> configuration) {
         initialize(configuration, Map.of());
     }
 
+    /**
+     * Validates global settings and the complete settings supplied for each named datasource.
+     * The server calls this before accepting requests and has already merged each override
+     * with the global settings. Engines are created later, when a datasource first needs one,
+     * to avoid allocating resources for unused datasources.
+     *
+     * @param configuration global plugin settings
+     * @param datasourceConfigurations effective settings for each named datasource
+     * @throws IllegalArgumentException if a setting is invalid
+     */
     @Override
     public void initialize(Map<String, String> configuration,
                            Map<String, Map<String, String>> datasourceConfigurations) {
@@ -96,6 +130,19 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         return Boolean.parseBoolean(value);
     }
 
+    /**
+     * Processes SQL query requests and passes other requests through unchanged.
+     * The {@code !} in the request-type check means queries are processed, not skipped;
+     * update requests are passed through because the enhancer handles queries only.
+     * Depending on the settings, a query can be validated or rewritten. Rewriting is
+     * limited to eligible requests without an existing session, and uses schema metadata
+     * plus an execution-schema check to avoid applying a rewrite to a different schema.
+     * The datasource engine is released before the request continues.
+     *
+     * @param request request metadata and, for SQL requests, the SQL to process
+     * @param chain continuation that executes the next interceptor or the request
+     * @throws Exception if processing rejects or fails the request, or the continuation fails
+     */
     @Override
     public void intercept(RequestContext request, InterceptorChain chain) throws Exception {
         if (!(request instanceof SqlRequestContext) || !"QUERY".equals(request.requestType())) {
@@ -222,6 +269,10 @@ public final class SqlEnhancerPlugin implements OjpPlugin, RequestInterceptor {
         }
     }
 
+    /**
+     * Prevents new engine use, shuts down the remaining datasource engines, and logs
+     * request totals. The server calls this after in-flight requests have drained.
+     */
     @Override
     public void shutdown() {
         List<EngineState> remaining;

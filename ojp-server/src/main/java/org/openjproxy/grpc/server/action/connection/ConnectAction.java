@@ -86,6 +86,10 @@ public class ConnectAction implements Action<ConnectionDetails, SessionInfo> {
 
         String connHash = ConnectionHashGenerator.hashConnectionDetails(connectionDetails);
         String datasourceName = ConnectionHashGenerator.extractDataSourceName(connectionDetails);
+        // Record the datasource name when a matching connection response is sent, before
+        // forwarding it to the client. Later requests use this name to select plugins;
+        // for example, a plugin limited to "production" applies to that datasource.
+        // Errors without a matching response do not register a name. Both regular and XA paths use this wrapper.
         StreamObserver<SessionInfo> registeringObserver = new StreamObserver<>() {
             @Override
             public void onNext(SessionInfo value) {

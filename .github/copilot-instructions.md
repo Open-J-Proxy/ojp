@@ -160,6 +160,7 @@ For IDE runs, always add `-Dfile.encoding=UTF-8 -Duser.timezone=UTC` as JVM argu
 - **Lombok**: Used throughout (`@Getter`, `@Setter`, `@Builder`, `@Slf4j`, etc.). Do not write getters/setters by hand.
 - **Indentation**: 4 spaces.
 - **Comments**: Only when necessary to explain non-obvious logic. Code should be self-documenting.
+- **Javadoc**: Use simple language, adding a short example when it helps understanding. Document public methods and methods that implement an interface or override a superclass method, including why non-obvious behavior is designed that way; keep it concise. For other methods, add a brief Javadoc hint only when the method is not self-explanatory and the note helps readers understand it at a glance.
 - **New dependencies**: Check license compatibility (Apache 2.0 or compatible required). Minimize additions.
 - **No secrets or credentials** in committed code — use environment variables or Testcontainers.
 
